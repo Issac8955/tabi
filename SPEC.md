@@ -1,0 +1,108 @@
+# Tabi 產品規格與技術規範（SPEC.md）
+
+> **Tabi（旅）** — 協作式旅遊行程與票務中樞。
+> 長期可維護、100% 免費層營運（全程免綁信用卡）、跨平台相容（Windows 本機開發 + Linux CI / Vercel 部署）。
+
+---
+
+## 一、產品定位與營運原則
+
+1. **核心目標**：為個人與小型旅伴群組提供極致清晰、低摩擦、適合手機隨手查閱的旅遊行程管理中心。
+2. **100% 免費層營運（免綁信用卡）**：
+   - 代碼託管與 CI/CD：GitHub Public Repo + GitHub Actions（Ubuntu 免費分鐘數）。
+   - 應用託管：Vercel Hobby（Regions 鎖定新加坡 `sin1`）。
+   - 資料庫：Neon PostgreSQL Free Tier（地區鎖定新加坡 `ap-southeast-1`），支援 Neon Vercel Integration 自動為每個 PR 建立與清理隔離 Preview DB Branch。
+   - 地圖導航：Phase 1 僅使用免費 Google Maps URL Scheme 跳轉導航，不接入任何需計費或綁卡之 Maps API。
+3. **地區對齊原則**：Neon（`ap-southeast-1`）與 Vercel Functions（`sin1`）統一對齊新加坡區，降低香港／台灣／東亞用戶存取延遲。
+
+---
+
+## 二、已鎖定技術棧與環境約定（嚴禁擅自更換）
+
+- **Runtime & Package Manager**：
+  - `.nvmrc` 鎖定 Node `22` LTS；`package.json` 明確設定 `engines` 與 `packageManager`。
+  - 統一使用 `pnpm`。Windows 本機與 Linux CI/Vercel 共用同一份 `pnpm-lock.yaml`，**嚴禁引入或鎖死 Windows 專屬原生二進位依賴**；所有 npm scripts 必須跨平台相容。
+- **Framework & UI**：Next.js（App Router）+ TypeScript（`strict: true`, `noUncheckedIndexedAccess: true`）+ Tailwind CSS + shadcn/ui + Lucide Icons。
+- **Database & ORM**：
+  - Neon PostgreSQL + Drizzle ORM（統一使用純 JS `pg` / `drizzle-orm/node-postgres`，確保 Neon TLS 與 CI 本機非 SSL PostgreSQL Container 使用完全一致的驅動層）。
+  - 開發與整合測試使用 Neon 獨立 Branch（`DATABASE_URL` 與 `TEST_DATABASE_URL`，免本機 Docker）。
+  - 嚴禁對正式環境與 Preview 執行 `drizzle-kit push`；一律以 `drizzle-kit generate` 產生 SQL Migration 檔入 Git 追蹤，並以 `drizzle-kit migrate` 套用。
+  - GitHub Actions CI 使用 `postgres:16-alpine` Service Container 執行 Migration 與整合測試。
+- **Auth**：Better Auth（整合 Drizzle）。
+  - Day 1 同時支援 Google OAuth 一鍵登入 + Email/密碼註冊登入。
+  - Phase 1 設定 `requireEmailVerification: false`（免接外部 SMTP）。
+  - Google OAuth 只綁定 `http://localhost:3000` 及固定 Production URL；PR Preview 驗收與 CI 測試統一使用 Email/密碼登入，避免 `redirect_uri_mismatch`。
+  - 於 Vercel Preview 環境（`VERCEL_ENV === "preview"`）優先以 `https://${VERCEL_URL}` 解析 `baseURL` 並納入 `trustedOrigins`，確保 Preview 登入流程停留在當前 Preview 網域。
+  - Middleware / 路由守衛一律使用 Better Auth 官方 `getSessionCookie(request)`，嚴禁硬編碼 Cookie 名稱（避免 Vercel HTTPS `__Secure-` 前綴導致無限重導向）。
+- **Validation & Testing**：Zod + Vitest（單元測試與真實 DB 整合測試；整合測試採串行執行 `fileParallelism: false`）。
+
+---
+
+## 三、資料模型與不可變業務規則（Phase 1）
+
+1. **主鍵規範**：所有業務表與 Auth 表主鍵一律使用不可預測 `text` 主鍵（CUID2，`@paralleldrive/cuid2`），嚴禁遞增整數 ID。
+2. **`trip_members`（Day 1 建立）**：
+   - 欄位：`id`、`tripId`、`userId`、`role`（enum: `owner` | `editor` | `viewer`）、`createdAt`。
+   - 建立旅程時必須於 DB Transaction 內自動將建立者寫入為 `owner`。
+3. **`trips`**：
+   - 欄位：`id`、`title`、`destination`、`startDate`（純日曆日期 `YYYY-MM-DD`）、`endDate`、`timezone`（IANA 字串，如 `Asia/Tokyo`）、`baseCurrency`（預設 `HKD`）、`createdAt`、`updatedAt`。
+   - 約束：`endDate >= startDate`。
+4. **`trip_days`**：
+   - 獨立表，以 `dayNumber`（`1, 2, 3...`）綁定旅程，儲存 `title`（當日主題）與 `notes`。
+   - 修改旅程出發日期時，既有各日行程自動隨 `dayNumber` 平移，不會因日期平移遺失歸屬。
+5. **縮短旅程日數保護規則（核心安全不變量）**：
+   - `itinerary_items.tripDayId` 外鍵設定為 `onDelete: "restrict"`，並於 DB 設定一致性別名檢查約束：
+     `((status = 'scheduled' AND trip_day_id IS NOT NULL) OR (status = 'wishlist' AND trip_day_id IS NULL))`。
+   - 當用戶編輯旅程縮短總日數導致部分 `trip_days` 移除時，**嚴禁級聯刪除該日的 `itinerary_items`**。
+   - 必須於同一個 DB Transaction 內先將受影響項目的 `tripDayId` 設為 `null` 並轉為 `status = 'wishlist'`，再刪除多餘的 `trip_days`，安全保留所有行程資料於靈感清單。
+   - 僅當用戶明確刪除整份旅程（UI 需設有二次確認輸入框）才於 Transaction 內執行硬刪除。
+6. **`itinerary_items`**：
+   - 欄位：`id`、`tripId`、`tripDayId`（nullable）、`status`（enum: `scheduled` | `wishlist`）、`category`（固定 enum: `flight` | `lodging` | `food` | `attraction` | `transit` | `shopping` | `other`）、`title`、`startTime`（nullable, `"HH:mm"`）、`endTime`（nullable, `"HH:mm"`）、`locationName`、`address`、`localAddress`（nullable）、`mapUrl`（nullable，僅允許 `http/https`）、`lat`（nullable）、`lng`（nullable）、`sortOrder`（integer）、`notes`。
+   - 時間以目的地當地時間儲存（`"HH:mm"` 配 `tripDayId`），避免跨時區 UTC 換算錯位。
+
+---
+
+## 四、系統 API 契約（Phase 1）
+
+- **`/api/auth/[...all]`**：Better Auth Route Handler。
+- **`/api/health`**：健康檢查端點。
+  - PR 1 起提供基礎 `200 { ok: true, timestamp }`；PR 2 接上 DB 後執行輕量 `SELECT 1`。
+  - 查詢失敗時僅回傳 HTTP `503` 及 `{ ok: false }`，**嚴禁暴露任何內部錯誤細節**。
+
+---
+
+## 五、Phase 1 (MVP) 功能範圍與驗收準則（Definition of Done）
+
+### 1. 入口與登入（`/`）
+- 未登入訪問 `/` 顯示一頁俐落的「登機證入口卡＋直接登入／註冊」（無冗長行銷頁）。
+- 已登入訪問 `/` 自動導向 `/trips`。
+- 支援 Google OAuth 及 Email/密碼註冊與登入。
+
+### 2. 旅程管理（`/trips`, `/trips/[tripId]/settings`）
+- 建立、編輯、刪除旅程。
+- 自動維護對應天數的 `trip_days`（延長補齊天數、縮短安全退回行程至靈感清單）。
+- 刪除整份旅程需於 UI 輸入旅程名稱進行二次確認後方可執行硬刪除。
+
+### 3. Day-by-Day 行程時間軸（`/trips/[tripId]`）
+- 增刪改行程卡片、切換 7 種分類印章標籤。
+- 手動填寫地點名稱、地址、當地語言地址（`localAddress`）與 Google Maps 連結；點擊後以免費 URL Scheme 跳轉手機 Google Maps 導航。
+- Phase 1 以 `startTime` / `sortOrder` 排序，並提供 `▲ / ▼` 按鈕微調 `sortOrder`（暫不做拖拉排序）。
+- 支援「靈感清單（Wishlist）」檢視，並可將項目排入指定天數或從指定天數移回靈感清單。
+
+### 4. 手機端「今日視圖（Today View）」（`/trips/[tripId]/today`）
+- 一律按 `trips.timezone`（目的地當地日期與時間）自動切換三種狀態：
+  1. **出發前**：顯示「距離出發 X 日」倒數卡 ＋ Day 1 行程預覽。
+  2. **旅程中**：鎖定當日行程並置頂「下一站（NEXT UP）」焦點卡。
+  3. **已回程**：顯示旅程完成摘要與快速切換重溫各日行程。
+- 附高對比「出示當地地址（`localAddress` / `address`）」全屏放大卡，方便向司機或店員直接出示。
+
+---
+
+## 六、後續路線圖（Phase 1 嚴禁提前實作）
+
+- **Phase 2（協作與地圖連線）**：
+  - 多人邀請連結（接免費 Resend 寄信）、RBAC 成員管理介面（`owner` / `editor` / `viewer`）、靈感池投票、拖拉排序、免費 OpenStreetMap + Leaflet/MapLibre 每日行程路線地圖連線。
+- **Phase 3（票務憑證與分帳結算）**：
+  - 免費免卡物件儲存票務憑證庫、行程連動多幣種記帳與分帳、最少轉帳次數結算（一律以整數最小貨幣單位計算，避免浮點誤差）。
+- **Phase 4（智慧解析與離線能力）**：
+  - 免費層 LLM API 解析預訂確認信、PWA 離線快取、Playwright E2E 測試、唯讀公開行程範本一鍵複製。

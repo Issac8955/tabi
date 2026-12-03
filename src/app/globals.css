@@ -1,0 +1,102 @@
+@import "tailwindcss";
+
+:root {
+  --background: #f7f5f0;
+  --foreground: #181715;
+  --card: #fcfbf8;
+  --card-foreground: #181715;
+  --popover: #ffffff;
+  --popover-foreground: #181715;
+  --primary: #181715;
+  --primary-foreground: #fcfbf8;
+  --secondary: #efece4;
+  --secondary-foreground: #181715;
+  --muted: #efece4;
+  --muted-foreground: #6b665e;
+  --accent: #efece4;
+  --accent-foreground: #181715;
+  --destructive: #c84b31;
+  --destructive-foreground: #ffffff;
+  --border: #e2ddd3;
+  --input: #e2ddd3;
+  --ring: #181715;
+  --radius: 0.375rem;
+
+  /* Seven low-saturation itinerary stamp colors */
+  --stamp-flight: #2b4c7e;
+  --stamp-lodging: #2d6a4f;
+  --stamp-food: #c84b31;
+  --stamp-attraction: #c97b2a;
+  --stamp-transit: #4a5d73;
+  --stamp-shopping: #7b4b6a;
+  --stamp-other: #5c574f;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --font-sans: var(--font-noto-sans-tc), "PingFang TC", "Microsoft JhengHei",
+    sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo,
+    monospace;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.boarding-perforation {
+  position: relative;
+  border-top: 1px dashed var(--border);
+}
+
+.boarding-perforation::before,
+.boarding-perforation::after {
+  content: "";
+  position: absolute;
+  top: -7px;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background-color: var(--background);
+  border: 1px solid var(--border);
+}
+
+.boarding-perforation::before {
+  left: -7px;
+}
+
+.boarding-perforation::after {
+  right: -7px;
+}

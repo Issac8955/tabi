@@ -1,0 +1,11 @@
+title = "Tabi Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow synthetic placeholder credentials in .env.example and CI workflow only"
+paths = [
+  '''^\.env\.example$''',
+  '''^\.github/workflows/ci\.yml$''',
+]

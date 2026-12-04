@@ -1,0 +1,111 @@
+import Link from "next/link";
+import { notFound, redirect } from "next/navigation";
+import { ArrowLeft, Settings } from "lucide-react";
+import { DeleteTripCard } from "@/components/trips/delete-trip-card";
+import { TripRoleBadge } from "@/components/trips/trip-role-badge";
+import { TripSettingsForm } from "@/components/trips/trip-settings-form";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { getServerSession } from "@/lib/auth-session";
+import { AppError } from "@/services/errors";
+import { getTripWithDays } from "@/services/trips";
+
+export const dynamic = "force-dynamic";
+
+interface TripSettingsPageProps {
+  params: Promise<{ tripId: string }>;
+}
+
+export default async function TripSettingsPage({
+  params,
+}: TripSettingsPageProps) {
+  const session = await getServerSession();
+  if (!session) {
+    redirect("/");
+  }
+
+  const { tripId } = await params;
+
+  let data;
+  try {
+    data = await getTripWithDays(session.user.id, tripId);
+  } catch (error) {
+    if (error instanceof AppError && error.code === "NOT_FOUND") {
+      notFound();
+    }
+    throw error;
+  }
+
+  const { trip, role, scheduledCountByDayNumber } = data;
+  const canEdit = role === "owner" || role === "editor";
+  const isOwner = role === "owner";
+
+  return (
+    <main className="mx-auto min-h-screen w-full max-w-2xl space-y-6 px-4 py-8">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Button asChild variant="outline" size="sm" className="bg-white">
+          <Link href={`/trips/${trip.id}`}>
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>返回行程本</span>
+          </Link>
+        </Button>
+
+        <Button asChild variant="ghost" size="sm">
+          <Link href="/trips">所有旅程</Link>
+        </Button>
+      </div>
+
+      {/* Trip Metadata & Date Adjustment */}
+      <Card className="overflow-hidden border-border bg-card">
+        <div className="flex items-center justify-between gap-3 border-b border-border bg-secondary/50 px-5 py-3">
+          <div className="flex items-center gap-2">
+            <Settings className="h-4 w-4 text-foreground" aria-hidden="true" />
+            <span className="font-mono text-xs font-semibold tracking-widest uppercase">
+              TRIP SETTINGS
+            </span>
+          </div>
+          <TripRoleBadge role={role} />
+        </div>
+
+        <div className="space-y-4 bg-white p-6">
+          <div className="space-y-1">
+            <h1 className="text-lg font-bold tracking-tight text-foreground">
+              {trip.title}
+            </h1>
+            <p className="text-xs text-muted-foreground">
+              調整旅程日期時，既有各日行程將隨天數自動平移；縮短天數時，多餘天數內的項目將安全保留於「靈感清單」。
+            </p>
+          </div>
+
+          <TripSettingsForm
+            tripId={trip.id}
+            initialValues={{
+              title: trip.title,
+              destination: trip.destination,
+              startDate: trip.startDate,
+              endDate: trip.endDate,
+              timezone: trip.timezone,
+              baseCurrency: trip.baseCurrency,
+            }}
+            canEdit={canEdit}
+            scheduledCountByDayNumber={scheduledCountByDayNumber}
+          />
+        </div>
+      </Card>
+
+      {/* Danger Zone (Owner Only) */}
+      {isOwner ? (
+        <Card className="overflow-hidden border-destructive/40 bg-card">
+          <div className="border-b border-destructive/25 bg-destructive/5 px-5 py-2.5">
+            <span className="font-mono text-xs font-semibold tracking-widest text-destructive uppercase">
+              DANGER ZONE
+            </span>
+          </div>
+          <div className="bg-white p-6">
+            <DeleteTripCard tripId={trip.id} tripTitle={trip.title} />
+          </div>
+        </Card>
+      ) : null}
+    </main>
+  );
+}

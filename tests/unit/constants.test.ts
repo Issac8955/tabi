@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   CATEGORY_META,
+  COMMON_CURRENCIES,
+  COMMON_TIMEZONES,
   DEFAULT_BASE_CURRENCY,
   ITINERARY_CATEGORIES,
 } from "@/lib/constants";
@@ -32,5 +34,17 @@ describe("itinerary category constants", () => {
 
   it("sets HKD as the default base currency", () => {
     expect(DEFAULT_BASE_CURRENCY).toBe("HKD");
+    expect(COMMON_CURRENCIES.some((c) => c.value === "HKD")).toBe(true);
+  });
+
+  it("defines only unique, valid IANA timezones in COMMON_TIMEZONES", () => {
+    const values = COMMON_TIMEZONES.map((tz) => tz.value);
+    expect(new Set(values).size).toBe(values.length);
+
+    for (const tz of COMMON_TIMEZONES) {
+      expect(() =>
+        new Intl.DateTimeFormat("en-US", { timeZone: tz.value }),
+      ).not.toThrow();
+    }
   });
 });

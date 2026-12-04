@@ -133,13 +133,27 @@ export default async function TripsPage() {
 
                 <div>
                   <div className="boarding-perforation" />
-                  <div className="flex items-center justify-between gap-2 bg-white px-5 py-3">
-                    <Button asChild size="sm">
-                      <Link href={`/trips/${trip.id}`}>
-                        <span>開啟行程本</span>
-                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                      </Link>
-                    </Button>
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-5 py-3">
+                    <div className="flex items-center gap-2">
+                      <Button asChild size="sm">
+                        <Link href={`/trips/${trip.id}`}>
+                          <span>開啟行程本</span>
+                          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                        </Link>
+                      </Button>
+
+                      <Button
+                        asChild
+                        variant="outline"
+                        size="sm"
+                        className="bg-white"
+                      >
+                        <Link href={`/trips/${trip.id}/today`}>
+                          <Compass className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>今日</span>
+                        </Link>
+                      </Button>
+                    </div>
 
                     {canEdit ? (
                       <Button asChild variant="outline" size="sm" className="bg-white">

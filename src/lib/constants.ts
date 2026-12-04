@@ -56,9 +56,24 @@ export const CATEGORY_META: Record<ItineraryCategory, CategoryMeta> = {
 
 export const DEFAULT_BASE_CURRENCY = "HKD";
 
+export const COMMON_CURRENCIES = [
+  { value: "HKD", label: "港幣 (HKD)" },
+  { value: "TWD", label: "新台幣 (TWD)" },
+  { value: "JPY", label: "日圓 (JPY)" },
+  { value: "KRW", label: "韓元 (KRW)" },
+  { value: "THB", label: "泰銖 (THB)" },
+  { value: "SGD", label: "新加坡元 (SGD)" },
+  { value: "USD", label: "美元 (USD)" },
+  { value: "EUR", label: "歐元 (EUR)" },
+  { value: "GBP", label: "英鎊 (GBP)" },
+  { value: "AUD", label: "澳幣 (AUD)" },
+  { value: "CAD", label: "加幣 (CAD)" },
+  { value: "CNY", label: "人民幣 (CNY)" },
+  { value: "MOP", label: "澳門元 (MOP)" },
+] as const;
+
 export const COMMON_TIMEZONES = [
-  { value: "Asia/Tokyo", label: "東京 (Asia/Tokyo)" },
-  { value: "Asia/Osaka", label: "大阪 / 日本 (Asia/Tokyo)" },
+  { value: "Asia/Tokyo", label: "東京 / 大阪 (Asia/Tokyo)" },
   { value: "Asia/Hong_Kong", label: "香港 (Asia/Hong_Kong)" },
   { value: "Asia/Taipei", label: "台北 (Asia/Taipei)" },
   { value: "Asia/Seoul", label: "首爾 (Asia/Seoul)" },

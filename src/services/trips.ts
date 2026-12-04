@@ -1,0 +1,369 @@
+import { asc, desc, eq, inArray } from "drizzle-orm";
+import { getDb } from "@/db";
+import {
+  itineraryItems,
+  tripDays,
+  tripMembers,
+  trips,
+  type TripRole,
+} from "@/db/schema";
+import { calculateTripDayCount } from "@/lib/date";
+import {
+  createTripSchema,
+  updateTripSchema,
+  type CreateTripInput,
+  type ParsedTripInput,
+  type UpdateTripInput,
+} from "@/lib/validations/trip";
+import { AppError } from "./errors";
+import { requireTripRole } from "./permissions";
+
+export type TripRecord = typeof trips.$inferSelect;
+export type TripDayRecord = typeof tripDays.$inferSelect;
+
+export interface TripSummary {
+  id: string;
+  title: string;
+  destination: string;
+  startDate: string;
+  endDate: string;
+  timezone: string;
+  baseCurrency: string;
+  createdAt: Date;
+  updatedAt: Date;
+  role: TripRole;
+  dayCount: number;
+  scheduledCount: number;
+  wishlistCount: number;
+}
+
+export interface TripWithDays {
+  trip: TripRecord;
+  days: TripDayRecord[];
+  role: TripRole;
+  stats: {
+    scheduledCount: number;
+    wishlistCount: number;
+  };
+  scheduledCountByDayNumber: Record<number, number>;
+}
+
+function parseTripInput(
+  schema: typeof createTripSchema | typeof updateTripSchema,
+  rawInput: unknown,
+): ParsedTripInput {
+  const parsed = schema.safeParse(rawInput);
+  if (!parsed.success) {
+    const firstMessage =
+      parsed.error.issues[0]?.message ?? "旅程輸入資料格式無效";
+    throw new AppError("VALIDATION_ERROR", firstMessage);
+  }
+  return parsed.data;
+}
+
+export async function listUserTrips(userId: string): Promise<TripSummary[]> {
+  const db = getDb();
+
+  const rows = await db
+    .select({
+      trip: trips,
+      role: tripMembers.role,
+    })
+    .from(tripMembers)
+    .innerJoin(trips, eq(tripMembers.tripId, trips.id))
+    .where(eq(tripMembers.userId, userId))
+    .orderBy(asc(trips.startDate), desc(trips.createdAt));
+
+  if (rows.length === 0) {
+    return [];
+  }
+
+  const tripIds = rows.map((row) => row.trip.id);
+
+  const [dayRows, itemRows] = await Promise.all([
+    db
+      .select({ id: tripDays.id, tripId: tripDays.tripId })
+      .from(tripDays)
+      .where(inArray(tripDays.tripId, tripIds)),
+    db
+      .select({
+        tripId: itineraryItems.tripId,
+        status: itineraryItems.status,
+      })
+      .from(itineraryItems)
+      .where(inArray(itineraryItems.tripId, tripIds)),
+  ]);
+
+  const dayCountByTrip = new Map<string, number>();
+  for (const day of dayRows) {
+    dayCountByTrip.set(day.tripId, (dayCountByTrip.get(day.tripId) ?? 0) + 1);
+  }
+
+  const itemStatsByTrip = new Map<
+    string,
+    { scheduledCount: number; wishlistCount: number }
+  >();
+  for (const item of itemRows) {
+    const current = itemStatsByTrip.get(item.tripId) ?? {
+      scheduledCount: 0,
+      wishlistCount: 0,
+    };
+    if (item.status === "scheduled") {
+      current.scheduledCount += 1;
+    } else {
+      current.wishlistCount += 1;
+    }
+    itemStatsByTrip.set(item.tripId, current);
+  }
+
+  return rows.map(({ trip, role }) => {
+    const stats = itemStatsByTrip.get(trip.id) ?? {
+      scheduledCount: 0,
+      wishlistCount: 0,
+    };
+    return {
+      ...trip,
+      role,
+      dayCount:
+        dayCountByTrip.get(trip.id) ??
+        calculateTripDayCount(trip.startDate, trip.endDate),
+      scheduledCount: stats.scheduledCount,
+      wishlistCount: stats.wishlistCount,
+    };
+  });
+}
+
+export async function getTripWithDays(
+  userId: string,
+  tripId: string,
+): Promise<TripWithDays> {
+  const membership = await requireTripRole(userId, tripId, [
+    "owner",
+    "editor",
+    "viewer",
+  ]);
+  const db = getDb();
+
+  const [[trip], days, items] = await Promise.all([
+    db.select().from(trips).where(eq(trips.id, tripId)).limit(1),
+    db
+      .select()
+      .from(tripDays)
+      .where(eq(tripDays.tripId, tripId))
+      .orderBy(asc(tripDays.dayNumber)),
+    db
+      .select({
+        status: itineraryItems.status,
+        tripDayId: itineraryItems.tripDayId,
+      })
+      .from(itineraryItems)
+      .where(eq(itineraryItems.tripId, tripId)),
+  ]);
+
+  if (!trip) {
+    throw new AppError("NOT_FOUND", "找不到旅程");
+  }
+
+  const dayNumberById = new Map(days.map((day) => [day.id, day.dayNumber]));
+  const scheduledCountByDayNumber: Record<number, number> = {};
+  let scheduledCount = 0;
+  let wishlistCount = 0;
+
+  for (const item of items) {
+    if (item.status === "scheduled") {
+      scheduledCount += 1;
+      if (item.tripDayId) {
+        const dayNumber = dayNumberById.get(item.tripDayId);
+        if (dayNumber !== undefined) {
+          scheduledCountByDayNumber[dayNumber] =
+            (scheduledCountByDayNumber[dayNumber] ?? 0) + 1;
+        }
+      }
+    } else {
+      wishlistCount += 1;
+    }
+  }
+
+  return {
+    trip,
+    days,
+    role: membership.role,
+    stats: { scheduledCount, wishlistCount },
+    scheduledCountByDayNumber,
+  };
+}
+
+export async function createTrip(
+  userId: string,
+  rawInput: CreateTripInput,
+): Promise<{ trip: TripRecord; days: TripDayRecord[] }> {
+  const input = parseTripInput(createTripSchema, rawInput);
+  const dayCount = calculateTripDayCount(input.startDate, input.endDate);
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const [trip] = await tx
+      .insert(trips)
+      .values({
+        title: input.title,
+        destination: input.destination,
+        startDate: input.startDate,
+        endDate: input.endDate,
+        timezone: input.timezone,
+        baseCurrency: input.baseCurrency,
+      })
+      .returning();
+
+    if (!trip) {
+      throw new AppError("INTERNAL_ERROR", "建立旅程失敗");
+    }
+
+    await tx.insert(tripMembers).values({
+      tripId: trip.id,
+      userId,
+      role: "owner",
+    });
+
+    const dayValues = Array.from({ length: dayCount }, (_, index) => ({
+      tripId: trip.id,
+      dayNumber: index + 1,
+    }));
+
+    const days = await tx
+      .insert(tripDays)
+      .values(dayValues)
+      .returning();
+
+    days.sort((a, b) => a.dayNumber - b.dayNumber);
+
+    return { trip, days };
+  });
+}
+
+export async function updateTrip(
+  userId: string,
+  tripId: string,
+  rawInput: UpdateTripInput,
+): Promise<{
+  trip: TripRecord;
+  days: TripDayRecord[];
+  movedToWishlistCount: number;
+}> {
+  await requireTripRole(userId, tripId, ["owner", "editor"]);
+  const input = parseTripInput(updateTripSchema, rawInput);
+  const newDayCount = calculateTripDayCount(input.startDate, input.endDate);
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const existingDays = await tx
+      .select()
+      .from(tripDays)
+      .where(eq(tripDays.tripId, tripId))
+      .orderBy(asc(tripDays.dayNumber));
+
+    const [updatedTrip] = await tx
+      .update(trips)
+      .set({
+        title: input.title,
+        destination: input.destination,
+        startDate: input.startDate,
+        endDate: input.endDate,
+        timezone: input.timezone,
+        baseCurrency: input.baseCurrency,
+        updatedAt: new Date(),
+      })
+      .where(eq(trips.id, tripId))
+      .returning();
+
+    if (!updatedTrip) {
+      throw new AppError("NOT_FOUND", "找不到旅程");
+    }
+
+    const currentMaxDay =
+      existingDays.length > 0
+        ? existingDays[existingDays.length - 1]!.dayNumber
+        : 0;
+
+    let movedToWishlistCount = 0;
+
+    if (newDayCount > currentMaxDay) {
+      const missingDays = Array.from(
+        { length: newDayCount - currentMaxDay },
+        (_, index) => ({
+          tripId,
+          dayNumber: currentMaxDay + index + 1,
+        }),
+      );
+      await tx.insert(tripDays).values(missingDays);
+    } else if (newDayCount < currentMaxDay) {
+      const excessDayIds = existingDays
+        .filter((day) => day.dayNumber > newDayCount)
+        .map((day) => day.id);
+
+      if (excessDayIds.length > 0) {
+        // Move scheduled items on removed days to wishlist before deleting trip_days (ON DELETE restrict).
+        const movedItems = await tx
+          .update(itineraryItems)
+          .set({
+            tripDayId: null,
+            status: "wishlist",
+            updatedAt: new Date(),
+          })
+          .where(inArray(itineraryItems.tripDayId, excessDayIds))
+          .returning({ id: itineraryItems.id });
+
+        movedToWishlistCount = movedItems.length;
+
+        await tx
+          .delete(tripDays)
+          .where(inArray(tripDays.id, excessDayIds));
+      }
+    }
+
+    const finalDays = await tx
+      .select()
+      .from(tripDays)
+      .where(eq(tripDays.tripId, tripId))
+      .orderBy(asc(tripDays.dayNumber));
+
+    return {
+      trip: updatedTrip,
+      days: finalDays,
+      movedToWishlistCount,
+    };
+  });
+}
+
+export async function deleteTrip(
+  userId: string,
+  tripId: string,
+  options?: { confirmTitle?: string },
+): Promise<{ deletedTripId: string }> {
+  await requireTripRole(userId, tripId, ["owner"]);
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const [trip] = await tx
+      .select()
+      .from(trips)
+      .where(eq(trips.id, tripId))
+      .limit(1);
+
+    if (!trip) {
+      throw new AppError("NOT_FOUND", "找不到旅程");
+    }
+
+    if (
+      options?.confirmTitle !== undefined &&
+      options.confirmTitle.trim() !== trip.title
+    ) {
+      throw new AppError("VALIDATION_ERROR", "輸入的旅程名稱不符，無法刪除");
+    }
+
+    // Remove itinerary items first because itinerary_items.trip_day_id uses ON DELETE restrict.
+    await tx.delete(itineraryItems).where(eq(itineraryItems.tripId, tripId));
+    await tx.delete(trips).where(eq(trips.id, tripId));
+
+    return { deletedTripId: tripId };
+  });
+}

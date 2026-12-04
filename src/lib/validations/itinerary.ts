@@ -68,6 +68,7 @@ const itineraryItemBaseSchema = z.object({
   mapUrl: nullableMapUrlSchema,
   lat: z
     .number()
+    .finite("緯度數值無效")
     .min(-90, "緯度須介於 -90 至 90")
     .max(90, "緯度須介於 -90 至 90")
     .optional()
@@ -75,6 +76,7 @@ const itineraryItemBaseSchema = z.object({
     .transform((value) => value ?? null),
   lng: z
     .number()
+    .finite("經度數值無效")
     .min(-180, "經度須介於 -180 至 180")
     .max(180, "經度須介於 -180 至 180")
     .optional()
@@ -108,6 +110,14 @@ function validateItineraryItemRules(
       code: z.ZodIssueCode.custom,
       path: ["endTime"],
       message: "結束時間不可早於開始時間",
+    });
+  }
+
+  if ((data.lat !== null) !== (data.lng !== null)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [data.lat === null ? "lat" : "lng"],
+      message: "緯度與經度必須同時填寫或同時留空",
     });
   }
 }

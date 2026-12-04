@@ -1,0 +1,214 @@
+import { addDaysToIsoDate } from "@/lib/date";
+import { isValidCoordinates } from "@/lib/maps";
+import type { ItineraryItemWithVotes } from "@/services/itinerary";
+import type { TripDayRecord } from "@/services/trips";
+
+export const DAY_ROUTE_COLORS = [
+  "#2B4C7E",
+  "#C84B31",
+  "#2D6A4F",
+  "#C97B2A",
+  "#4A5D73",
+  "#7B4B6A",
+  "#5C574F",
+] as const;
+
+export const DEFAULT_MAP_CENTER = {
+  lat: 35.6762,
+  lng: 139.6503,
+  zoom: 11,
+} as const;
+
+const TIMEZONE_CENTERS: Record<string, { lat: number; lng: number }> = {
+  "Asia/Tokyo": { lat: 35.6762, lng: 139.6503 },
+  "Asia/Hong_Kong": { lat: 22.3193, lng: 114.1694 },
+  "Asia/Taipei": { lat: 25.033, lng: 121.5654 },
+  "Asia/Seoul": { lat: 37.5665, lng: 126.978 },
+  "Asia/Bangkok": { lat: 13.7563, lng: 100.5018 },
+  "Asia/Singapore": { lat: 1.3521, lng: 103.8198 },
+  "Europe/London": { lat: 51.5072, lng: -0.1276 },
+  "Europe/Paris": { lat: 48.8566, lng: 2.3522 },
+  "America/New_York": { lat: 40.7128, lng: -74.006 },
+};
+
+export function getInitialCenterForTimezone(timezone: string): {
+  lat: number;
+  lng: number;
+  zoom: number;
+} {
+  const matched = TIMEZONE_CENTERS[timezone];
+  if (!matched) {
+    return DEFAULT_MAP_CENTER;
+  }
+  return {
+    lat: matched.lat,
+    lng: matched.lng,
+    zoom: 11,
+  };
+}
+
+function toRadians(deg: number): number {
+  return (deg * Math.PI) / 180;
+}
+
+export function haversineDistanceKm(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number,
+): number {
+  if (lat1 === lat2 && lng1 === lng2) {
+    return 0;
+  }
+
+  const earthRadiusKm = 6371;
+  const dLat = toRadians(lat2 - lat1);
+  const dLng = toRadians(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRadians(lat1)) *
+      Math.cos(toRadians(lat2)) *
+      Math.sin(dLng / 2) *
+      Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return earthRadiusKm * c;
+}
+
+export function formatDistanceKm(km: number): string {
+  if (km < 1) {
+    return `${Math.round(km * 1000)} m`;
+  }
+  return `${km.toFixed(1)} km`;
+}
+
+export interface PinnedRouteStop {
+  item: ItineraryItemWithVotes;
+  lat: number;
+  lng: number;
+  stopNumber: number;
+  dayNumber: number;
+  dayColor: string;
+  distanceFromPrevKm: number | null;
+}
+
+export interface DayRoute {
+  day: TripDayRecord;
+  calendarDate: string;
+  color: string;
+  pinnedStops: PinnedRouteStop[];
+  unpinnedItems: ItineraryItemWithVotes[];
+  polylinePoints: Array<[number, number]>;
+  totalDistanceKm: number;
+}
+
+export interface RouteViewSummary {
+  visibleRoutes: DayRoute[];
+  totalPinnedCount: number;
+  totalUnpinnedCount: number;
+  totalDistanceKm: number;
+  boundsPoints: Array<[number, number]>;
+}
+
+export function buildDayRoutes(
+  days: TripDayRecord[],
+  items: ItineraryItemWithVotes[],
+  tripStartDate: string,
+): DayRoute[] {
+  const scheduledByDayId = new Map<string, ItineraryItemWithVotes[]>();
+  for (const day of days) {
+    scheduledByDayId.set(day.id, []);
+  }
+
+  for (const item of items) {
+    if (item.status === "scheduled" && item.tripDayId) {
+      const list = scheduledByDayId.get(item.tripDayId);
+      if (list) {
+        list.push(item);
+      }
+    }
+  }
+
+  return days.map((day, dayIndex) => {
+    const color =
+      DAY_ROUTE_COLORS[dayIndex % DAY_ROUTE_COLORS.length] ?? "#2B4C7E";
+    const calendarDate = addDaysToIsoDate(tripStartDate, day.dayNumber - 1);
+    const dayItems = [...(scheduledByDayId.get(day.id) ?? [])].sort(
+      (a, b) => a.sortOrder - b.sortOrder,
+    );
+
+    const pinnedStops: PinnedRouteStop[] = [];
+    const unpinnedItems: ItineraryItemWithVotes[] = [];
+    const polylinePoints: Array<[number, number]> = [];
+    let totalDistanceKm = 0;
+
+    for (const item of dayItems) {
+      if (isValidCoordinates(item.lat, item.lng)) {
+        const lat = item.lat!;
+        const lng = item.lng!;
+        const prevStop = pinnedStops[pinnedStops.length - 1];
+        const distanceFromPrevKm = prevStop
+          ? haversineDistanceKm(prevStop.lat, prevStop.lng, lat, lng)
+          : null;
+
+        if (distanceFromPrevKm !== null) {
+          totalDistanceKm += distanceFromPrevKm;
+        }
+
+        pinnedStops.push({
+          item,
+          lat,
+          lng,
+          stopNumber: pinnedStops.length + 1,
+          dayNumber: day.dayNumber,
+          dayColor: color,
+          distanceFromPrevKm,
+        });
+        polylinePoints.push([lat, lng]);
+      } else {
+        unpinnedItems.push(item);
+      }
+    }
+
+    return {
+      day,
+      calendarDate,
+      color,
+      pinnedStops,
+      unpinnedItems,
+      polylinePoints,
+      totalDistanceKm,
+    };
+  });
+}
+
+export function filterRouteView(
+  routes: DayRoute[],
+  selectedDayId: string | "all",
+): RouteViewSummary {
+  const visibleRoutes =
+    selectedDayId === "all"
+      ? routes
+      : routes.filter((route) => route.day.id === selectedDayId);
+
+  let totalPinnedCount = 0;
+  let totalUnpinnedCount = 0;
+  let totalDistanceKm = 0;
+  const boundsPoints: Array<[number, number]> = [];
+
+  for (const route of visibleRoutes) {
+    totalPinnedCount += route.pinnedStops.length;
+    totalUnpinnedCount += route.unpinnedItems.length;
+    totalDistanceKm += route.totalDistanceKm;
+    for (const point of route.polylinePoints) {
+      boundsPoints.push(point);
+    }
+  }
+
+  return {
+    visibleRoutes,
+    totalPinnedCount,
+    totalUnpinnedCount,
+    totalDistanceKm,
+    boundsPoints,
+  };
+}

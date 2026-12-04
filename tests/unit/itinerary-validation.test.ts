@@ -143,6 +143,61 @@ describe("itinerary Zod validation schemas", () => {
       createItineraryItemSchema.safeParse({
         tripDayId: null,
         status: "wishlist",
+        category: "other",
+        title: "Bad lng",
+        lat: 35.7,
+        lng: -181,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      createItineraryItemSchema.safeParse({
+        tripDayId: null,
+        status: "wishlist",
+        category: "other",
+        title: "Missing lng",
+        lat: 35.7,
+        lng: null,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      createItineraryItemSchema.safeParse({
+        tripDayId: null,
+        status: "wishlist",
+        category: "other",
+        title: "Missing lat",
+        lat: null,
+        lng: 139.7,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      createItineraryItemSchema.safeParse({
+        tripDayId: null,
+        status: "wishlist",
+        category: "other",
+        title: "NaN coord",
+        lat: Number.NaN,
+        lng: 139.7,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      createItineraryItemSchema.safeParse({
+        tripDayId: null,
+        status: "wishlist",
+        category: "other",
+        title: "Paired coords",
+        lat: 35.7148,
+        lng: 139.7967,
+      }).success,
+    ).toBe(true);
+
+    expect(
+      createItineraryItemSchema.safeParse({
+        tripDayId: null,
+        status: "wishlist",
         category: "unknown_cat",
         title: "Bad category",
       }).success,

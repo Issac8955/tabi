@@ -27,7 +27,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { addDaysToIsoDate } from "@/lib/date";
-import { buildGoogleMapsUrl } from "@/lib/maps";
+import { buildGoogleMapsUrl, isValidCoordinates } from "@/lib/maps";
 import { cn } from "@/lib/utils";
 import type { ItineraryItemWithVotes } from "@/services/itinerary";
 import type { TripDayRecord } from "@/services/trips";
@@ -80,7 +80,11 @@ export function ItineraryStubCard({
     localAddress: item.localAddress,
     address: item.address,
     locationName: item.locationName,
+    lat: item.lat,
+    lng: item.lng,
   });
+
+  const hasPinnedCoords = isValidCoordinates(item.lat, item.lng);
 
   const hasAddressCard = Boolean(
     item.localAddress?.trim() ||
@@ -134,6 +138,11 @@ export function ItineraryStubCard({
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <CategoryStamp category={item.category} />
+                {hasPinnedCoords ? (
+                  <span className="inline-flex items-center rounded-sm border border-[#2D6A4F]/40 bg-[#2D6A4F]/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#2D6A4F]">
+                    已定位
+                  </span>
+                ) : null}
                 <h3 className="break-words text-sm font-semibold text-foreground sm:text-base">
                   {item.title}
                 </h3>

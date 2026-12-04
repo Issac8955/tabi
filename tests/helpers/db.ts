@@ -1,0 +1,34 @@
+import path from "node:path";
+import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { closeDb, getDb } from "@/db";
+import { assertSafeTestDatabaseUrl } from "@/db/config";
+
+let migrationPromise: Promise<void> | null = null;
+
+export async function ensureTestDbMigrated(): Promise<void> {
+  assertSafeTestDatabaseUrl(process.env);
+
+  if (!migrationPromise) {
+    const db = getDb();
+    migrationPromise = migrate(db, {
+      migrationsFolder: path.resolve(process.cwd(), "drizzle"),
+    }).catch((err: unknown) => {
+      migrationPromise = null;
+      throw err;
+    });
+  }
+
+  await migrationPromise;
+}
+
+export async function truncateAllTables(): Promise<void> {
+  assertSafeTestDatabaseUrl(process.env);
+  const db = getDb();
+  await db.execute(
+    'TRUNCATE TABLE itinerary_items, trip_days, trip_members, trips, rate_limit, verification, account, session, "user" RESTART IDENTITY CASCADE;',
+  );
+}
+
+export async function closeTestDb(): Promise<void> {
+  await closeDb();
+}

@@ -1,15 +1,19 @@
 "use client";
 
 import { useState } from "react";
+import type { DraggableAttributes } from "@dnd-kit/core";
+import type { SyntheticListenerMap } from "@dnd-kit/core/dist/hooks/utilities";
 import {
   ArrowDown,
   ArrowUp,
   BookmarkPlus,
   CalendarPlus,
   ExternalLink,
+  GripVertical,
   Maximize2,
   MapPin,
   Pencil,
+  ThumbsUp,
   Trash2,
 } from "lucide-react";
 import { CategoryStamp } from "@/components/itinerary/category-stamp";
@@ -24,23 +28,29 @@ import {
 } from "@/components/ui/select";
 import { addDaysToIsoDate } from "@/lib/date";
 import { buildGoogleMapsUrl } from "@/lib/maps";
-import type { ItineraryItemRecord } from "@/services/itinerary";
+import { cn } from "@/lib/utils";
+import type { ItineraryItemWithVotes } from "@/services/itinerary";
 import type { TripDayRecord } from "@/services/trips";
 
 interface ItineraryStubCardProps {
-  item: ItineraryItemRecord;
+  item: ItineraryItemWithVotes;
   destination: string;
   tripStartDate: string;
   days: TripDayRecord[];
   canEdit: boolean;
+  canDrag?: boolean;
+  isDragging?: boolean;
+  dragHandleAttributes?: DraggableAttributes;
+  dragHandleListeners?: SyntheticListenerMap;
   isFirst: boolean;
   isLast: boolean;
   isBusy: boolean;
-  onEdit: (item: ItineraryItemRecord) => void;
-  onDelete: (item: ItineraryItemRecord) => void;
+  onEdit: (item: ItineraryItemWithVotes) => void;
+  onDelete: (item: ItineraryItemWithVotes) => void;
   onReorder: (itemId: string, direction: "up" | "down") => void;
-  onMoveToWishlist: (item: ItineraryItemRecord) => void;
-  onScheduleToDay: (item: ItineraryItemRecord, tripDayId: string) => void;
+  onMoveToWishlist: (item: ItineraryItemWithVotes) => void;
+  onScheduleToDay: (item: ItineraryItemWithVotes, tripDayId: string) => void;
+  onToggleVote: (itemId: string) => void;
 }
 
 export function ItineraryStubCard({
@@ -49,6 +59,10 @@ export function ItineraryStubCard({
   tripStartDate,
   days,
   canEdit,
+  canDrag = false,
+  isDragging = false,
+  dragHandleAttributes,
+  dragHandleListeners,
   isFirst,
   isLast,
   isBusy,
@@ -57,6 +71,7 @@ export function ItineraryStubCard({
   onReorder,
   onMoveToWishlist,
   onScheduleToDay,
+  onToggleVote,
 }: ItineraryStubCardProps) {
   const [showLocalAddress, setShowLocalAddress] = useState(false);
 
@@ -81,16 +96,35 @@ export function ItineraryStubCard({
 
   return (
     <>
-      <article className="flex overflow-hidden rounded-md border border-border bg-white">
-        {/* Left Fixed Monospace Time Column */}
-        <div className="flex w-[72px] shrink-0 flex-col justify-start bg-card px-2 py-3 text-center sm:w-20 sm:px-3">
-          <span className="font-mono text-xs font-semibold text-foreground tabular-nums">
-            {item.startTime || "彈性"}
-          </span>
-          {item.endTime ? (
-            <span className="mt-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
-              {item.endTime}
+      <article
+        className={cn(
+          "flex overflow-hidden rounded-md border border-border bg-white transition-colors",
+          isDragging && "border-dashed border-foreground/60 opacity-50",
+        )}
+      >
+        {/* Left Fixed Monospace Time Column + Drag Handle */}
+        <div className="flex w-[68px] shrink-0 flex-col items-center justify-between gap-2 bg-card px-1.5 py-3 text-center sm:w-20 sm:px-2.5">
+          <div>
+            <span className="block font-mono text-xs font-semibold text-foreground tabular-nums">
+              {item.startTime || "彈性"}
             </span>
+            {item.endTime ? (
+              <span className="mt-0.5 block font-mono text-[11px] text-muted-foreground tabular-nums">
+                {item.endTime}
+              </span>
+            ) : null}
+          </div>
+
+          {canEdit && canDrag ? (
+            <button
+              type="button"
+              aria-label={`拖拉調整 ${item.title} 順序`}
+              className="inline-flex h-7 w-7 touch-none cursor-grab items-center justify-center rounded-sm border border-transparent text-muted-foreground hover:border-border hover:bg-white hover:text-foreground active:cursor-grabbing"
+              {...dragHandleAttributes}
+              {...dragHandleListeners}
+            >
+              <GripVertical className="h-4 w-4" aria-hidden="true" />
+            </button>
           ) : null}
         </div>
 
@@ -158,6 +192,27 @@ export function ItineraryStubCard({
 
           {/* Action Bar */}
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            {item.status === "wishlist" ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                aria-pressed={item.hasVoted}
+                aria-label={`為 ${item.title} 投票（目前 ${item.voteCount} 票）`}
+                disabled={isBusy}
+                onClick={() => onToggleVote(item.id)}
+                className={cn(
+                  "h-7 gap-1.5 px-2.5 font-mono text-xs tabular-nums",
+                  item.hasVoted
+                    ? "border-[#2B4C7E] bg-[#2B4C7E]/10 text-[#2B4C7E] hover:bg-[#2B4C7E]/15"
+                    : "bg-card text-foreground",
+                )}
+              >
+                <ThumbsUp className="h-3 w-3" aria-hidden="true" />
+                <span>{item.voteCount}</span>
+              </Button>
+            ) : null}
+
             {mapsHref ? (
               <Button
                 asChild

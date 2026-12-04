@@ -292,3 +292,30 @@ export const tripInvitations = pgTable(
     ),
   ],
 );
+
+export const itineraryItemVotes = pgTable(
+  "itinerary_item_votes",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    tripId: text("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    itemId: text("item_id")
+      .notNull()
+      .references(() => itineraryItems.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("itinerary_item_votes_item_user_unique").on(
+      table.itemId,
+      table.userId,
+    ),
+    index("itinerary_item_votes_trip_idx").on(table.tripId),
+    index("itinerary_item_votes_item_idx").on(table.itemId),
+  ],
+);

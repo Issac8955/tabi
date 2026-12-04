@@ -1,9 +1,20 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { Plane, Ticket } from "lucide-react";
+import { BoardingPassAuthCard } from "@/components/auth/boarding-pass-auth-card";
 import { Card } from "@/components/ui/card";
+import { isGoogleOAuthEnabled } from "@/lib/auth";
+import { getServerSession } from "@/lib/auth-session";
 import { CATEGORY_META, ITINERARY_CATEGORIES } from "@/lib/constants";
 
-export default function HomePage() {
+export const dynamic = "force-dynamic";
+
+export default async function HomePage() {
+  const session = await getServerSession();
+  if (session) {
+    redirect("/trips");
+  }
+
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col justify-center px-4 py-10">
       <Card className="overflow-hidden border-border bg-card">
@@ -16,7 +27,7 @@ export default function HomePage() {
             </span>
           </div>
           <span className="font-mono text-xs text-muted-foreground tabular-nums">
-            SIN1 · PHASE 1
+            GATE SIN1 · PHASE 1
           </span>
         </div>
 
@@ -42,45 +53,42 @@ export default function HomePage() {
           </p>
 
           {/* 7 Category Stamps Preview */}
-          <div className="space-y-2 pt-1">
-            <p className="font-mono text-[11px] text-muted-foreground uppercase tracking-wider">
-              行程分類印章
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {ITINERARY_CATEGORIES.map((category) => {
-                const meta = CATEGORY_META[category];
-                return (
-                  <span
-                    key={category}
-                    style={{
-                      color: meta.color,
-                      borderColor: meta.color,
-                      backgroundColor: `${meta.color}14`,
-                    }}
-                    className="inline-flex items-center rounded-sm border px-2 py-0.5 text-xs font-medium tracking-wide"
-                  >
-                    {meta.label}
-                  </span>
-                );
-              })}
-            </div>
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {ITINERARY_CATEGORIES.map((category) => {
+              const meta = CATEGORY_META[category];
+              return (
+                <span
+                  key={category}
+                  style={{
+                    color: meta.color,
+                    borderColor: meta.color,
+                    backgroundColor: `${meta.color}14`,
+                  }}
+                  className="inline-flex items-center rounded-sm border px-2 py-0.5 text-xs font-medium tracking-wide"
+                >
+                  {meta.label}
+                </span>
+              );
+            })}
           </div>
         </div>
 
         {/* Perforation Divider */}
         <div className="boarding-perforation" />
 
-        {/* Stub Footer */}
-        <div className="flex flex-col gap-3 bg-white px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-xs text-muted-foreground">
-            登入與資料庫連線將於 PR 2 啟用。
-          </p>
-          <Link
-            href="/api/health"
-            className="font-mono text-xs text-foreground underline underline-offset-4 hover:text-muted-foreground tabular-nums"
-          >
-            /api/health
-          </Link>
+        {/* Boarding Stub: Direct Auth */}
+        <div className="space-y-5 bg-white p-6">
+          <BoardingPassAuthCard googleEnabled={isGoogleOAuthEnabled} />
+
+          <div className="flex items-center justify-between border-t border-dashed border-border pt-3 text-xs text-muted-foreground">
+            <span>Phase 1 · 登機證與實體行程本</span>
+            <Link
+              href="/api/health"
+              className="font-mono text-xs text-foreground underline underline-offset-4 hover:text-muted-foreground tabular-nums"
+            >
+              /api/health
+            </Link>
+          </div>
         </div>
       </Card>
     </main>

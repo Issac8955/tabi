@@ -1,9 +1,21 @@
 import { describe, expect, it, vi } from "vitest";
-import { GET } from "@/app/api/health/route";
 
-describe("GET /api/health", () => {
-  it("returns 200 with ok: true, timestamp, and no-store cache header", async () => {
+const executeMock = vi.fn();
+
+vi.mock("@/db", () => ({
+  db: {
+    execute: executeMock,
+  },
+}));
+
+describe("GET /api/health (unit)", () => {
+  it("executes SELECT 1 and returns 200 with ok: true, timestamp, and no-store header", async () => {
+    executeMock.mockResolvedValueOnce({ rows: [{ "?column?": 1 }] });
+
+    const { GET } = await import("@/app/api/health/route");
     const response = await GET();
+
+    expect(executeMock).toHaveBeenCalledTimes(1);
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
 
@@ -13,15 +25,13 @@ describe("GET /api/health", () => {
     expect(Number.isNaN(Date.parse(body.timestamp ?? ""))).toBe(false);
   });
 
-  it("returns 503 with { ok: false } without internal error details when an error occurs", async () => {
-    const dateSpy = vi
-      .spyOn(Date.prototype, "toISOString")
-      .mockImplementationOnce(() => {
-        throw new Error("internal database connection leak");
-      });
+  it("returns 503 with { ok: false } without internal error details when DB query fails", async () => {
+    executeMock.mockRejectedValueOnce(
+      new Error("password authentication failed for user secret_db_user"),
+    );
 
+    const { GET } = await import("@/app/api/health/route");
     const response = await GET();
-    dateSpy.mockRestore();
 
     expect(response.status).toBe(503);
     expect(response.headers.get("Cache-Control")).toBe("no-store");

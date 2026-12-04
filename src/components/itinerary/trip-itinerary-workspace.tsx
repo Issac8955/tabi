@@ -1,29 +1,67 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Lightbulb, Plus } from "lucide-react";
+import {
+  closestCorners,
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  PointerSensor,
+  TouchSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragOverEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { ArrowUpDown, Lightbulb, Plus } from "lucide-react";
 import { toast } from "sonner";
 import {
   deleteItineraryItemAction,
+  moveItineraryItemAction,
   reorderItineraryItemAction,
+  toggleWishlistVoteAction,
   updateItineraryItemAction,
 } from "@/actions/itinerary";
+import { CategoryStamp } from "@/components/itinerary/category-stamp";
 import { DayHeaderEditor } from "@/components/itinerary/day-header-editor";
+import { DroppableContainer } from "@/components/itinerary/droppable-container";
 import { ItineraryItemDialog } from "@/components/itinerary/itinerary-item-dialog";
-import { ItineraryStubCard } from "@/components/itinerary/itinerary-stub-card";
+import { SortableStubCard } from "@/components/itinerary/sortable-stub-card";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { addDaysToIsoDate } from "@/lib/date";
-import type { ItineraryItemRecord } from "@/services/itinerary";
+import { cn } from "@/lib/utils";
+import {
+  sortWishlistItems,
+  type WishlistSortMode,
+} from "@/lib/wishlist-sort";
+import type { ItineraryItemWithVotes } from "@/services/itinerary";
 import type { TripDayRecord, TripRecord } from "@/services/trips";
 
 interface TripItineraryWorkspaceProps {
   trip: TripRecord;
   days: TripDayRecord[];
-  items: ItineraryItemRecord[];
+  items: ItineraryItemWithVotes[];
   canEdit: boolean;
+}
+
+const WISHLIST_CONTAINER_ID = "wishlist";
+
+function getContainerId(item: {
+  status: string;
+  tripDayId: string | null;
+}): string {
+  return item.status === "scheduled" && item.tripDayId
+    ? item.tripDayId
+    : WISHLIST_CONTAINER_ID;
 }
 
 export function TripItineraryWorkspace({
@@ -33,29 +71,242 @@ export function TripItineraryWorkspace({
   canEdit,
 }: TripItineraryWorkspaceProps) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<"timeline" | "wishlist">(
-    "timeline",
-  );
+  const [itemsState, setItemsState] = useState<ItineraryItemWithVotes[]>(items);
+  const [mobileFilter, setMobileFilter] = useState<
+    "all" | "timeline" | "wishlist"
+  >("all");
+  const [wishlistSort, setWishlistSort] = useState<WishlistSortMode>("manual");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [defaultTripDayId, setDefaultTripDayId] = useState<string | null>(
     days[0]?.id ?? null,
   );
-  const [editingItem, setEditingItem] = useState<ItineraryItemRecord | null>(
+  const [editingItem, setEditingItem] = useState<ItineraryItemWithVotes | null>(
     null,
   );
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
+  const [activeDragId, setActiveDragId] = useState<string | null>(null);
 
-  const scheduledByDayId = new Map<string, ItineraryItemRecord[]>();
-  const wishlistItems: ItineraryItemRecord[] = [];
+  useEffect(() => {
+    setItemsState(items);
+  }, [items]);
 
-  for (const item of items) {
-    if (item.status === "scheduled" && item.tripDayId) {
-      const list = scheduledByDayId.get(item.tripDayId) ?? [];
-      list.push(item);
-      scheduledByDayId.set(item.tripDayId, list);
-    } else {
-      wishlistItems.push(item);
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: { distance: 6 },
+    }),
+    useSensor(TouchSensor, {
+      activationConstraint: { delay: 180, tolerance: 6 },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
+  );
+
+  const dayIdSet = useMemo(() => new Set(days.map((d) => d.id)), [days]);
+
+  const { scheduledByDayId, rawWishlistItems } = useMemo(() => {
+    const byDay = new Map<string, ItineraryItemWithVotes[]>();
+    const wishlist: ItineraryItemWithVotes[] = [];
+
+    for (const day of days) {
+      byDay.set(day.id, []);
     }
+
+    for (const item of itemsState) {
+      if (item.status === "scheduled" && item.tripDayId) {
+        const list = byDay.get(item.tripDayId) ?? [];
+        list.push(item);
+        byDay.set(item.tripDayId, list);
+      } else {
+        wishlist.push(item);
+      }
+    }
+
+    return { scheduledByDayId: byDay, rawWishlistItems: wishlist };
+  }, [days, itemsState]);
+
+  const displayedWishlistItems = useMemo(
+    () => sortWishlistItems(rawWishlistItems, wishlistSort),
+    [rawWishlistItems, wishlistSort],
+  );
+
+  const activeDragItem = useMemo(
+    () => itemsState.find((i) => i.id === activeDragId) ?? null,
+    [itemsState, activeDragId],
+  );
+
+  function resolveContainerForOverId(overId: string): string | null {
+    if (overId === WISHLIST_CONTAINER_ID || dayIdSet.has(overId)) {
+      return overId;
+    }
+    const overItem = itemsState.find((item) => item.id === overId);
+    return overItem ? getContainerId(overItem) : null;
+  }
+
+  function handleDragStart(event: DragStartEvent) {
+    setActiveDragId(String(event.active.id));
+  }
+
+  function handleDragOver(event: DragOverEvent) {
+    const { active, over } = event;
+    if (!over || !canEdit) {
+      return;
+    }
+
+    const activeId = String(active.id);
+    const overId = String(over.id);
+
+    const activeItem = itemsState.find((i) => i.id === activeId);
+    if (!activeItem) {
+      return;
+    }
+
+    const sourceContainer = getContainerId(activeItem);
+    const targetContainer = resolveContainerForOverId(overId);
+
+    if (!targetContainer || sourceContainer === targetContainer) {
+      return;
+    }
+
+    if (
+      targetContainer === WISHLIST_CONTAINER_ID &&
+      wishlistSort === "votes"
+    ) {
+      return;
+    }
+
+    setItemsState((prev) => {
+      const moving = prev.find((i) => i.id === activeId);
+      if (!moving) {
+        return prev;
+      }
+
+      const nextStatus =
+        targetContainer === WISHLIST_CONTAINER_ID ? "wishlist" : "scheduled";
+      const nextDayId =
+        targetContainer === WISHLIST_CONTAINER_ID ? null : targetContainer;
+
+      const withoutMoving = prev.filter((i) => i.id !== activeId);
+      const targetItems = withoutMoving.filter(
+        (i) => getContainerId(i) === targetContainer,
+      );
+      const overIndex = targetItems.findIndex((i) => i.id === overId);
+      const insertIndex = overIndex >= 0 ? overIndex : targetItems.length;
+
+      const updatedItem: ItineraryItemWithVotes = {
+        ...moving,
+        status: nextStatus,
+        tripDayId: nextDayId,
+      };
+
+      const targetIdsBefore = targetItems.map((i) => i.id);
+      const otherItems = withoutMoving.filter(
+        (i) => getContainerId(i) !== targetContainer,
+      );
+      const rebuiltTarget = [...targetItems];
+      rebuiltTarget.splice(insertIndex, 0, updatedItem);
+
+      void targetIdsBefore;
+      return [...otherItems, ...rebuiltTarget];
+    });
+  }
+
+  async function handleDragEnd(event: DragEndEvent) {
+    const { active, over } = event;
+    setActiveDragId(null);
+
+    if (!over || !canEdit) {
+      setItemsState(items);
+      return;
+    }
+
+    const activeId = String(active.id);
+    const overId = String(over.id);
+
+    const activeItem = itemsState.find((i) => i.id === activeId);
+    if (!activeItem) {
+      setItemsState(items);
+      return;
+    }
+
+    const currentContainer = getContainerId(activeItem);
+    const targetContainer = resolveContainerForOverId(overId) ?? currentContainer;
+
+    if (
+      targetContainer === WISHLIST_CONTAINER_ID &&
+      wishlistSort === "votes"
+    ) {
+      setItemsState(items);
+      toast.error("請先切回「手動排序」再拖拉靈感清單項目");
+      return;
+    }
+
+    const containerItems = itemsState.filter(
+      (i) => getContainerId(i) === targetContainer,
+    );
+    const oldIndex = containerItems.findIndex((i) => i.id === activeId);
+    const overItemIndex = containerItems.findIndex((i) => i.id === overId);
+
+    let nextContainerItems = containerItems;
+    let targetIndex = oldIndex >= 0 ? oldIndex : containerItems.length;
+
+    if (oldIndex >= 0 && overItemIndex >= 0 && oldIndex !== overItemIndex) {
+      nextContainerItems = arrayMove(containerItems, oldIndex, overItemIndex);
+      targetIndex = overItemIndex;
+
+      setItemsState((prev) => {
+        const others = prev.filter(
+          (i) => getContainerId(i) !== targetContainer,
+        );
+        return [...others, ...nextContainerItems];
+      });
+    }
+
+    const targetTripDayId =
+      targetContainer === WISHLIST_CONTAINER_ID ? null : targetContainer;
+
+    const originalItem = items.find((i) => i.id === activeId);
+    const originalContainer = originalItem
+      ? getContainerId(originalItem)
+      : null;
+    const originalSiblings = items.filter(
+      (i) => getContainerId(i) === originalContainer,
+    );
+    const originalIndex = originalSiblings.findIndex((i) => i.id === activeId);
+
+    if (
+      originalContainer === targetContainer &&
+      originalIndex === targetIndex
+    ) {
+      return;
+    }
+
+    setBusyItemId(activeId);
+    try {
+      const result = await moveItineraryItemAction(trip.id, {
+        itemId: activeId,
+        targetTripDayId,
+        targetIndex: Math.max(0, targetIndex),
+      });
+
+      if (!result.ok) {
+        setItemsState(items);
+        toast.error(result.message);
+        return;
+      }
+
+      router.refresh();
+    } catch {
+      setItemsState(items);
+      toast.error("拖拉排序未能儲存，請稍後再試。");
+    } finally {
+      setBusyItemId(null);
+    }
+  }
+
+  function handleDragCancel() {
+    setActiveDragId(null);
+    setItemsState(items);
   }
 
   function openCreateForDay(tripDayId: string | null) {
@@ -64,7 +315,7 @@ export function TripItineraryWorkspace({
     setDialogOpen(true);
   }
 
-  function openEdit(item: ItineraryItemRecord) {
+  function openEdit(item: ItineraryItemWithVotes) {
     setEditingItem(item);
     setDefaultTripDayId(item.tripDayId);
     setDialogOpen(true);
@@ -89,7 +340,7 @@ export function TripItineraryWorkspace({
     }
   }
 
-  async function handleDelete(item: ItineraryItemRecord) {
+  async function handleDelete(item: ItineraryItemWithVotes) {
     setBusyItemId(item.id);
     try {
       const result = await deleteItineraryItemAction(trip.id, item.id);
@@ -106,7 +357,7 @@ export function TripItineraryWorkspace({
     }
   }
 
-  async function handleMoveToWishlist(item: ItineraryItemRecord) {
+  async function handleMoveToWishlist(item: ItineraryItemWithVotes) {
     setBusyItemId(item.id);
     try {
       const result = await updateItineraryItemAction(trip.id, item.id, {
@@ -138,7 +389,7 @@ export function TripItineraryWorkspace({
   }
 
   async function handleScheduleToDay(
-    item: ItineraryItemRecord,
+    item: ItineraryItemWithVotes,
     tripDayId: string,
   ) {
     setBusyItemId(item.id);
@@ -166,7 +417,7 @@ export function TripItineraryWorkspace({
       toast.success(
         targetDay
           ? `已將「${item.title}」排入 DAY ${String(targetDay.dayNumber).padStart(2, "0")}`
-          : `已排入行程`,
+          : "已排入行程",
       );
       router.refresh();
     } catch {
@@ -176,182 +427,337 @@ export function TripItineraryWorkspace({
     }
   }
 
+  async function handleToggleVote(itemId: string) {
+    const snapshot = itemsState;
+    setItemsState((prev) =>
+      prev.map((item) => {
+        if (item.id !== itemId) {
+          return item;
+        }
+        const nextVoted = !item.hasVoted;
+        return {
+          ...item,
+          hasVoted: nextVoted,
+          voteCount: Math.max(0, item.voteCount + (nextVoted ? 1 : -1)),
+        };
+      }),
+    );
+
+    try {
+      const result = await toggleWishlistVoteAction(trip.id, itemId);
+      if (!result.ok) {
+        setItemsState(snapshot);
+        toast.error(result.message);
+        return;
+      }
+
+      setItemsState((prev) =>
+        prev.map((item) =>
+          item.id === itemId
+            ? {
+                ...item,
+                hasVoted: result.data.voted,
+                voteCount: result.data.voteCount,
+              }
+            : item,
+        ),
+      );
+      router.refresh();
+    } catch {
+      setItemsState(snapshot);
+      toast.error("投票失敗，請稍後再試。");
+    }
+  }
+
+  const showTimeline = mobileFilter === "all" || mobileFilter === "timeline";
+  const showWishlist = mobileFilter === "all" || mobileFilter === "wishlist";
+
   return (
     <>
-      <Tabs
-        value={activeTab}
-        onValueChange={(value) =>
-          setActiveTab(value === "wishlist" ? "wishlist" : "timeline")
-        }
-        className="space-y-4"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <TabsList>
-            <TabsTrigger value="timeline">行程時間軸</TabsTrigger>
-            <TabsTrigger value="wishlist">
-              靈感清單（{wishlistItems.length}）
-            </TabsTrigger>
-          </TabsList>
+      <div className="space-y-4">
+        {/* Top Controls Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 lg:hidden">
+            {(
+              [
+                { id: "all", label: "全部" },
+                { id: "timeline", label: "時間軸" },
+                {
+                  id: "wishlist",
+                  label: `靈感（${rawWishlistItems.length}）`,
+                },
+              ] as const
+            ).map((option) => (
+              <Button
+                key={option.id}
+                type="button"
+                size="sm"
+                variant={mobileFilter === option.id ? "default" : "outline"}
+                onClick={() => setMobileFilter(option.id)}
+                className={cn(
+                  "h-8 px-3 text-xs",
+                  mobileFilter !== option.id && "bg-white",
+                )}
+              >
+                {option.label}
+              </Button>
+            ))}
+          </div>
+
+          <p className="hidden font-mono text-xs text-muted-foreground lg:block">
+            {canEdit
+              ? "可拖拉左側卡片調整順序、跨日移動或拖入右側靈感清單"
+              : "唯讀檢視：可於右側靈感清單為心儀項目投票"}
+          </p>
 
           {canEdit ? (
-            <Button
-              type="button"
-              size="sm"
-              onClick={() =>
-                openCreateForDay(
-                  activeTab === "wishlist" ? null : (days[0]?.id ?? null),
-                )
-              }
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>
-                {activeTab === "wishlist" ? "新增靈感" : "新增行程項目"}
-              </span>
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => openCreateForDay(null)}
+                className="bg-white"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span>新增靈感</span>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => openCreateForDay(days[0]?.id ?? null)}
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span>新增行程項目</span>
+              </Button>
+            </div>
           ) : null}
         </div>
 
-        {/* Day-by-Day Timeline */}
-        <TabsContent value="timeline" className="space-y-5">
-          {days.length > 1 ? (
-            <nav
-              aria-label="快速跳轉天數"
-              className="flex flex-wrap gap-1.5"
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCorners}
+          onDragStart={handleDragStart}
+          onDragOver={handleDragOver}
+          onDragEnd={handleDragEnd}
+          onDragCancel={handleDragCancel}
+        >
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
+            {/* Left Column: Day-by-Day Timeline */}
+            <div
+              className={cn(
+                "min-w-0 space-y-5",
+                !showTimeline && "hidden lg:block",
+              )}
             >
-              {days.map((day) => (
-                <a
-                  key={day.id}
-                  href={`#day-${day.dayNumber}`}
-                  className="rounded-sm border border-border bg-white px-2.5 py-1 font-mono text-xs text-muted-foreground tabular-nums hover:border-foreground hover:text-foreground"
+              {days.length > 1 ? (
+                <nav
+                  aria-label="快速跳轉天數"
+                  className="flex flex-wrap gap-1.5"
                 >
-                  DAY {String(day.dayNumber).padStart(2, "0")}
-                </a>
-              ))}
-            </nav>
-          ) : null}
+                  {days.map((day) => (
+                    <a
+                      key={day.id}
+                      href={`#day-${day.dayNumber}`}
+                      className="rounded-sm border border-border bg-white px-2.5 py-1 font-mono text-xs text-muted-foreground tabular-nums hover:border-foreground hover:text-foreground"
+                    >
+                      DAY {String(day.dayNumber).padStart(2, "0")}
+                    </a>
+                  ))}
+                </nav>
+              ) : null}
 
-          <div className="space-y-5">
-            {days.map((day) => {
-              const dayItems = scheduledByDayId.get(day.id) ?? [];
-              const calendarDate = addDaysToIsoDate(
-                trip.startDate,
-                day.dayNumber - 1,
-              );
+              <div className="space-y-5">
+                {days.map((day) => {
+                  const dayItems = scheduledByDayId.get(day.id) ?? [];
+                  const calendarDate = addDaysToIsoDate(
+                    trip.startDate,
+                    day.dayNumber - 1,
+                  );
 
-              return (
-                <section
-                  key={day.id}
-                  id={`day-${day.dayNumber}`}
-                  className="space-y-2.5"
-                >
-                  <Card className="overflow-hidden border-border bg-card">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/45 px-4 py-2.5">
-                      <div className="flex items-center gap-2.5">
-                        <span className="font-mono text-xs font-semibold tracking-wider text-foreground tabular-nums">
-                          DAY {String(day.dayNumber).padStart(2, "0")}
-                        </span>
-                        <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                          {calendarDate}
-                        </span>
-                      </div>
+                  return (
+                    <section
+                      key={day.id}
+                      id={`day-${day.dayNumber}`}
+                      className="space-y-2.5"
+                    >
+                      <Card className="overflow-hidden border-border bg-card">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/45 px-4 py-2.5">
+                          <div className="flex items-center gap-2.5">
+                            <span className="font-mono text-xs font-semibold tracking-wider text-foreground tabular-nums">
+                              DAY {String(day.dayNumber).padStart(2, "0")}
+                            </span>
+                            <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                              {calendarDate}
+                            </span>
+                          </div>
 
-                      {canEdit ? (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => openCreateForDay(day.id)}
-                          className="h-7 bg-white px-2.5 text-xs"
+                          {canEdit ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openCreateForDay(day.id)}
+                              className="h-7 bg-white px-2.5 text-xs"
+                            >
+                              <Plus className="h-3 w-3" aria-hidden="true" />
+                              <span>加到此日</span>
+                            </Button>
+                          ) : null}
+                        </div>
+
+                        <div className="bg-white px-4 py-3">
+                          <DayHeaderEditor
+                            tripId={trip.id}
+                            day={day}
+                            canEdit={canEdit}
+                            onUpdated={() => router.refresh()}
+                          />
+                        </div>
+                      </Card>
+
+                      <DroppableContainer containerId={day.id}>
+                        <SortableContext
+                          id={day.id}
+                          items={dayItems.map((i) => i.id)}
+                          strategy={verticalListSortingStrategy}
                         >
-                          <Plus className="h-3 w-3" aria-hidden="true" />
-                          <span>加到此日</span>
-                        </Button>
-                      ) : null}
-                    </div>
+                          {dayItems.length === 0 ? (
+                            <div className="rounded-md border border-dashed border-border bg-card/70 px-4 py-5 text-center text-xs text-muted-foreground">
+                              此日尚未安排行程項目
+                              {canEdit ? "（可新增或拖拉項目到此處）" : ""}。
+                            </div>
+                          ) : (
+                            <div className="space-y-2">
+                              {dayItems.map((item, index) => (
+                                <SortableStubCard
+                                  key={item.id}
+                                  item={item}
+                                  destination={trip.destination}
+                                  tripStartDate={trip.startDate}
+                                  days={days}
+                                  canEdit={canEdit}
+                                  canDrag={canEdit}
+                                  isFirst={index === 0}
+                                  isLast={index === dayItems.length - 1}
+                                  isBusy={busyItemId === item.id}
+                                  onEdit={openEdit}
+                                  onDelete={handleDelete}
+                                  onReorder={handleReorder}
+                                  onMoveToWishlist={handleMoveToWishlist}
+                                  onScheduleToDay={handleScheduleToDay}
+                                  onToggleVote={handleToggleVote}
+                                />
+                              ))}
+                            </div>
+                          )}
+                        </SortableContext>
+                      </DroppableContainer>
+                    </section>
+                  );
+                })}
+              </div>
+            </div>
 
-                    <div className="bg-white px-4 py-3">
-                      <DayHeaderEditor
-                        tripId={trip.id}
-                        day={day}
-                        canEdit={canEdit}
-                        onUpdated={() => router.refresh()}
-                      />
-                    </div>
-                  </Card>
+            {/* Right Column: Wishlist Pool with Voting */}
+            <aside
+              className={cn(
+                "min-w-0 space-y-3 lg:sticky lg:top-6",
+                !showWishlist && "hidden lg:block",
+              )}
+            >
+              <Card className="overflow-hidden border-border bg-card">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/45 px-4 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <Lightbulb
+                      className="h-4 w-4 text-foreground"
+                      aria-hidden="true"
+                    />
+                    <span className="font-mono text-xs font-semibold tracking-wider text-foreground uppercase tabular-nums">
+                      WISHLIST · {rawWishlistItems.length}
+                    </span>
+                  </div>
 
-                  {dayItems.length === 0 ? (
-                    <div className="rounded-md border border-dashed border-border bg-card/70 px-4 py-5 text-center text-xs text-muted-foreground">
-                      此日尚未安排行程項目。
-                    </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      setWishlistSort((prev) =>
+                        prev === "manual" ? "votes" : "manual",
+                      )
+                    }
+                    className="h-7 gap-1 bg-white px-2.5 text-xs"
+                  >
+                    <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
+                    <span>
+                      {wishlistSort === "votes" ? "按票數排序" : "手動排序"}
+                    </span>
+                  </Button>
+                </div>
+
+                <div className="bg-white px-4 py-2.5 text-xs text-muted-foreground">
+                  {wishlistSort === "votes"
+                    ? "目前依旅伴投票數由高至低顯示（切回手動排序可拖拉）。"
+                    : "所有旅伴皆可投票；可拖拉卡片排入左側天數或使用下拉選單。"}
+                </div>
+              </Card>
+
+              <DroppableContainer containerId={WISHLIST_CONTAINER_ID}>
+                <SortableContext
+                  id={WISHLIST_CONTAINER_ID}
+                  items={displayedWishlistItems.map((i) => i.id)}
+                  strategy={verticalListSortingStrategy}
+                >
+                  {displayedWishlistItems.length === 0 ? (
+                    <Card className="border-dashed border-border bg-card p-6 text-center">
+                      <p className="text-xs leading-relaxed text-muted-foreground">
+                        靈感清單目前為空。先把想去的餐廳或備案放進來，讓旅伴一起投票吧。
+                      </p>
+                    </Card>
                   ) : (
                     <div className="space-y-2">
-                      {dayItems.map((item, index) => (
-                        <ItineraryStubCard
+                      {displayedWishlistItems.map((item, index) => (
+                        <SortableStubCard
                           key={item.id}
                           item={item}
                           destination={trip.destination}
                           tripStartDate={trip.startDate}
                           days={days}
                           canEdit={canEdit}
+                          canDrag={canEdit && wishlistSort === "manual"}
                           isFirst={index === 0}
-                          isLast={index === dayItems.length - 1}
+                          isLast={index === displayedWishlistItems.length - 1}
                           isBusy={busyItemId === item.id}
                           onEdit={openEdit}
                           onDelete={handleDelete}
                           onReorder={handleReorder}
                           onMoveToWishlist={handleMoveToWishlist}
                           onScheduleToDay={handleScheduleToDay}
+                          onToggleVote={handleToggleVote}
                         />
                       ))}
                     </div>
                   )}
-                </section>
-              );
-            })}
+                </SortableContext>
+              </DroppableContainer>
+            </aside>
           </div>
-        </TabsContent>
 
-        {/* Wishlist Pool */}
-        <TabsContent value="wishlist" className="space-y-3">
-          {wishlistItems.length === 0 ? (
-            <Card className="border-dashed border-border bg-card p-6 text-center">
-              <div className="mx-auto flex max-w-md flex-col items-center gap-2">
-                <Lightbulb
-                  className="h-5 w-5 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <h2 className="text-sm font-semibold text-foreground">
-                  靈感清單目前為空
-                </h2>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  先把想去的餐廳、景點或備案存放在這裏，決定好日期後再一鍵排入指定天數。
-                </p>
+          <DragOverlay>
+            {activeDragItem ? (
+              <div className="w-72 rounded-md border border-foreground/40 bg-white px-4 py-3">
+                <div className="flex items-center gap-2">
+                  <CategoryStamp category={activeDragItem.category} />
+                  <p className="truncate text-sm font-semibold text-foreground">
+                    {activeDragItem.title}
+                  </p>
+                </div>
               </div>
-            </Card>
-          ) : (
-            <div className="space-y-2">
-              {wishlistItems.map((item, index) => (
-                <ItineraryStubCard
-                  key={item.id}
-                  item={item}
-                  destination={trip.destination}
-                  tripStartDate={trip.startDate}
-                  days={days}
-                  canEdit={canEdit}
-                  isFirst={index === 0}
-                  isLast={index === wishlistItems.length - 1}
-                  isBusy={busyItemId === item.id}
-                  onEdit={openEdit}
-                  onDelete={handleDelete}
-                  onReorder={handleReorder}
-                  onMoveToWishlist={handleMoveToWishlist}
-                  onScheduleToDay={handleScheduleToDay}
-                />
-              ))}
-            </div>
-          )}
-        </TabsContent>
-      </Tabs>
+            ) : null}
+          </DragOverlay>
+        </DndContext>
+      </div>
 
       <ItineraryItemDialog
         open={dialogOpen}

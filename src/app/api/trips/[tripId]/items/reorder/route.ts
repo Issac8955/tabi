@@ -5,8 +5,11 @@ import {
   readJsonBody,
 } from "@/lib/api-response";
 import { getServerSession } from "@/lib/auth-session";
-import { reorderItineraryItemSchema } from "@/lib/validations/itinerary";
-import { reorderItineraryItem } from "@/services/itinerary";
+import { reorderOrMoveItineraryItemSchema } from "@/lib/validations/itinerary";
+import {
+  moveAndReorderItineraryItem,
+  reorderItineraryItem,
+} from "@/services/itinerary";
 
 export const dynamic = "force-dynamic";
 
@@ -27,8 +30,11 @@ export async function POST(request: Request, context: RouteContext) {
     }
 
     const { tripId } = await context.params;
-    const input = reorderItineraryItemSchema.parse(parsedJson.body);
-    const items = await reorderItineraryItem(session.user.id, tripId, input);
+    const input = reorderOrMoveItineraryItemSchema.parse(parsedJson.body);
+    const items =
+      "direction" in input
+        ? await reorderItineraryItem(session.user.id, tripId, input)
+        : await moveAndReorderItineraryItem(session.user.id, tripId, input);
     return apiJson({ items }, 200);
   } catch (error) {
     return apiErrorResponse(error);

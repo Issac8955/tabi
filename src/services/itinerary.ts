@@ -2,16 +2,19 @@ import { and, asc, eq, isNull } from "drizzle-orm";
 import { getDb, type Database } from "@/db";
 import {
   itineraryItems,
+  itineraryItemVotes,
   tripDays,
   trips,
   type TripRole,
 } from "@/db/schema";
 import {
   createItineraryItemSchema,
+  moveItineraryItemSchema,
   reorderItineraryItemSchema,
   updateItineraryItemSchema,
   updateTripDaySchema,
   type CreateItineraryItemInput,
+  type MoveItineraryItemInput,
   type ParsedItineraryItemInput,
   type ReorderItineraryItemInput,
   type UpdateItineraryItemInput,
@@ -23,10 +26,15 @@ import type { TripDayRecord, TripRecord } from "./trips";
 
 export type ItineraryItemRecord = typeof itineraryItems.$inferSelect;
 
+export type ItineraryItemWithVotes = ItineraryItemRecord & {
+  voteCount: number;
+  hasVoted: boolean;
+};
+
 export interface TripItineraryData {
   trip: TripRecord;
   days: TripDayRecord[];
-  items: ItineraryItemRecord[];
+  items: ItineraryItemWithVotes[];
   role: TripRole;
 }
 
@@ -148,7 +156,7 @@ export async function getTripItinerary(
   ]);
   const db = getDb();
 
-  const [[trip], days, items] = await Promise.all([
+  const [[trip], days, items, votes] = await Promise.all([
     db.select().from(trips).where(eq(trips.id, tripId)).limit(1),
     db
       .select()
@@ -160,16 +168,40 @@ export async function getTripItinerary(
       .from(itineraryItems)
       .where(eq(itineraryItems.tripId, tripId))
       .orderBy(asc(itineraryItems.sortOrder), asc(itineraryItems.createdAt)),
+    db
+      .select({
+        itemId: itineraryItemVotes.itemId,
+        userId: itineraryItemVotes.userId,
+      })
+      .from(itineraryItemVotes)
+      .where(eq(itineraryItemVotes.tripId, tripId)),
   ]);
 
   if (!trip) {
     throw new AppError("NOT_FOUND", "找不到旅程");
   }
 
+  const voteCountByItemId = new Map<string, number>();
+  const votedItemIds = new Set<string>();
+
+  for (const vote of votes) {
+    voteCountByItemId.set(
+      vote.itemId,
+      (voteCountByItemId.get(vote.itemId) ?? 0) + 1,
+    );
+    if (vote.userId === userId) {
+      votedItemIds.add(vote.itemId);
+    }
+  }
+
   return {
     trip,
     days,
-    items,
+    items: items.map((item) => ({
+      ...item,
+      voteCount: voteCountByItemId.get(item.id) ?? 0,
+      hasVoted: votedItemIds.has(item.id),
+    })),
     role: membership.role,
   };
 }
@@ -419,5 +451,138 @@ export async function reorderItineraryItem(
       .from(itineraryItems)
       .where(eq(itineraryItems.tripId, tripId))
       .orderBy(asc(itineraryItems.sortOrder), asc(itineraryItems.createdAt));
+  });
+}
+
+export async function moveAndReorderItineraryItem(
+  userId: string,
+  tripId: string,
+  rawInput: MoveItineraryItemInput,
+): Promise<ItineraryItemRecord[]> {
+  await requireTripRole(userId, tripId, ["owner", "editor"]);
+  const input = parseWithSchema(
+    moveItineraryItemSchema,
+    rawInput,
+    "拖拉排序參數無效",
+  );
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const existing = await getOwnedItemOrThrow(tx, tripId, input.itemId);
+
+    if (input.targetTripDayId !== null) {
+      await assertTripDayOwned(tx, tripId, input.targetTripDayId);
+    }
+
+    const sourceDayId = existing.tripDayId;
+    const targetDayId = input.targetTripDayId;
+    const targetStatus = targetDayId === null ? "wishlist" : "scheduled";
+
+    if (sourceDayId === targetDayId) {
+      const siblings = await listContainerItems(tx, tripId, sourceDayId);
+      const remaining = siblings.filter((item) => item.id !== existing.id);
+      const insertIndex = Math.max(
+        0,
+        Math.min(input.targetIndex, remaining.length),
+      );
+      remaining.splice(insertIndex, 0, existing);
+      await persistContainerOrder(tx, remaining);
+    } else {
+      const [moved] = await tx
+        .update(itineraryItems)
+        .set({
+          tripDayId: targetDayId,
+          status: targetStatus,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(eq(itineraryItems.id, existing.id), eq(itineraryItems.tripId, tripId)),
+        )
+        .returning();
+
+      if (!moved) {
+        throw new AppError("NOT_FOUND", "找不到指定的行程項目");
+      }
+
+      const sourceSiblings = await listContainerItems(tx, tripId, sourceDayId);
+      await persistContainerOrder(tx, sourceSiblings);
+
+      const targetSiblings = (
+        await listContainerItems(tx, tripId, targetDayId)
+      ).filter((item) => item.id !== moved.id);
+      const insertIndex = Math.max(
+        0,
+        Math.min(input.targetIndex, targetSiblings.length),
+      );
+      targetSiblings.splice(insertIndex, 0, moved);
+      await persistContainerOrder(tx, targetSiblings);
+    }
+
+    await touchTripUpdatedAt(tx, tripId);
+
+    return tx
+      .select()
+      .from(itineraryItems)
+      .where(eq(itineraryItems.tripId, tripId))
+      .orderBy(asc(itineraryItems.sortOrder), asc(itineraryItems.createdAt));
+  });
+}
+
+export async function toggleWishlistVote(
+  userId: string,
+  tripId: string,
+  itemId: string,
+): Promise<{ itemId: string; voted: boolean; voteCount: number }> {
+  await requireTripRole(userId, tripId, ["owner", "editor", "viewer"]);
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const item = await getOwnedItemOrThrow(tx, tripId, itemId);
+
+    if (item.status !== "wishlist") {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        "僅可對靈感清單內的項目進行投票",
+      );
+    }
+
+    const [existingVote] = await tx
+      .select({ id: itineraryItemVotes.id })
+      .from(itineraryItemVotes)
+      .where(
+        and(
+          eq(itineraryItemVotes.itemId, itemId),
+          eq(itineraryItemVotes.userId, userId),
+        ),
+      )
+      .limit(1);
+
+    let voted = false;
+    if (existingVote) {
+      await tx
+        .delete(itineraryItemVotes)
+        .where(eq(itineraryItemVotes.id, existingVote.id));
+      voted = false;
+    } else {
+      await tx.insert(itineraryItemVotes).values({
+        tripId,
+        itemId,
+        userId,
+      });
+      voted = true;
+    }
+
+    const remainingVotes = await tx
+      .select({ id: itineraryItemVotes.id })
+      .from(itineraryItemVotes)
+      .where(eq(itineraryItemVotes.itemId, itemId));
+
+    await touchTripUpdatedAt(tx, tripId);
+
+    return {
+      itemId,
+      voted,
+      voteCount: remainingVotes.length,
+    };
   });
 }

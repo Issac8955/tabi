@@ -132,6 +132,24 @@ export const reorderItineraryItemSchema = z.object({
   }),
 });
 
+export const moveItineraryItemSchema = z.object({
+  itemId: z.string().trim().min(1, "缺少項目識別碼"),
+  targetTripDayId: z
+    .string()
+    .trim()
+    .nullable()
+    .transform((value) => (value && value.length > 0 ? value : null)),
+  targetIndex: z
+    .number({ message: "目標索引須為整數" })
+    .int("目標索引須為整數")
+    .min(0, "目標索引不可為負數"),
+});
+
+export const reorderOrMoveItineraryItemSchema = z.union([
+  reorderItineraryItemSchema,
+  moveItineraryItemSchema,
+]);
+
 export type CreateItineraryItemInput = z.input<typeof createItineraryItemSchema>;
 export type UpdateItineraryItemInput = z.input<typeof updateItineraryItemSchema>;
 export type ParsedItineraryItemInput = z.output<typeof createItineraryItemSchema>;
@@ -139,3 +157,4 @@ export type UpdateTripDayInput = z.input<typeof updateTripDaySchema>;
 export type ReorderItineraryItemInput = z.input<
   typeof reorderItineraryItemSchema
 >;
+export type MoveItineraryItemInput = z.input<typeof moveItineraryItemSchema>;

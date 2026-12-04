@@ -48,7 +48,7 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
   const wishlistCount = items.length - scheduledCount;
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-4xl space-y-6 px-4 py-8">
+    <main className="mx-auto min-h-screen w-full max-w-6xl space-y-6 px-4 py-8">
       {/* Top Navigation */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Button asChild variant="outline" size="sm" className="bg-white">

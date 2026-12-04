@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   createItineraryItemSchema,
+  moveItineraryItemSchema,
   reorderItineraryItemSchema,
+  reorderOrMoveItineraryItemSchema,
   updateItineraryItemSchema,
   updateTripDaySchema,
 } from "@/lib/validations/itinerary";
@@ -171,5 +173,54 @@ describe("itinerary Zod validation schemas", () => {
         direction: "left",
       }).success,
     ).toBe(false);
+  });
+
+  it("validates drag-and-drop move inputs and combined reorder/move schema", () => {
+    expect(
+      moveItineraryItemSchema.safeParse({
+        itemId: "item_1",
+        targetTripDayId: "day_2",
+        targetIndex: 0,
+      }).success,
+    ).toBe(true);
+
+    expect(
+      moveItineraryItemSchema.safeParse({
+        itemId: "item_1",
+        targetTripDayId: null,
+        targetIndex: 2,
+      }).success,
+    ).toBe(true);
+
+    expect(
+      moveItineraryItemSchema.safeParse({
+        itemId: "item_1",
+        targetTripDayId: null,
+        targetIndex: -1,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      moveItineraryItemSchema.safeParse({
+        itemId: "item_1",
+        targetTripDayId: "day_2",
+        targetIndex: 1.5,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      reorderOrMoveItineraryItemSchema.safeParse({
+        itemId: "item_1",
+        direction: "down",
+      }).success,
+    ).toBe(true);
+
+    expect(
+      reorderOrMoveItineraryItemSchema.safeParse({
+        itemId: "item_1",
+        targetTripDayId: "day_1",
+        targetIndex: 0,
+      }).success,
+    ).toBe(true);
   });
 });

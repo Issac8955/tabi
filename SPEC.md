@@ -109,8 +109,17 @@
   - 非擁有者成員可於設定頁主動「退出旅程」。
 - **安全回跳流程**：未登入訪客點擊 `/invite/[token]` 時可導引至 `/?next=/invite/[token]` 登入後安全跳回（嚴格驗證為站內相對路徑，阻擋開放重導向）。
 
-### 後續路線圖（PR #5 期間嚴禁提前實作）
-- **Phase 2 後續**：Resend 邀請寄信、靈感池投票、拖拉排序、免費 OpenStreetMap + Leaflet/MapLibre 每日行程路線地圖連線。
+### Phase 2 Part 2（PR #6：靈感池投票與行程拖拉排序，`feat/pr-6-voting-dnd`）
+- **`itinerary_item_votes`**：
+  - 欄位：`id`（CUID2）、`tripId`（FK `trips.id` cascade）、`itemId`（FK `itinerary_items.id` cascade）、`userId`（FK `user.id` cascade）、`createdAt`。
+  - 約束：`(item_id, user_id)` 唯一索引，確保每位旅程成員對同一靈感項目最多一票；僅允許對 `status = 'wishlist'` 的項目投票（對已排程項目投票回傳 `400`）。
+  - 投票權限：所有旅程成員（`owner` / `editor` / `viewer`）皆可於靈感清單切換投票（`viewer` 仍嚴禁任何新增／修改／排序／刪除行程操作），並支援依票數或手動順序檢視靈感清單。
+- **拖拉排序與跨日移動（Drag & Drop）**：
+  - 僅限 `owner` 與 `editor` 操作；支援同日內拖拉排序、跨天拖拉移動，以及行程時間軸與靈感清單之間雙向拖拉切換，並保留 `▲ / ▼` 無障礙調整按鈕。
+  - 所有拖拉／移動一律於單一 Drizzle Transaction 內原子性更新目標 `status`、`tripDayId` 及來源與目標容器之連續 `sortOrder`（`0..N-1`），並保留項目既有投票紀錄。
+
+### 後續路線圖（PR #6 期間嚴禁提前實作）
+- **Phase 2 後續**：Resend 邀請寄信、免費 OpenStreetMap + Leaflet/MapLibre 每日行程路線地圖連線。
 - **Phase 3（票務憑證與分帳結算）**：
   - 免費免卡物件儲存票務憑證庫、行程連動多幣種記帳與分帳、最少轉帳次數結算（一律以整數最小貨幣單位計算，避免浮點誤差）。
 - **Phase 4（智慧解析與離線能力）**：

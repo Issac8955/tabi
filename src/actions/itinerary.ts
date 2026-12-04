@@ -6,10 +6,12 @@ import type { ActionResult } from "@/lib/action-result";
 import { getServerSession } from "@/lib/auth-session";
 import {
   createItineraryItemSchema,
+  moveItineraryItemSchema,
   reorderItineraryItemSchema,
   updateItineraryItemSchema,
   updateTripDaySchema,
   type CreateItineraryItemInput,
+  type MoveItineraryItemInput,
   type ReorderItineraryItemInput,
   type UpdateItineraryItemInput,
   type UpdateTripDayInput,
@@ -18,7 +20,9 @@ import { AppError } from "@/services/errors";
 import {
   createItineraryItem,
   deleteItineraryItem,
+  moveAndReorderItineraryItem,
   reorderItineraryItem,
+  toggleWishlistVote,
   updateItineraryItem,
   updateTripDay,
   type ItineraryItemRecord,
@@ -171,6 +175,55 @@ export async function updateTripDayAction(
     const day = await updateTripDay(session.user.id, tripId, tripDayId, input);
     revalidateTripRoutes(tripId);
     return { ok: true, data: { day } };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function moveItineraryItemAction(
+  tripId: string,
+  rawInput: MoveItineraryItemInput,
+): Promise<ActionResult<{ items: ItineraryItemRecord[] }>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再移動或排序行程",
+      };
+    }
+
+    const input = moveItineraryItemSchema.parse(rawInput);
+    const items = await moveAndReorderItineraryItem(
+      session.user.id,
+      tripId,
+      input,
+    );
+    revalidateTripRoutes(tripId);
+    return { ok: true, data: { items } };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function toggleWishlistVoteAction(
+  tripId: string,
+  itemId: string,
+): Promise<ActionResult<{ itemId: string; voted: boolean; voteCount: number }>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再進行靈感投票",
+      };
+    }
+
+    const result = await toggleWishlistVote(session.user.id, tripId, itemId);
+    revalidateTripRoutes(tripId);
+    return { ok: true, data: result };
   } catch (error) {
     return toActionError(error);
   }

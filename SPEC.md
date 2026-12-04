@@ -118,8 +118,21 @@
   - 僅限 `owner` 與 `editor` 操作；支援同日內拖拉排序、跨天拖拉移動，以及行程時間軸與靈感清單之間雙向拖拉切換，並保留 `▲ / ▼` 無障礙調整按鈕。
   - 所有拖拉／移動一律於單一 Drizzle Transaction 內原子性更新目標 `status`、`tripDayId` 及來源與目標容器之連續 `sortOrder`（`0..N-1`），並保留項目既有投票紀錄。
 
-### 後續路線圖（PR #6 期間嚴禁提前實作）
-- **Phase 2 後續**：Resend 邀請寄信、免費 OpenStreetMap + Leaflet/MapLibre 每日行程路線地圖連線。
+### Phase 2 Part 3（PR #7：免費 OpenStreetMap + Leaflet 每日行程路線地圖，`feat/pr-7-route-map`）
+- **座標持久化與成對驗證**：
+  - 直接沿用 `itinerary_items.lat` 與 `itinerary_items.lng`（無需新增資料庫 Migration），維持嚴格有限數值與範圍校驗（緯度 `-90..90`、經度 `-180..180`），且經緯度必須**同時填寫或同時留空**（不可僅填單邊座標）。
+- **三種免 API Key 座標輸入方式（`ItineraryItemDialog`）**：
+  - 手動輸入緯度（`lat`）／經度（`lng`）或清除座標。
+  - 從 Google Maps / OpenStreetMap 網址一鍵擷取座標（支援 `!3d`/`!4d`、`@lat,lng`、`q`/`query`/`ll`/`center`/`destination`、OSM `#map` 及 `mlat`/`mlon`；嚴格驗證 `http://` / `https://` 協定，短網址不作外部請求）。
+  - 內嵌免費 OpenStreetMap + Leaflet 互動點擊定位小地圖。
+- **每日路線地圖視圖（`/trips/[tripId]`）**：
+  - 於旅程工作區頂部提供「行程列表／路線地圖」切換；支援「全部天數」與單日（`DAY 01..NN`）篩選。
+  - 依 `sortOrder` 順序繪製編號標記（單日顯示 `1..N`、全旅程顯示 `D1·1`）與每日獨立配色之路線連線，並以 Haversine 公式計算各站段距與當日直線總距離。
+  - 點擊標記或清單項目顯示焦點資訊卡（含 `CategoryStamp`、座標、段距、Google Maps 導航、出示當地地址放大卡與快速編輯），並於側欄列出「尚未設定座標的已排程項目」供擁有者／編輯者一鍵補釘座標。
+  - 嚴格使用免費 OpenStreetMap 圖磚並附完整署名，零外部付費或需申請 Key 之地理編碼 API。
+
+### 後續路線圖（PR #7 期間嚴禁提前實作）
+- **Phase 2 後續**：Resend 邀請寄信。
 - **Phase 3（票務憑證與分帳結算）**：
   - 免費免卡物件儲存票務憑證庫、行程連動多幣種記帳與分帳、最少轉帳次數結算（一律以整數最小貨幣單位計算，避免浮點誤差）。
 - **Phase 4（智慧解析與離線能力）**：

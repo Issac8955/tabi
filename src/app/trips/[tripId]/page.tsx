@@ -128,7 +128,7 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
           <span>
             已排程 {scheduledCount} 項 · 靈感清單 {wishlistCount} 項
           </span>
-          <span>支援 Google Maps 免費跳轉與當地地址放大卡</span>
+          <span>支援 OpenStreetMap 路線地圖、Google Maps 導航與當地地址放大卡</span>
         </div>
       </Card>
 

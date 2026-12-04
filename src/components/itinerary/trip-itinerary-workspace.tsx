@@ -21,7 +21,7 @@ import {
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import { ArrowUpDown, Lightbulb, Plus } from "lucide-react";
+import { ArrowUpDown, Lightbulb, List, Map as MapIcon, Plus } from "lucide-react";
 import { toast } from "sonner";
 import {
   deleteItineraryItemAction,
@@ -35,9 +35,12 @@ import { DayHeaderEditor } from "@/components/itinerary/day-header-editor";
 import { DroppableContainer } from "@/components/itinerary/droppable-container";
 import { ItineraryItemDialog } from "@/components/itinerary/itinerary-item-dialog";
 import { SortableStubCard } from "@/components/itinerary/sortable-stub-card";
+import { TripRouteMapPanel } from "@/components/itinerary/trip-route-map-panel";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { addDaysToIsoDate } from "@/lib/date";
+import { isValidCoordinates } from "@/lib/maps";
+import { getInitialCenterForTimezone } from "@/lib/route-map";
 import { cn } from "@/lib/utils";
 import {
   sortWishlistItems,
@@ -72,6 +75,7 @@ export function TripItineraryWorkspace({
 }: TripItineraryWorkspaceProps) {
   const router = useRouter();
   const [itemsState, setItemsState] = useState<ItineraryItemWithVotes[]>(items);
+  const [activeView, setActiveView] = useState<"list" | "map">("list");
   const [mobileFilter, setMobileFilter] = useState<
     "all" | "timeline" | "wishlist"
   >("all");
@@ -134,6 +138,30 @@ export function TripItineraryWorkspace({
     () => itemsState.find((i) => i.id === activeDragId) ?? null,
     [itemsState, activeDragId],
   );
+
+  const pinnedScheduledCount = useMemo(
+    () =>
+      itemsState.filter(
+        (item) =>
+          item.status === "scheduled" &&
+          isValidCoordinates(item.lat, item.lng),
+      ).length,
+    [itemsState],
+  );
+
+  const defaultMapCenter = useMemo(() => {
+    const firstPinned = itemsState.find((item) =>
+      isValidCoordinates(item.lat, item.lng),
+    );
+    if (firstPinned && firstPinned.lat !== null && firstPinned.lng !== null) {
+      return {
+        lat: firstPinned.lat,
+        lng: firstPinned.lng,
+        zoom: 13,
+      };
+    }
+    return getInitialCenterForTimezone(trip.timezone);
+  }, [itemsState, trip.timezone]);
 
   function resolveContainerForOverId(overId: string): string | null {
     if (overId === WISHLIST_CONTAINER_ID || dayIdSet.has(overId)) {
@@ -477,37 +505,67 @@ export function TripItineraryWorkspace({
       <div className="space-y-4">
         {/* Top Controls Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5 lg:hidden">
-            {(
-              [
-                { id: "all", label: "全部" },
-                { id: "timeline", label: "時間軸" },
-                {
-                  id: "wishlist",
-                  label: `靈感（${rawWishlistItems.length}）`,
-                },
-              ] as const
-            ).map((option) => (
+          <div className="flex flex-wrap items-center gap-2">
+            {/* List / Route Map Mode Switcher */}
+            <div className="inline-flex items-center rounded-md border border-border bg-card p-0.5">
               <Button
-                key={option.id}
                 type="button"
                 size="sm"
-                variant={mobileFilter === option.id ? "default" : "outline"}
-                onClick={() => setMobileFilter(option.id)}
-                className={cn(
-                  "h-8 px-3 text-xs",
-                  mobileFilter !== option.id && "bg-white",
-                )}
+                variant={activeView === "list" ? "default" : "ghost"}
+                onClick={() => setActiveView("list")}
+                className="h-7 gap-1.5 px-2.5 text-xs"
               >
-                {option.label}
+                <List className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>行程列表</span>
               </Button>
-            ))}
+              <Button
+                type="button"
+                size="sm"
+                variant={activeView === "map" ? "default" : "ghost"}
+                onClick={() => setActiveView("map")}
+                className="h-7 gap-1.5 px-2.5 text-xs tabular-nums"
+              >
+                <MapIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>路線地圖（{pinnedScheduledCount} 站）</span>
+              </Button>
+            </div>
+
+            {activeView === "list" ? (
+              <div className="flex flex-wrap items-center gap-1.5 lg:hidden">
+                {(
+                  [
+                    { id: "all", label: "全部" },
+                    { id: "timeline", label: "時間軸" },
+                    {
+                      id: "wishlist",
+                      label: `靈感（${rawWishlistItems.length}）`,
+                    },
+                  ] as const
+                ).map((option) => (
+                  <Button
+                    key={option.id}
+                    type="button"
+                    size="sm"
+                    variant={mobileFilter === option.id ? "default" : "outline"}
+                    onClick={() => setMobileFilter(option.id)}
+                    className={cn(
+                      "h-8 px-3 text-xs",
+                      mobileFilter !== option.id && "bg-white",
+                    )}
+                  >
+                    {option.label}
+                  </Button>
+                ))}
+              </div>
+            ) : null}
           </div>
 
-          <p className="hidden font-mono text-xs text-muted-foreground lg:block">
-            {canEdit
-              ? "可拖拉左側卡片調整順序、跨日移動或拖入右側靈感清單"
-              : "唯讀檢視：可於右側靈感清單為心儀項目投票"}
+          <p className="hidden font-mono text-xs text-muted-foreground xl:block">
+            {activeView === "map"
+              ? "依行程順序顯示每日路線與直線距離，點擊標記檢視站點詳情"
+              : canEdit
+                ? "可拖拉左側卡片調整順序、跨日移動或拖入右側靈感清單"
+                : "唯讀檢視：可於右側靈感清單為心儀項目投票"}
           </p>
 
           {canEdit ? (
@@ -534,6 +592,15 @@ export function TripItineraryWorkspace({
           ) : null}
         </div>
 
+        {activeView === "map" ? (
+          <TripRouteMapPanel
+            trip={trip}
+            days={days}
+            items={itemsState}
+            canEdit={canEdit}
+            onEditItem={openEdit}
+          />
+        ) : (
         <DndContext
           sensors={sensors}
           collisionDetection={closestCorners}
@@ -757,6 +824,7 @@ export function TripItineraryWorkspace({
             ) : null}
           </DragOverlay>
         </DndContext>
+        )}
       </div>
 
       <ItineraryItemDialog
@@ -766,6 +834,7 @@ export function TripItineraryWorkspace({
         tripStartDate={trip.startDate}
         days={days}
         defaultTripDayId={defaultTripDayId}
+        defaultMapCenter={defaultMapCenter}
         editingItem={editingItem}
         onSaved={() => router.refresh()}
       />

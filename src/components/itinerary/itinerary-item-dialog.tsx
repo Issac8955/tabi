@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Loader2 } from "lucide-react";
+import dynamic from "next/dynamic";
+import { Compass, Eraser, Loader2, MapPin } from "lucide-react";
 import { toast } from "sonner";
 import {
   createItineraryItemAction,
@@ -32,8 +33,28 @@ import {
   type ItineraryCategory,
 } from "@/lib/constants";
 import { addDaysToIsoDate } from "@/lib/date";
+import {
+  isValidCoordinates,
+  parseCoordinatesFromGoogleMapsUrl,
+} from "@/lib/maps";
+import { DEFAULT_MAP_CENTER } from "@/lib/route-map";
 import type { ItineraryItemRecord } from "@/services/itinerary";
 import type { TripDayRecord } from "@/services/trips";
+
+const DynamicCoordinatePicker = dynamic(
+  () =>
+    import("@/components/itinerary/leaflet-coordinate-picker").then(
+      (mod) => mod.LeafletCoordinatePicker,
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-[220px] w-full items-center justify-center rounded-md border border-border bg-card font-mono text-xs text-muted-foreground">
+        正在載入地圖選點…
+      </div>
+    ),
+  },
+);
 
 interface ItineraryItemDialogProps {
   open: boolean;
@@ -42,6 +63,7 @@ interface ItineraryItemDialogProps {
   tripStartDate: string;
   days: TripDayRecord[];
   defaultTripDayId: string | null;
+  defaultMapCenter?: { lat: number; lng: number; zoom: number };
   editingItem?: ItineraryItemRecord | null;
   onSaved: () => void;
 }
@@ -56,6 +78,8 @@ interface ItemFormState {
   address: string;
   localAddress: string;
   mapUrl: string;
+  lat: string;
+  lng: string;
   notes: string;
 }
 
@@ -77,6 +101,8 @@ function buildInitialState(
       address: editingItem.address ?? "",
       localAddress: editingItem.localAddress ?? "",
       mapUrl: editingItem.mapUrl ?? "",
+      lat: editingItem.lat !== null ? String(editingItem.lat) : "",
+      lng: editingItem.lng !== null ? String(editingItem.lng) : "",
       notes: editingItem.notes ?? "",
     };
   }
@@ -91,6 +117,8 @@ function buildInitialState(
     address: "",
     localAddress: "",
     mapUrl: "",
+    lat: "",
+    lng: "",
     notes: "",
   };
 }
@@ -102,27 +130,79 @@ export function ItineraryItemDialog({
   tripStartDate,
   days,
   defaultTripDayId,
+  defaultMapCenter = DEFAULT_MAP_CENTER,
   editingItem = null,
   onSaved,
 }: ItineraryItemDialogProps) {
   const [form, setForm] = useState<ItemFormState>(() =>
     buildInitialState(defaultTripDayId, editingItem),
   );
+  const [showMapPicker, setShowMapPicker] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
       setErrorMessage(null);
+      setShowMapPicker(false);
       setForm(buildInitialState(defaultTripDayId, editingItem));
     }
   }, [open, defaultTripDayId, editingItem]);
 
   const isEdit = Boolean(editingItem);
 
+  const trimmedLat = form.lat.trim();
+  const trimmedLng = form.lng.trim();
+  const parsedLat = trimmedLat.length > 0 ? Number(trimmedLat) : null;
+  const parsedLng = trimmedLng.length > 0 ? Number(trimmedLng) : null;
+  const pickerCoordsValid = isValidCoordinates(parsedLat, parsedLng);
+
+  function handleExtractFromUrl() {
+    const coords = parseCoordinatesFromGoogleMapsUrl(form.mapUrl);
+    if (!coords) {
+      toast.error(
+        "未能從連結擷取座標（僅支援含經緯度之完整 Google Maps / OSM 網址；短網址請改用地圖點選）",
+      );
+      return;
+    }
+
+    setForm((prev) => ({
+      ...prev,
+      lat: String(coords.lat),
+      lng: String(coords.lng),
+    }));
+    toast.success("已從地圖連結擷取座標");
+  }
+
+  function handleClearCoordinates() {
+    setForm((prev) => ({
+      ...prev,
+      lat: "",
+      lng: "",
+    }));
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setErrorMessage(null);
+
+    if ((trimmedLat.length > 0) !== (trimmedLng.length > 0)) {
+      const msg = "緯度與經度必須同時填寫或同時留空";
+      setErrorMessage(msg);
+      toast.error(msg);
+      return;
+    }
+
+    if (
+      trimmedLat.length > 0 &&
+      !isValidCoordinates(Number(trimmedLat), Number(trimmedLng))
+    ) {
+      const msg = "請輸入有效的經緯度（緯度 -90 至 90、經度 -180 至 180）";
+      setErrorMessage(msg);
+      toast.error(msg);
+      return;
+    }
+
     setIsSubmitting(true);
 
     const isWishlist = form.assignment === "wishlist";
@@ -137,6 +217,8 @@ export function ItineraryItemDialog({
       address: form.address || null,
       localAddress: form.localAddress || null,
       mapUrl: form.mapUrl || null,
+      lat: trimmedLat.length > 0 ? Number(trimmedLat) : null,
+      lng: trimmedLng.length > 0 ? Number(trimmedLng) : null,
       notes: form.notes || null,
     };
 
@@ -323,15 +405,120 @@ export function ItineraryItemDialog({
 
           <div className="space-y-1.5">
             <Label htmlFor="item-map-url">Google Maps 連結（http / https）</Label>
-            <Input
-              id="item-map-url"
-              type="url"
-              placeholder="https://maps.google.com/?q=..."
-              maxLength={2048}
-              disabled={isSubmitting}
-              value={form.mapUrl}
-              onChange={(e) => setForm({ ...form, mapUrl: e.target.value })}
-            />
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Input
+                id="item-map-url"
+                type="url"
+                placeholder="https://maps.google.com/?q=..."
+                maxLength={2048}
+                disabled={isSubmitting}
+                value={form.mapUrl}
+                onChange={(e) => setForm({ ...form, mapUrl: e.target.value })}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isSubmitting || form.mapUrl.trim().length === 0}
+                onClick={handleExtractFromUrl}
+                className="shrink-0 bg-card text-xs"
+              >
+                <Compass className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>從連結擷取座標</span>
+              </Button>
+            </div>
+          </div>
+
+          <div className="space-y-2.5 rounded-md border border-border bg-card p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-xs font-semibold tracking-wider text-foreground uppercase">
+                地圖座標（路線地圖用）
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant={showMapPicker ? "default" : "outline"}
+                  size="sm"
+                  disabled={isSubmitting}
+                  onClick={() => setShowMapPicker((prev) => !prev)}
+                  className="h-7 px-2.5 text-xs"
+                >
+                  <MapPin className="h-3 w-3" aria-hidden="true" />
+                  <span>{showMapPicker ? "收起地圖選點" : "地圖點選定位"}</span>
+                </Button>
+                {trimmedLat.length > 0 || trimmedLng.length > 0 ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={isSubmitting}
+                    onClick={handleClearCoordinates}
+                    className="h-7 px-2 text-xs text-muted-foreground"
+                  >
+                    <Eraser className="h-3 w-3" aria-hidden="true" />
+                    <span>清除</span>
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label htmlFor="item-lat" className="text-xs">
+                  緯度（Lat）
+                </Label>
+                <Input
+                  id="item-lat"
+                  type="number"
+                  step="any"
+                  min={-90}
+                  max={90}
+                  placeholder="35.714765"
+                  disabled={isSubmitting}
+                  className="bg-white font-mono text-xs tabular-nums"
+                  value={form.lat}
+                  onChange={(e) => setForm({ ...form, lat: e.target.value })}
+                />
+              </div>
+
+              <div className="space-y-1">
+                <Label htmlFor="item-lng" className="text-xs">
+                  經度（Lng）
+                </Label>
+                <Input
+                  id="item-lng"
+                  type="number"
+                  step="any"
+                  min={-180}
+                  max={180}
+                  placeholder="139.796655"
+                  disabled={isSubmitting}
+                  className="bg-white font-mono text-xs tabular-nums"
+                  value={form.lng}
+                  onChange={(e) => setForm({ ...form, lng: e.target.value })}
+                />
+              </div>
+            </div>
+
+            {showMapPicker ? (
+              <div className="space-y-1.5">
+                <p className="text-[11px] text-muted-foreground">
+                  點擊下方 OpenStreetMap 地圖任意位置即可填入經緯度。
+                </p>
+                <DynamicCoordinatePicker
+                  lat={pickerCoordsValid ? parsedLat : null}
+                  lng={pickerCoordsValid ? parsedLng : null}
+                  defaultCenter={defaultMapCenter}
+                  onChange={({ lat, lng }) =>
+                    setForm((prev) => ({
+                      ...prev,
+                      lat: String(lat),
+                      lng: String(lng),
+                    }))
+                  }
+                />
+              </div>
+            ) : null}
           </div>
 
           <div className="space-y-1.5">

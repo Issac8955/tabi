@@ -12,6 +12,7 @@ import { authClient } from "@/lib/auth-client";
 
 interface BoardingPassAuthCardProps {
   googleEnabled: boolean;
+  nextPath?: string;
 }
 
 function mapAuthErrorMessage(
@@ -44,6 +45,7 @@ function mapAuthErrorMessage(
 
 export function BoardingPassAuthCard({
   googleEnabled,
+  nextPath = "/trips",
 }: BoardingPassAuthCardProps) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<"signin" | "signup">("signin");
@@ -66,7 +68,7 @@ export function BoardingPassAuthCard({
       const result = await authClient.signIn.email({
         email: signInEmail.trim(),
         password: signInPassword,
-        callbackURL: "/trips",
+        callbackURL: nextPath,
       });
 
       if (result.error) {
@@ -77,7 +79,7 @@ export function BoardingPassAuthCard({
       }
 
       toast.success("已完成登機驗證");
-      router.push("/trips");
+      router.push(nextPath);
       router.refresh();
     } catch {
       const message = "連線異常，請稍後再試。";
@@ -105,7 +107,7 @@ export function BoardingPassAuthCard({
         name: signUpName.trim(),
         email: signUpEmail.trim(),
         password: signUpPassword,
-        callbackURL: "/trips",
+        callbackURL: nextPath,
       });
 
       if (result.error) {
@@ -116,7 +118,7 @@ export function BoardingPassAuthCard({
       }
 
       toast.success("已建立帳號並完成登入");
-      router.push("/trips");
+      router.push(nextPath);
       router.refresh();
     } catch {
       const message = "連線異常，請稍後再試。";
@@ -134,7 +136,7 @@ export function BoardingPassAuthCard({
     try {
       const result = await authClient.signIn.social({
         provider: "google",
-        callbackURL: "/trips",
+        callbackURL: nextPath,
       });
 
       if (result?.error) {

@@ -8,6 +8,13 @@
       "when": 1796393607560,
       "tag": "0000_perfect_viper",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796399668625,
+      "tag": "0001_many_eddie_brock",
+      "breakpoints": true
     }
   ]
 }

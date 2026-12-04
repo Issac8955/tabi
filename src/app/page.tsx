@@ -6,13 +6,21 @@ import { Card } from "@/components/ui/card";
 import { isGoogleOAuthEnabled } from "@/lib/auth";
 import { getServerSession } from "@/lib/auth-session";
 import { CATEGORY_META, ITINERARY_CATEGORIES } from "@/lib/constants";
+import { resolveSafeNextPath } from "@/lib/safe-redirect";
 
 export const dynamic = "force-dynamic";
 
-export default async function HomePage() {
+interface HomePageProps {
+  searchParams: Promise<{ next?: string }>;
+}
+
+export default async function HomePage({ searchParams }: HomePageProps) {
+  const params = await searchParams;
+  const safeNext = resolveSafeNextPath(params.next, "/trips");
+
   const session = await getServerSession();
   if (session) {
-    redirect("/trips");
+    redirect(safeNext);
   }
 
   return (
@@ -78,7 +86,10 @@ export default async function HomePage() {
 
         {/* Boarding Stub: Direct Auth */}
         <div className="space-y-5 bg-white p-6">
-          <BoardingPassAuthCard googleEnabled={isGoogleOAuthEnabled} />
+          <BoardingPassAuthCard
+            googleEnabled={isGoogleOAuthEnabled}
+            nextPath={safeNext}
+          />
 
           <div className="flex items-center justify-between border-t border-dashed border-border pt-3 text-xs text-muted-foreground">
             <span>Phase 1 · 登機證與實體行程本</span>

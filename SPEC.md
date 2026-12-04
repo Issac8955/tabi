@@ -98,10 +98,19 @@
 
 ---
 
-## 六、後續路線圖（Phase 1 嚴禁提前實作）
+## 六、Phase 2 推進與後續路線圖
 
-- **Phase 2（協作與地圖連線）**：
-  - 多人邀請連結（接免費 Resend 寄信）、RBAC 成員管理介面（`owner` / `editor` / `viewer`）、靈感池投票、拖拉排序、免費 OpenStreetMap + Leaflet/MapLibre 每日行程路線地圖連線。
+### Phase 2 Part 1（PR #5：多人協作邀請連結與 RBAC 成員管理）
+- **`trip_invitations`**：
+  - 欄位：`id`（CUID2）、`tripId`、`invitedByUserId`、`role`（僅允許 `editor` | `viewer`）、`tokenHash`（SHA-256 雜湊儲存，不明文存資料庫）、`expiresAt`、`acceptedAt`、`acceptedByUserId`、`revokedAt`、`createdAt`。
+  - 防重放與時效保護：僅於 `acceptedAt IS NULL AND revokedAt IS NULL AND expiresAt > now()` 時允許一次性原子接受；建立時僅回傳一次明文邀請連結 `/invite/[token]`。
+- **RBAC 成員管理（`/trips/[tripId]/settings`）**：
+  - 旅程 `owner` 可產生／撤銷邀請連結、調整非擁有者成員角色（`editor` / `viewer`）與移除成員；不可透過邀請或編輯賦予／降級／移除 `owner`。
+  - 非擁有者成員可於設定頁主動「退出旅程」。
+- **安全回跳流程**：未登入訪客點擊 `/invite/[token]` 時可導引至 `/?next=/invite/[token]` 登入後安全跳回（嚴格驗證為站內相對路徑，阻擋開放重導向）。
+
+### 後續路線圖（PR #5 期間嚴禁提前實作）
+- **Phase 2 後續**：Resend 邀請寄信、靈感池投票、拖拉排序、免費 OpenStreetMap + Leaflet/MapLibre 每日行程路線地圖連線。
 - **Phase 3（票務憑證與分帳結算）**：
   - 免費免卡物件儲存票務憑證庫、行程連動多幣種記帳與分帳、最少轉帳次數結算（一律以整數最小貨幣單位計算，避免浮點誤差）。
 - **Phase 4（智慧解析與離線能力）**：

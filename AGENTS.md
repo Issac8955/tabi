@@ -14,8 +14,9 @@
    - 本機為 Windows，GitHub Actions CI 與 Vercel 為 Linux。
    - 嚴禁引入或鎖死 Windows 專屬原生二進位依賴（避免 `pnpm-lock.yaml` 導致 Linux build 失敗）。
    - `package.json` scripts 嚴禁使用 `rm -rf`、`VAR=value cmd`、`&&` bash 特有語法或平台專屬指令；一律使用跨平台 Node 腳本或純 CLI 參數。
-3. **嚴禁偷步實作後續 Phase**：
-   - Phase 2–4 功能（多人邀請、Resend、拖拉排序、Leaflet、票證庫、分帳、LLM 解析、PWA、Playwright）僅記錄於 `SPEC.md`，Phase 1 期間嚴禁提前實作。
+3. **嚴禁偷步實作超出當前 PR 範圍之功能**：
+   - Phase 1（PR #1–#4）已完成並合併入 `main`；目前為 Phase 2 Part 1（PR #5：可複製安全邀請連結 `/invite/[token]` 與 RBAC 成員管理介面）。
+   - 其餘 Phase 2–4 功能（Resend 寄信、靈感池投票、拖拉排序、Leaflet、票證庫、分帳、LLM 解析、PWA、Playwright）僅記錄於 `SPEC.md`，PR #5 期間嚴禁提前實作。
 
 ---
 
@@ -97,7 +98,7 @@
    - 所有外部輸入皆須經 Zod 驗證。
    - 使用者填寫的 `mapUrl` 等外部連結，前端渲染與後端驗證皆須強制限制為 `http://` 或 `https://` 協議，禁止 `javascript:` 或 `data:` URI。
 3. **HTTP 安全標頭**：
-   - `next.config.ts` 必須配置 `X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`、`Permissions-Policy`，並對 `/trips/:path*` 與 `/api/:path*` 加上 `X-Robots-Tag: noindex, nofollow`（配合 `robots.ts`）。
+   - `next.config.ts` 必須配置 `X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`、`Permissions-Policy`，並對 `/trips/:path*`、`/invite/:path*` 與 `/api/:path*` 加上 `X-Robots-Tag: noindex, nofollow`（配合 `robots.ts`）。
 
 ---
 

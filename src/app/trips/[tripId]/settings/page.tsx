@@ -1,12 +1,18 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { ArrowLeft, Settings } from "lucide-react";
+import { ArrowLeft, Settings, Users } from "lucide-react";
+import { TripInvitationsPanel } from "@/components/collaboration/trip-invitations-panel";
+import { TripMembersPanel } from "@/components/collaboration/trip-members-panel";
 import { DeleteTripCard } from "@/components/trips/delete-trip-card";
 import { TripRoleBadge } from "@/components/trips/trip-role-badge";
 import { TripSettingsForm } from "@/components/trips/trip-settings-form";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { getServerSession } from "@/lib/auth-session";
+import {
+  listTripInvitations,
+  listTripMembers,
+} from "@/services/collaboration";
 import { AppError } from "@/services/errors";
 import { getTripWithDays } from "@/services/trips";
 
@@ -39,6 +45,11 @@ export default async function TripSettingsPage({
   const { trip, role, scheduledCountByDayNumber } = data;
   const canEdit = role === "owner" || role === "editor";
   const isOwner = role === "owner";
+
+  const [members, invitations] = await Promise.all([
+    listTripMembers(session.user.id, tripId),
+    isOwner ? listTripInvitations(session.user.id, tripId) : Promise.resolve([]),
+  ]);
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-2xl space-y-6 px-4 py-8">
@@ -90,6 +101,45 @@ export default async function TripSettingsPage({
             canEdit={canEdit}
             scheduledCountByDayNumber={scheduledCountByDayNumber}
           />
+        </div>
+      </Card>
+
+      {/* Passengers & Access Control (RBAC + Invitations) */}
+      <Card className="overflow-hidden border-border bg-card">
+        <div className="flex items-center justify-between gap-3 border-b border-border bg-secondary/50 px-5 py-3">
+          <div className="flex items-center gap-2">
+            <Users className="h-4 w-4 text-foreground" aria-hidden="true" />
+            <span className="font-mono text-xs font-semibold tracking-widest uppercase">
+              PASSENGERS &amp; ACCESS
+            </span>
+          </div>
+          <span className="font-mono text-xs text-muted-foreground tabular-nums">
+            {members.length} 位旅伴
+          </span>
+        </div>
+
+        <div className="space-y-4 bg-white p-6">
+          <div className="space-y-1">
+            <h2 className="text-base font-semibold text-foreground">
+              旅伴與權限管理
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              {isOwner
+                ? "你可以邀請新旅伴加入、調整編輯或檢視權限，或移除成員。"
+                : "可檢視共同參與此旅程的旅伴名單，或隨時退出此旅程。"}
+            </p>
+          </div>
+
+          <TripMembersPanel
+            tripId={trip.id}
+            currentUserId={session.user.id}
+            isOwner={isOwner}
+            members={members}
+          />
+
+          {isOwner ? (
+            <TripInvitationsPanel tripId={trip.id} invitations={invitations} />
+          ) : null}
         </div>
       </Card>
 

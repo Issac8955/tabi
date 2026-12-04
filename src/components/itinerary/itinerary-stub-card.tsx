@@ -1,0 +1,262 @@
+"use client";
+
+import { useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  BookmarkPlus,
+  CalendarPlus,
+  ExternalLink,
+  Maximize2,
+  MapPin,
+  Pencil,
+  Trash2,
+} from "lucide-react";
+import { CategoryStamp } from "@/components/itinerary/category-stamp";
+import { LocalAddressDialog } from "@/components/itinerary/local-address-dialog";
+import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { addDaysToIsoDate } from "@/lib/date";
+import { buildGoogleMapsUrl } from "@/lib/maps";
+import type { ItineraryItemRecord } from "@/services/itinerary";
+import type { TripDayRecord } from "@/services/trips";
+
+interface ItineraryStubCardProps {
+  item: ItineraryItemRecord;
+  destination: string;
+  tripStartDate: string;
+  days: TripDayRecord[];
+  canEdit: boolean;
+  isFirst: boolean;
+  isLast: boolean;
+  isBusy: boolean;
+  onEdit: (item: ItineraryItemRecord) => void;
+  onDelete: (item: ItineraryItemRecord) => void;
+  onReorder: (itemId: string, direction: "up" | "down") => void;
+  onMoveToWishlist: (item: ItineraryItemRecord) => void;
+  onScheduleToDay: (item: ItineraryItemRecord, tripDayId: string) => void;
+}
+
+export function ItineraryStubCard({
+  item,
+  destination,
+  tripStartDate,
+  days,
+  canEdit,
+  isFirst,
+  isLast,
+  isBusy,
+  onEdit,
+  onDelete,
+  onReorder,
+  onMoveToWishlist,
+  onScheduleToDay,
+}: ItineraryStubCardProps) {
+  const [showLocalAddress, setShowLocalAddress] = useState(false);
+
+  const mapsHref = buildGoogleMapsUrl({
+    mapUrl: item.mapUrl,
+    localAddress: item.localAddress,
+    address: item.address,
+    locationName: item.locationName,
+  });
+
+  const hasAddressCard = Boolean(
+    item.localAddress?.trim() ||
+      item.address?.trim() ||
+      item.locationName?.trim(),
+  );
+
+  const displayLocation =
+    item.locationName?.trim() ||
+    item.address?.trim() ||
+    item.localAddress?.trim() ||
+    null;
+
+  return (
+    <>
+      <article className="flex overflow-hidden rounded-md border border-border bg-white">
+        {/* Left Fixed Monospace Time Column */}
+        <div className="flex w-[72px] shrink-0 flex-col justify-start bg-card px-2 py-3 text-center sm:w-20 sm:px-3">
+          <span className="font-mono text-xs font-semibold text-foreground tabular-nums">
+            {item.startTime || "彈性"}
+          </span>
+          {item.endTime ? (
+            <span className="mt-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
+              {item.endTime}
+            </span>
+          ) : null}
+        </div>
+
+        {/* Right Stub Content */}
+        <div className="min-w-0 flex-1 space-y-2.5 border-l border-dashed border-border p-3 sm:p-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <CategoryStamp category={item.category} />
+                <h3 className="break-words text-sm font-semibold text-foreground sm:text-base">
+                  {item.title}
+                </h3>
+              </div>
+
+              {displayLocation ? (
+                <p className="flex items-start gap-1.5 break-words text-xs text-muted-foreground">
+                  <MapPin
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>{displayLocation}</span>
+                </p>
+              ) : null}
+
+              {item.localAddress && item.localAddress !== displayLocation ? (
+                <p className="break-words font-mono text-[11px] text-muted-foreground">
+                  當地：{item.localAddress}
+                </p>
+              ) : null}
+            </div>
+
+            {canEdit && item.status === "scheduled" ? (
+              <div className="flex shrink-0 items-center gap-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  aria-label={`上移 ${item.title}`}
+                  disabled={isFirst || isBusy}
+                  onClick={() => onReorder(item.id, "up")}
+                  className="h-7 w-7 bg-card"
+                >
+                  <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  aria-label={`下移 ${item.title}`}
+                  disabled={isLast || isBusy}
+                  onClick={() => onReorder(item.id, "down")}
+                  className="h-7 w-7 bg-card"
+                >
+                  <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+              </div>
+            ) : null}
+          </div>
+
+          {item.notes ? (
+            <p className="break-words rounded-sm border border-border/70 bg-card px-2.5 py-1.5 text-xs leading-relaxed text-muted-foreground">
+              {item.notes}
+            </p>
+          ) : null}
+
+          {/* Action Bar */}
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            {mapsHref ? (
+              <Button
+                asChild
+                variant="outline"
+                size="sm"
+                className="h-7 bg-card px-2.5 text-xs"
+              >
+                <a href={mapsHref} target="_blank" rel="noopener noreferrer">
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  <span>導航</span>
+                </a>
+              </Button>
+            ) : null}
+
+            {hasAddressCard ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowLocalAddress(true)}
+                className="h-7 bg-card px-2.5 text-xs"
+              >
+                <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                <span>出示當地地址</span>
+              </Button>
+            ) : null}
+
+            {canEdit ? (
+              <>
+                {item.status === "scheduled" ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={isBusy}
+                    onClick={() => onMoveToWishlist(item)}
+                    className="h-7 px-2 text-xs text-muted-foreground"
+                  >
+                    <BookmarkPlus className="h-3 w-3" aria-hidden="true" />
+                    <span>移至靈感</span>
+                  </Button>
+                ) : days.length > 0 ? (
+                  <Select
+                    disabled={isBusy}
+                    onValueChange={(dayId) => onScheduleToDay(item, dayId)}
+                  >
+                    <SelectTrigger className="h-7 w-auto gap-1.5 bg-card px-2.5 text-xs">
+                      <CalendarPlus className="h-3 w-3" aria-hidden="true" />
+                      <SelectValue placeholder="排入天數" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {days.map((day) => (
+                        <SelectItem key={day.id} value={day.id}>
+                          DAY {String(day.dayNumber).padStart(2, "0")}（
+                          {addDaysToIsoDate(tripStartDate, day.dayNumber - 1)}）
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : null}
+
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={isBusy}
+                  onClick={() => onEdit(item)}
+                  className="h-7 px-2 text-xs text-muted-foreground"
+                >
+                  <Pencil className="h-3 w-3" aria-hidden="true" />
+                  <span>編輯</span>
+                </Button>
+
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={isBusy}
+                  onClick={() => onDelete(item)}
+                  className="h-7 px-2 text-xs text-destructive hover:text-destructive"
+                >
+                  <Trash2 className="h-3 w-3" aria-hidden="true" />
+                  <span>刪除</span>
+                </Button>
+              </>
+            ) : null}
+          </div>
+        </div>
+      </article>
+
+      <LocalAddressDialog
+        open={showLocalAddress}
+        onOpenChange={setShowLocalAddress}
+        title={item.title}
+        destination={destination}
+        localAddress={item.localAddress}
+        address={item.address}
+        locationName={item.locationName}
+      />
+    </>
+  );
+}

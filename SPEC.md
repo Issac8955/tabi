@@ -198,8 +198,21 @@
   - `src/middleware.ts` 與 `trips/*` 頁面統一保留安全 `?next=` 回跳路徑（經 `resolveSafeNextPath` 防開放重導向）。
   - 補齊 `src/app/global-error.tsx`、`/trips/loading.tsx` 與 `/trips/[tripId]/loading.tsx` 載入骨架，並將 `postcss` 安全修補版（`>=8.5.23`）鎖入 `pnpm-workspace.yaml`。
 
-### 後續路線圖（PR #12 期間嚴禁提前實作）
-- **Phase 2 選配收尾**：Resend 邀請寄信。
-- **Phase 3 選配擴展**：免費免卡物件儲存 PDF／圖片憑證附件上傳。
-- **Phase 4 後續**：
-  - 免費層 LLM API 解析預訂確認信、Playwright E2E 測試。
+### Phase 4 Part 4（PR #13：Playwright E2E 全流程自動化測試與 CI 整合，`feat/pr-13-playwright-e2e`）
+- **瀏覽器自動化與測試庫嚴格隔離（Chromium + Production Build）**：
+  - `playwright.config.ts` 與 `scripts/run-e2e.mjs` 採單工（`workers: 1`）對 `pnpm exec next start -p 3100` 正式打包產物執行測試。
+  - 強制於啟動前驗證 `TEST_DATABASE_URL` 存在且不得與 `DATABASE_URL`／`DATABASE_URL_UNPOOLED` 相同，並在子進程明確將 `DATABASE_URL` 指派為 `TEST_DATABASE_URL`。
+  - 測試全程採 Email／密碼登入（關閉 Google OAuth），OpenStreetMap 圖磚請求以本地 `1×1` PNG 攔截，零外部網路依賴。
+- **8 大核心 E2E 規格（`tests/e2e/*.spec.ts`）**：
+  - `auth-redirect.spec.ts`、`trip-itinerary-dnd.spec.ts`、`map-view.spec.ts`、`expenses-settlement.spec.ts`、`tickets-qr-rbac.spec.ts`、`collab-invite-rbac.spec.ts`、`share-export-print.spec.ts`、`pwa-offline-mobile.spec.ts`。
+- **本地執行指令**：
+  - 初次安裝瀏覽器：`pnpm exec playwright install chromium`
+  - 執行 E2E（需先 `pnpm build`）：`pnpm test:e2e`（或 UI 模式 `pnpm test:e2e:ui`）
+- **GitHub Actions CI 整合**：`.github/workflows/ci.yml` 新增獨立 `Playwright E2E` job，於失敗時自動上傳 `playwright-report/`（保留 7 天）。
+
+### Phase 1–4 交付狀態總結與刻意不納入項目
+- **已完成收官**：Tabi Phase 1–4 既定路線圖（PR #1–#13）已全面完成並納入 CI 自動化驗證。
+- **刻意不納入／後續可選項目**：
+  - Resend 邀請寄信
+  - 免費免卡物件儲存 PDF／圖片憑證附件上傳
+  - 免費層 LLM API 解析預訂確認信

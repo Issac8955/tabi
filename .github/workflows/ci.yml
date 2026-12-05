@@ -85,3 +85,63 @@ jobs:
 
       - name: Production Build
         run: pnpm build
+
+  e2e:
+    name: Playwright E2E
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tabi_test
+          POSTGRES_PASSWORD: tabi_test_password
+          POSTGRES_DB: tabi_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U tabi_test -d tabi_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      TEST_DATABASE_URL: postgresql://tabi_test:tabi_test_password@localhost:5432/tabi_test
+      BETTER_AUTH_SECRET: ci-only-dummy-secret-at-least-32-characters-long
+      BETTER_AUTH_URL: http://localhost:3100
+      NEXT_PUBLIC_APP_URL: http://localhost:3100
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js (from .nvmrc)
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run Drizzle Migrations (CI Test DB)
+        run: pnpm db:migrate:test
+
+      - name: Production Build
+        run: pnpm build
+
+      - name: Run Playwright E2E Tests
+        run: pnpm test:e2e
+
+      - name: Upload Playwright Report on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7

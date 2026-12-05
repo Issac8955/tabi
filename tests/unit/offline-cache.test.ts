@@ -238,6 +238,7 @@ describe("offline snapshot cache and user isolation", () => {
     };
 
     const postedMessages: unknown[] = [];
+    const unregisterMock = vi.fn().mockResolvedValue(true);
     const serviceWorker = {
       controller: {
         postMessage(message: unknown, transfer?: Transferable[]) {
@@ -246,6 +247,7 @@ describe("offline snapshot cache and user isolation", () => {
           port?.postMessage?.({ ok: true });
         },
       },
+      getRegistrations: vi.fn().mockResolvedValue([{ unregister: unregisterMock }]),
     };
 
     await clearClientOfflineState({
@@ -261,6 +263,7 @@ describe("offline snapshot cache and user isolation", () => {
     expect(storage.keysSnapshot()).toEqual(["unrelated:pref"]);
     expect(deletedCaches).toEqual(["tabi-static-v1", "tabi-shell-v1"]);
     expect(postedMessages).toEqual([{ type: "CLEAR_TABI_CACHES" }]);
+    expect(unregisterMock).toHaveBeenCalledTimes(1);
   });
 
   it("performSignOut executes signOut -> clearOfflineState -> hard navigation in order", async () => {

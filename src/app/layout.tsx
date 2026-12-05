@@ -1,6 +1,5 @@
 import type { Metadata, Viewport } from "next";
 import { JetBrains_Mono, Noto_Sans_TC } from "next/font/google";
-import { PwaRegistrar } from "@/components/pwa/pwa-registrar";
 import { Toaster } from "@/components/ui/sonner";
 import "./globals.css";
 
@@ -62,7 +61,6 @@ export default function RootLayout({
       <body className="min-h-screen bg-background text-foreground font-sans antialiased">
         {children}
         <Toaster />
-        <PwaRegistrar />
       </body>
     </html>
   );

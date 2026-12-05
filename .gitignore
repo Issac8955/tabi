@@ -22,3 +22,8 @@ yarn-debug.log*
 .env
 .env.*
 !.env.example
+
+# Playwright E2E
+playwright-report/
+test-results/
+blob-report/

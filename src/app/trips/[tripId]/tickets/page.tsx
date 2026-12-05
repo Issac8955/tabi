@@ -1,17 +1,8 @@
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import {
-  ArrowLeft,
-  Calendar,
-  Compass,
-  Receipt,
-  Settings,
-  Ticket,
-} from "lucide-react";
+import { Calendar, Ticket } from "lucide-react";
 import { TripOfflineSyncBar } from "@/components/pwa/trip-offline-sync-bar";
 import { TripTicketsWorkspace } from "@/components/tickets/trip-tickets-workspace";
 import { TripRoleBadge } from "@/components/trips/trip-role-badge";
-import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { getServerSession } from "@/lib/auth-session";
 import { resolveSafeNextPath } from "@/lib/safe-redirect";
@@ -43,45 +34,11 @@ export default async function TripTicketsPage({ params }: TripTicketsPageProps) 
   }
 
   const { trip, role, tickets } = overview;
-  const canEdit = role === "owner" || role === "editor";
   const privateCount = tickets.filter((t) => t.visibility === "private").length;
   const sharedCount = tickets.length - privateCount;
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-4xl space-y-6 px-4 py-8">
-      {/* Top Navigation */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button asChild variant="outline" size="sm" className="bg-white">
-          <Link href={`/trips/${trip.id}`}>
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>返回行程本</span>
-          </Link>
-        </Button>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button asChild variant="outline" size="sm" className="bg-white">
-            <Link href={`/trips/${trip.id}/today`}>
-              <Compass className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>今日視圖</span>
-            </Link>
-          </Button>
-
-          <Button asChild variant="outline" size="sm" className="bg-white">
-            <Link href={`/trips/${trip.id}/expenses`}>
-              <Receipt className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>記帳分帳</span>
-            </Link>
-          </Button>
-
-          <Button asChild variant="outline" size="sm" className="bg-white">
-            <Link href={`/trips/${trip.id}/settings`}>
-              <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{canEdit ? "旅程設定" : "旅程資訊"}</span>
-            </Link>
-          </Button>
-        </div>
-      </div>
-
+    <main className="mx-auto w-full max-w-4xl space-y-6 px-4 py-6">
       {/* Boarding Pass Vault Header */}
       <Card className="overflow-hidden border-border bg-card">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-secondary/50 px-5 py-3">

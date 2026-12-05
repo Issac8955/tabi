@@ -111,7 +111,7 @@ export function OfflineViewer() {
   }
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-3xl space-y-6 px-4 py-8">
+    <main className="tabi-page-enter mx-auto min-h-screen w-full max-w-3xl space-y-6 px-4 py-8">
       {/* Top Status & Navigation */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div

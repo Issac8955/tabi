@@ -1,0 +1,276 @@
+"use client";
+
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import {
+  ArrowLeft,
+  BookOpen,
+  Compass,
+  Download,
+  Printer,
+  Receipt,
+  Settings,
+  Ticket,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+interface TripTabsNavProps {
+  tripId: string;
+  canEdit: boolean;
+}
+
+type TripTabKey = "itinerary" | "today" | "expenses" | "tickets" | "settings";
+
+interface IndicatorState {
+  left: number;
+  width: number;
+  ready: boolean;
+  animate: boolean;
+}
+
+export function TripTabsNav({ tripId, canEdit }: TripTabsNavProps) {
+  const pathname = usePathname();
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const tabRefs = useRef<Record<TripTabKey, HTMLAnchorElement | null>>({
+    itinerary: null,
+    today: null,
+    expenses: null,
+    tickets: null,
+    settings: null,
+  });
+  const hasInitializedRef = useRef(false);
+  const prevActiveKeyRef = useRef<TripTabKey | null>(null);
+
+  const [indicator, setIndicator] = useState<IndicatorState>({
+    left: 0,
+    width: 0,
+    ready: false,
+    animate: false,
+  });
+
+  const isPrintRoute = pathname
+    ? pathname === `/trips/${tripId}/print` ||
+      pathname.startsWith(`/trips/${tripId}/print/`)
+    : false;
+
+  const activeKey: TripTabKey =
+    pathname === `/trips/${tripId}/today`
+      ? "today"
+      : pathname === `/trips/${tripId}/expenses`
+        ? "expenses"
+        : pathname === `/trips/${tripId}/tickets`
+          ? "tickets"
+          : pathname === `/trips/${tripId}/settings`
+            ? "settings"
+            : "itinerary";
+
+  const tabs: Array<{
+    key: TripTabKey;
+    label: string;
+    href: string;
+    icon: typeof BookOpen;
+  }> = [
+    {
+      key: "itinerary",
+      label: "行程本",
+      href: `/trips/${tripId}`,
+      icon: BookOpen,
+    },
+    {
+      key: "today",
+      label: "今日視圖",
+      href: `/trips/${tripId}/today`,
+      icon: Compass,
+    },
+    {
+      key: "expenses",
+      label: "記帳分帳",
+      href: `/trips/${tripId}/expenses`,
+      icon: Receipt,
+    },
+    {
+      key: "tickets",
+      label: "票證庫",
+      href: `/trips/${tripId}/tickets`,
+      icon: Ticket,
+    },
+    {
+      key: "settings",
+      label: canEdit ? "旅程設定" : "旅程資訊",
+      href: `/trips/${tripId}/settings`,
+      icon: Settings,
+    },
+  ];
+
+  const syncIndicator = useCallback(
+    (animate: boolean) => {
+      if (isPrintRoute) {
+        return;
+      }
+
+      const activeEl = tabRefs.current[activeKey];
+      if (!activeEl) {
+        return;
+      }
+
+      setIndicator({
+        left: activeEl.offsetLeft,
+        width: activeEl.offsetWidth,
+        ready: true,
+        animate,
+      });
+    },
+    [activeKey, isPrintRoute],
+  );
+
+  useLayoutEffect(() => {
+    if (isPrintRoute) {
+      return;
+    }
+
+    const isRouteSwitch =
+      hasInitializedRef.current && prevActiveKeyRef.current !== activeKey;
+    hasInitializedRef.current = true;
+    prevActiveKeyRef.current = activeKey;
+
+    syncIndicator(isRouteSwitch);
+
+    const activeEl = tabRefs.current[activeKey];
+    if (activeEl && typeof activeEl.scrollIntoView === "function") {
+      const prefersReducedMotion =
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      activeEl.scrollIntoView({
+        inline: "nearest",
+        block: "nearest",
+        behavior: isRouteSwitch && !prefersReducedMotion ? "smooth" : "auto",
+      });
+    }
+
+    const trackEl = trackRef.current;
+    let observer: ResizeObserver | null = null;
+    if (trackEl && typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(() => {
+        syncIndicator(false);
+      });
+      observer.observe(trackEl);
+    }
+
+    let cancelled = false;
+    if (typeof document !== "undefined" && document.fonts?.ready) {
+      document.fonts.ready.then(() => {
+        if (!cancelled) {
+          syncIndicator(false);
+        }
+      });
+    }
+
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+    };
+  }, [activeKey, isPrintRoute, syncIndicator]);
+
+  if (isPrintRoute) {
+    return null;
+  }
+
+  return (
+    <nav
+      aria-label="旅程分頁導覽"
+      className="sticky top-0 z-30 border-b border-border bg-card print:hidden"
+    >
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-1.5 px-4 pt-2.5">
+        {/* Top Utility Row */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button
+            asChild
+            variant="outline"
+            size="sm"
+            className="h-7 bg-white px-2.5 text-xs"
+          >
+            <Link href="/trips">
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>返回我的旅程</span>
+            </Link>
+          </Button>
+
+          <div className="flex items-center gap-1.5">
+            <Button
+              asChild
+              variant="outline"
+              size="sm"
+              className="h-7 bg-white px-2.5 text-xs"
+            >
+              <Link href={`/trips/${tripId}/print`}>
+                <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>列印行程</span>
+              </Link>
+            </Button>
+
+            <Button
+              asChild
+              variant="outline"
+              size="sm"
+              className="h-7 bg-white px-2.5 text-xs"
+            >
+              <a href={`/api/trips/${tripId}/export/ics`} download>
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>匯出 .ics</span>
+              </a>
+            </Button>
+          </div>
+        </div>
+
+        {/* Scrollable 5-Tab Track with Relative Indicator Parent */}
+        <div className="tabi-tabs-scroll overflow-x-auto">
+          <div
+            ref={trackRef}
+            className="relative inline-flex min-w-full items-center gap-1 sm:gap-2"
+          >
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = tab.key === activeKey;
+              return (
+                <Link
+                  key={tab.key}
+                  ref={(el) => {
+                    tabRefs.current[tab.key] = el;
+                  }}
+                  href={tab.href}
+                  aria-current={isActive ? "page" : undefined}
+                  className={cn(
+                    "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-2 text-xs font-medium transition-colors sm:text-sm",
+                    isActive
+                      ? "font-semibold text-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{tab.label}</span>
+                </Link>
+              );
+            })}
+
+            <span
+              aria-hidden="true"
+              className={cn(
+                "pointer-events-none absolute bottom-0 left-0 h-[2px] bg-foreground",
+                indicator.animate
+                  ? "transition-[transform,width] duration-200 ease-out motion-reduce:transition-none"
+                  : "",
+              )}
+              style={{
+                width: `${indicator.width}px`,
+                transform: `translateX(${indicator.left}px)`,
+                opacity: indicator.ready ? 1 : 0,
+              }}
+            />
+          </div>
+        </div>
+      </div>
+    </nav>
+  );
+}

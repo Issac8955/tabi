@@ -1,10 +1,8 @@
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { ArrowLeft, Calendar, MapPin, Ticket } from "lucide-react";
+import { Calendar, MapPin, Ticket } from "lucide-react";
 import { TodayViewPanel } from "@/components/itinerary/today-view-panel";
 import { TripOfflineSyncBar } from "@/components/pwa/trip-offline-sync-bar";
 import { TripRoleBadge } from "@/components/trips/trip-role-badge";
-import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { getServerSession } from "@/lib/auth-session";
 import { resolveSafeNextPath } from "@/lib/safe-redirect";
@@ -40,20 +38,7 @@ export default async function TodayViewPage({ params }: TodayViewPageProps) {
   const todayState = computeTodayViewState({ trip, days, items });
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-3xl space-y-6 px-4 py-8">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button asChild variant="outline" size="sm" className="bg-white">
-          <Link href={`/trips/${trip.id}`}>
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>返回行程本</span>
-          </Link>
-        </Button>
-
-        <Button asChild variant="ghost" size="sm">
-          <Link href="/trips">所有旅程</Link>
-        </Button>
-      </div>
-
+    <main className="mx-auto w-full max-w-3xl space-y-6 px-4 py-6">
       <Card className="overflow-hidden border-border bg-card">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-secondary/50 px-5 py-3">
           <div className="flex items-center gap-2">

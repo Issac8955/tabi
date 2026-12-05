@@ -10,6 +10,7 @@ import { TripSettingsForm } from "@/components/trips/trip-settings-form";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { getServerSession } from "@/lib/auth-session";
+import { resolveSafeNextPath } from "@/lib/safe-redirect";
 import {
   listTripInvitations,
   listTripMembers,
@@ -27,12 +28,12 @@ interface TripSettingsPageProps {
 export default async function TripSettingsPage({
   params,
 }: TripSettingsPageProps) {
+  const { tripId } = await params;
   const session = await getServerSession();
   if (!session) {
-    redirect("/");
+    const safeNext = resolveSafeNextPath(`/trips/${tripId}/settings`);
+    redirect(`/?next=${encodeURIComponent(safeNext)}`);
   }
-
-  const { tripId } = await params;
 
   let data;
   try {

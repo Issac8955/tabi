@@ -31,6 +31,7 @@ import {
   updateItineraryItemAction,
 } from "@/actions/itinerary";
 import { CategoryStamp } from "@/components/itinerary/category-stamp";
+import { useOnlineStatus } from "@/hooks/use-online-status";
 import { DayHeaderEditor } from "@/components/itinerary/day-header-editor";
 import { DroppableContainer } from "@/components/itinerary/droppable-container";
 import { ItineraryItemDialog } from "@/components/itinerary/itinerary-item-dialog";
@@ -74,6 +75,8 @@ export function TripItineraryWorkspace({
   canEdit,
 }: TripItineraryWorkspaceProps) {
   const router = useRouter();
+  const isOnline = useOnlineStatus();
+  const effectiveCanEdit = canEdit && isOnline;
   const [itemsState, setItemsState] = useState<ItineraryItemWithVotes[]>(items);
   const [activeView, setActiveView] = useState<"list" | "map">("list");
   const [mobileFilter, setMobileFilter] = useState<
@@ -177,7 +180,7 @@ export function TripItineraryWorkspace({
 
   function handleDragOver(event: DragOverEvent) {
     const { active, over } = event;
-    if (!over || !canEdit) {
+    if (!over || !effectiveCanEdit) {
       return;
     }
 
@@ -243,7 +246,7 @@ export function TripItineraryWorkspace({
     const { active, over } = event;
     setActiveDragId(null);
 
-    if (!over || !canEdit) {
+    if (!over || !effectiveCanEdit) {
       setItemsState(items);
       return;
     }
@@ -338,18 +341,29 @@ export function TripItineraryWorkspace({
   }
 
   function openCreateForDay(tripDayId: string | null) {
+    if (!effectiveCanEdit) {
+      toast.error("目前為離線模式，無法新增行程項目。");
+      return;
+    }
     setEditingItem(null);
     setDefaultTripDayId(tripDayId);
     setDialogOpen(true);
   }
 
   function openEdit(item: ItineraryItemWithVotes) {
+    if (!effectiveCanEdit) {
+      toast.error("目前為離線模式，無法編輯行程項目。");
+      return;
+    }
     setEditingItem(item);
     setDefaultTripDayId(item.tripDayId);
     setDialogOpen(true);
   }
 
   async function handleReorder(itemId: string, direction: "up" | "down") {
+    if (!effectiveCanEdit) {
+      return;
+    }
     setBusyItemId(itemId);
     try {
       const result = await reorderItineraryItemAction(trip.id, {
@@ -369,6 +383,9 @@ export function TripItineraryWorkspace({
   }
 
   async function handleDelete(item: ItineraryItemWithVotes) {
+    if (!effectiveCanEdit) {
+      return;
+    }
     setBusyItemId(item.id);
     try {
       const result = await deleteItineraryItemAction(trip.id, item.id);
@@ -386,6 +403,9 @@ export function TripItineraryWorkspace({
   }
 
   async function handleMoveToWishlist(item: ItineraryItemWithVotes) {
+    if (!effectiveCanEdit) {
+      return;
+    }
     setBusyItemId(item.id);
     try {
       const result = await updateItineraryItemAction(trip.id, item.id, {
@@ -420,6 +440,9 @@ export function TripItineraryWorkspace({
     item: ItineraryItemWithVotes,
     tripDayId: string,
   ) {
+    if (!effectiveCanEdit) {
+      return;
+    }
     setBusyItemId(item.id);
     try {
       const result = await updateItineraryItemAction(trip.id, item.id, {
@@ -456,6 +479,10 @@ export function TripItineraryWorkspace({
   }
 
   async function handleToggleVote(itemId: string) {
+    if (!isOnline) {
+      toast.error("離線狀態無法進行投票。");
+      return;
+    }
     const snapshot = itemsState;
     setItemsState((prev) =>
       prev.map((item) => {
@@ -563,9 +590,11 @@ export function TripItineraryWorkspace({
           <p className="hidden font-mono text-xs text-muted-foreground xl:block">
             {activeView === "map"
               ? "依行程順序顯示每日路線與直線距離，點擊標記檢視站點詳情"
-              : canEdit
-                ? "可拖拉左側卡片調整順序、跨日移動或拖入右側靈感清單"
-                : "唯讀檢視：可於右側靈感清單為心儀項目投票"}
+              : !isOnline
+                ? "離線模式：僅可唯讀檢視行程、當地地址與地圖"
+                : effectiveCanEdit
+                  ? "可拖拉左側卡片調整順序、跨日移動或拖入右側靈感清單"
+                  : "唯讀檢視：可於右側靈感清單為心儀項目投票"}
           </p>
 
           {canEdit ? (
@@ -574,6 +603,7 @@ export function TripItineraryWorkspace({
                 type="button"
                 variant="outline"
                 size="sm"
+                disabled={!isOnline}
                 onClick={() => openCreateForDay(null)}
                 className="bg-white"
               >
@@ -583,6 +613,7 @@ export function TripItineraryWorkspace({
               <Button
                 type="button"
                 size="sm"
+                disabled={!isOnline}
                 onClick={() => openCreateForDay(days[0]?.id ?? null)}
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
@@ -597,7 +628,7 @@ export function TripItineraryWorkspace({
             trip={trip}
             days={days}
             items={itemsState}
-            canEdit={canEdit}
+            canEdit={effectiveCanEdit}
             onEditItem={openEdit}
           />
         ) : (
@@ -664,6 +695,7 @@ export function TripItineraryWorkspace({
                               type="button"
                               variant="outline"
                               size="sm"
+                              disabled={!isOnline}
                               onClick={() => openCreateForDay(day.id)}
                               className="h-7 bg-white px-2.5 text-xs"
                             >
@@ -677,7 +709,7 @@ export function TripItineraryWorkspace({
                           <DayHeaderEditor
                             tripId={trip.id}
                             day={day}
-                            canEdit={canEdit}
+                            canEdit={effectiveCanEdit}
                             onUpdated={() => router.refresh()}
                           />
                         </div>
@@ -703,8 +735,9 @@ export function TripItineraryWorkspace({
                                   destination={trip.destination}
                                   tripStartDate={trip.startDate}
                                   days={days}
-                                  canEdit={canEdit}
-                                  canDrag={canEdit}
+                                  canEdit={effectiveCanEdit}
+                                  canDrag={effectiveCanEdit}
+                                  isOffline={!isOnline}
                                   isFirst={index === 0}
                                   isLast={index === dayItems.length - 1}
                                   isBusy={busyItemId === item.id}
@@ -791,8 +824,9 @@ export function TripItineraryWorkspace({
                           destination={trip.destination}
                           tripStartDate={trip.startDate}
                           days={days}
-                          canEdit={canEdit}
-                          canDrag={canEdit && wishlistSort === "manual"}
+                          canEdit={effectiveCanEdit}
+                          canDrag={effectiveCanEdit && wishlistSort === "manual"}
+                          isOffline={!isOnline}
                           isFirst={index === 0}
                           isLast={index === displayedWishlistItems.length - 1}
                           isBusy={busyItemId === item.id}

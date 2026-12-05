@@ -1,0 +1,227 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { CloudOff, RefreshCw, Wifi } from "lucide-react";
+import { toast } from "sonner";
+import type { TripRole } from "@/db/schema";
+import { useOnlineStatus } from "@/hooks/use-online-status";
+import { Button } from "@/components/ui/button";
+import {
+  clearClientOfflineState,
+  formatOfflineSyncTime,
+  getTripSnapshot,
+  saveTripItinerarySnapshot,
+  saveTripTicketsSnapshot,
+} from "@/lib/offline-cache";
+import type { ItineraryItemRecord, TripItineraryData } from "@/services/itinerary";
+import type { TicketDetail, TripTicketsOverview } from "@/services/tickets";
+import type { TripDayRecord, TripRecord } from "@/services/trips";
+
+interface TripOfflineSyncBarProps {
+  userId: string;
+  trip: TripRecord;
+  role: TripRole;
+  itinerary?: {
+    days: TripDayRecord[];
+    items: ItineraryItemRecord[];
+  };
+  tickets?: TicketDetail[];
+}
+
+export function TripOfflineSyncBar({
+  userId,
+  trip,
+  role,
+  itinerary,
+  tickets,
+}: TripOfflineSyncBarProps) {
+  const isOnline = useOnlineStatus();
+  const [syncedAt, setSyncedAt] = useState<string | null>(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function syncInitialSnapshot() {
+      try {
+        if (itinerary) {
+          const saved = await saveTripItinerarySnapshot({
+            userId,
+            trip,
+            role,
+            days: itinerary.days,
+            items: itinerary.items,
+          });
+          if (!cancelled) {
+            setSyncedAt(saved.syncedAt);
+          }
+          return;
+        }
+
+        if (tickets) {
+          const saved = await saveTripTicketsSnapshot({
+            userId,
+            trip,
+            role,
+            tickets,
+          });
+          if (!cancelled) {
+            setSyncedAt(saved.syncedAt);
+          }
+          return;
+        }
+
+        const existing = await getTripSnapshot(userId, trip.id);
+        if (!cancelled && existing) {
+          setSyncedAt(existing.syncedAt);
+        }
+      } catch {
+        // Ignore browser storage quota/private-mode errors
+      }
+    }
+
+    syncInitialSnapshot();
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, trip, role, itinerary, tickets]);
+
+  async function handleRefreshSnapshot() {
+    if (!isOnline) {
+      toast.error("目前為離線狀態，無法從伺服器更新快照。");
+      return;
+    }
+
+    setIsSyncing(true);
+    try {
+      const [itemsRes, ticketsRes] = await Promise.all([
+        fetch(`/api/trips/${trip.id}/items`, { cache: "no-store" }),
+        fetch(`/api/trips/${trip.id}/tickets`, { cache: "no-store" }),
+      ]);
+
+      if (itemsRes.status === 401 || ticketsRes.status === 401) {
+        await clearClientOfflineState();
+        toast.error("登入狀態已逾時，請重新登入。");
+        const currentPath =
+          typeof window !== "undefined"
+            ? `${window.location.pathname}${window.location.search}`
+            : `/trips/${trip.id}`;
+        window.location.assign(`/?next=${encodeURIComponent(currentPath)}`);
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      let updated = false;
+
+      if (itemsRes.ok) {
+        const payload = (await itemsRes.json()) as {
+          ok?: boolean;
+          data?: TripItineraryData;
+        };
+        if (payload.ok && payload.data) {
+          const saved = await saveTripItinerarySnapshot({
+            userId,
+            trip: payload.data.trip,
+            role: payload.data.role,
+            days: payload.data.days,
+            items: payload.data.items,
+            syncedAt: nowIso,
+          });
+          setSyncedAt(saved.syncedAt);
+          updated = true;
+        }
+      }
+
+      if (ticketsRes.ok) {
+        const payload = (await ticketsRes.json()) as {
+          ok?: boolean;
+          data?: TripTicketsOverview;
+        };
+        if (payload.ok && payload.data) {
+          const saved = await saveTripTicketsSnapshot({
+            userId,
+            trip: payload.data.trip,
+            role: payload.data.role,
+            tickets: payload.data.tickets,
+            syncedAt: nowIso,
+          });
+          setSyncedAt(saved.syncedAt);
+          updated = true;
+        }
+      }
+
+      if (updated) {
+        toast.success("已更新行程與票證離線快照");
+      } else {
+        toast.error("更新離線快照失敗，請稍後再試。");
+      }
+    } catch {
+      toast.error("連線異常，無法更新離線快照。");
+    } finally {
+      setIsSyncing(false);
+    }
+  }
+
+  const formattedSync = syncedAt ? formatOfflineSyncTime(syncedAt) : "同步中";
+
+  if (!isOnline) {
+    return (
+      <div
+        role="status"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#C84B31]/40 bg-[#C84B31]/8 px-4 py-2.5 text-xs text-foreground"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <CloudOff
+            className="h-4 w-4 shrink-0 text-[#C84B31]"
+            aria-hidden="true"
+          />
+          <span className="font-mono font-medium tabular-nums">
+            離線模式・最後同步：{formattedSync}
+          </span>
+          <span className="hidden text-muted-foreground sm:inline">
+            · 已停用新增、編輯與排序操作
+          </span>
+        </div>
+
+        <Button
+          asChild
+          variant="outline"
+          size="sm"
+          className="h-7 shrink-0 bg-white px-2.5 text-xs"
+        >
+          <Link href="/offline">開啟離線檢視本</Link>
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card px-4 py-2 text-xs text-muted-foreground">
+      <div className="flex min-w-0 items-center gap-2">
+        <Wifi
+          className="h-3.5 w-3.5 shrink-0 text-[#2D6A4F]"
+          aria-hidden="true"
+        />
+        <span className="font-mono tabular-nums">
+          離線快照已保存・最後同步：{formattedSync}
+        </span>
+      </div>
+
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={isSyncing}
+        onClick={handleRefreshSnapshot}
+        className="h-7 shrink-0 gap-1.5 bg-white px-2.5 text-xs text-foreground"
+      >
+        <RefreshCw
+          className={isSyncing ? "h-3 w-3 animate-spin" : "h-3 w-3"}
+          aria-hidden="true"
+        />
+        <span>{isSyncing ? "同步中..." : "更新離線快照"}</span>
+      </Button>
+    </div>
+  );
+}

@@ -185,8 +185,21 @@
   - `GET /api/trips/[tripId]/export/ics` 與 `/trips/[tripId]/print`：需登入且為該旅程成員（`owner` / `editor` / `viewer`，非成員回傳 `404`、未登入回傳 `401`／跳轉登入），`/trips/[tripId]/print` 採登機證實體行程表 `@media print` 排版（含當地地址與備註）。
   - `GET /api/share/[token]/ics?startDate=YYYY-MM-DD`：支援未登入訪客匯出公開範本，預設以目的地今日為起始日（絕不洩漏原旅程擁有者出發日期、內部 ID 或任何備註），且套用 `X-Robots-Tag: noindex, nofollow`、`Referrer-Policy: no-referrer` 與 `Cache-Control: no-store`。
 
-### 後續路線圖（PR #11 期間嚴禁提前實作）
+### Phase 4 Part 3（PR #12：輕量原生 PWA 離線快取、登出清快取與 Production 收尾加固，`feat/pr-12-pwa-offline-hardening`）
+- **原生 PWA Manifest、圖示與 Service Worker（零外部 PWA 套件）**：
+  - `src/app/manifest.ts` 定義 Tabi 品牌名稱、登機證色票（`theme_color: "#181715"`、`background_color: "#F7F5F0"`）、`display: "standalone"`、`start_url: "/trips"` 與 192／512 圖示；搭配 `src/app/icon.tsx`、`src/app/apple-icon.tsx` 與靜態 `public/favicon.ico`。
+  - `public/sw.js` 嚴格白名單：僅快取同源 `GET` 靜態資源與 `/offline` 頁；一律跳過非 `GET`、跨網域請求、`/api/*`（含 `/api/auth/*`、`/api/health`）、`/invite/*` 與 `/sw.js`；支援 `CLEAR_TABI_CACHES` 指令清空所有 `tabi-*` Cache Storage。
+  - `next.config.ts` 為 `/sw.js` 設定 `Cache-Control: no-cache, no-store, must-revalidate` 與 `Content-Type: application/javascript; charset=utf-8`，並為 `/invite/:path*` 加上 `Referrer-Policy: no-referrer`。
+- **使用者隔離離線快照與登出清場（`src/lib/offline-cache.ts`）**：
+  - 瀏覽器端 IndexedDB（含 `localStorage` 降級）以 `userId` 嚴格隔離儲存唯讀旅程、行程、當地地址與票務 QR 碼快照；偵測帳號切換時先行清空舊帳號快照；嚴禁存放 Session Token 或 Auth Cookie。
+  - 提供 `/offline` 離線檢視頁（唯讀今日視圖、當地地址卡與全屏向量 QR 碼）；離線狀態明確顯示同步時間並停用寫入／排序／投票操作。
+  - 登出或遇 `401` 時執行 `clearClientOfflineState()` 清空 IndexedDB/`localStorage`、刪除 `tabi-*` Cache Storage 並通知 Service Worker，再以 `window.location.assign("/")` 硬重載清空 Client Router Cache。
+- **Production 上線收尾修復**：
+  - `src/middleware.ts` 與 `trips/*` 頁面統一保留安全 `?next=` 回跳路徑（經 `resolveSafeNextPath` 防開放重導向）。
+  - 補齊 `src/app/global-error.tsx`、`/trips/loading.tsx` 與 `/trips/[tripId]/loading.tsx` 載入骨架，並將 `postcss` 安全修補版（`>=8.5.23`）鎖入 `pnpm-workspace.yaml`。
+
+### 後續路線圖（PR #12 期間嚴禁提前實作）
 - **Phase 2 選配收尾**：Resend 邀請寄信。
 - **Phase 3 選配擴展**：免費免卡物件儲存 PDF／圖片憑證附件上傳。
 - **Phase 4 後續**：
-  - 免費層 LLM API 解析預訂確認信、PWA 離線快取、Playwright E2E 測試。
+  - 免費層 LLM API 解析預訂確認信、Playwright E2E 測試。

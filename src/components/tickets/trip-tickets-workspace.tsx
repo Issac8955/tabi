@@ -18,6 +18,7 @@ import { deleteTicketAction } from "@/actions/tickets";
 import { TicketCheckinDialog } from "@/components/tickets/ticket-checkin-dialog";
 import { TicketDialog } from "@/components/tickets/ticket-dialog";
 import { Button } from "@/components/ui/button";
+import { useOnlineStatus } from "@/hooks/use-online-status";
 import { Card } from "@/components/ui/card";
 import {
   TICKET_TYPE_META,
@@ -37,6 +38,7 @@ type TicketFilterMode = "all" | "private" | TicketTypeValue;
 
 export function TripTicketsWorkspace({ overview }: TripTicketsWorkspaceProps) {
   const router = useRouter();
+  const isOnline = useOnlineStatus();
   const [filterMode, setFilterMode] = useState<TicketFilterMode>("all");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingTicket, setEditingTicket] = useState<TicketDetail | null>(null);
@@ -44,6 +46,7 @@ export function TripTicketsWorkspace({ overview }: TripTicketsWorkspaceProps) {
   const [busyTicketId, setBusyTicketId] = useState<string | null>(null);
 
   const canEdit = overview.role === "owner" || overview.role === "editor";
+  const canMutateOnline = canEdit && isOnline;
 
   const privateCount = useMemo(
     () => overview.tickets.filter((t) => t.visibility === "private").length,
@@ -61,11 +64,19 @@ export function TripTicketsWorkspace({ overview }: TripTicketsWorkspaceProps) {
   }, [overview.tickets, filterMode]);
 
   function openCreateDialog() {
+    if (!canMutateOnline) {
+      toast.error("目前為離線模式，無法新增票證。");
+      return;
+    }
     setEditingTicket(null);
     setDialogOpen(true);
   }
 
   function openEditDialog(ticket: TicketDetail) {
+    if (!canMutateOnline) {
+      toast.error("目前為離線模式，無法編輯票證。");
+      return;
+    }
     setEditingTicket(ticket);
     setDialogOpen(true);
   }
@@ -80,6 +91,10 @@ export function TripTicketsWorkspace({ overview }: TripTicketsWorkspaceProps) {
   }
 
   async function handleDeleteTicket(ticket: TicketDetail) {
+    if (!canMutateOnline) {
+      toast.error("目前為離線模式，無法刪除票證。");
+      return;
+    }
     setBusyTicketId(ticket.id);
     try {
       const result = await deleteTicketAction(overview.trip.id, ticket.id);
@@ -157,7 +172,12 @@ export function TripTicketsWorkspace({ overview }: TripTicketsWorkspaceProps) {
           </div>
 
           {canEdit ? (
-            <Button type="button" size="sm" onClick={openCreateDialog}>
+            <Button
+              type="button"
+              size="sm"
+              disabled={!isOnline}
+              onClick={openCreateDialog}
+            >
               <Plus className="h-4 w-4" aria-hidden="true" />
               <span>新增票證</span>
             </Button>
@@ -353,7 +373,7 @@ export function TripTicketsWorkspace({ overview }: TripTicketsWorkspaceProps) {
                             type="button"
                             variant="ghost"
                             size="sm"
-                            disabled={isBusy}
+                            disabled={isBusy || !isOnline}
                             onClick={() => openEditDialog(ticket)}
                             className="h-7 px-2 text-xs text-muted-foreground"
                           >
@@ -364,7 +384,7 @@ export function TripTicketsWorkspace({ overview }: TripTicketsWorkspaceProps) {
                             type="button"
                             variant="ghost"
                             size="sm"
-                            disabled={isBusy}
+                            disabled={isBusy || !isOnline}
                             onClick={() => handleDeleteTicket(ticket)}
                             className="h-7 px-2 text-xs text-destructive hover:text-destructive"
                           >

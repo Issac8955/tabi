@@ -510,3 +510,36 @@ export const tripTickets = pgTable(
     ),
   ],
 );
+
+export const tripPublicShares = pgTable(
+  "trip_public_shares",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    tripId: text("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    createdByUserId: text("created_by_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    revokedAt: timestamp("revoked_at"),
+    cloneCount: integer("clone_count").default(0).notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at")
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("trip_public_shares_trip_idx").on(table.tripId),
+    uniqueIndex("trip_public_shares_active_trip_unique")
+      .on(table.tripId)
+      .where(sql`${table.revokedAt} IS NULL`),
+    check(
+      "trip_public_shares_clone_count_non_negative",
+      sql`${table.cloneCount} >= 0`,
+    ),
+  ],
+);

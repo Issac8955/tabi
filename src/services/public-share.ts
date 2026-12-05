@@ -1,0 +1,456 @@
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { getDb, type Database } from "@/db";
+import {
+  itineraryItems,
+  tripDays,
+  tripMembers,
+  tripPublicShares,
+  trips,
+  type ItineraryCategory,
+} from "@/db/schema";
+import { addDaysToIsoDate, calculateTripDayCount } from "@/lib/date";
+import {
+  generateRawInviteToken,
+  hashInviteToken,
+  isValidRawInviteTokenFormat,
+} from "@/lib/invite-token";
+import { isSafeHttpUrl } from "@/lib/maps";
+import {
+  buildDefaultCloneTitle,
+  cloneSharedTripSchema,
+  type CloneSharedTripInput,
+} from "@/lib/validations/share";
+import { AppError } from "./errors";
+import { requireTripRole } from "./permissions";
+import type { TripRecord } from "./trips";
+
+export interface TripPublicShareSummary {
+  id: string;
+  cloneCount: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface PublicSharedDay {
+  dayNumber: number;
+  title: string | null;
+}
+
+export interface PublicSharedItem {
+  dayNumber: number;
+  category: ItineraryCategory;
+  title: string;
+  startTime: string | null;
+  endTime: string | null;
+  locationName: string | null;
+  address: string | null;
+  localAddress: string | null;
+  mapUrl: string | null;
+  lat: number | null;
+  lng: number | null;
+  sortOrder: number;
+}
+
+export interface PublicSharedTripData {
+  trip: {
+    title: string;
+    destination: string;
+    dayCount: number;
+    timezone: string;
+    baseCurrency: string;
+  };
+  days: PublicSharedDay[];
+  items: PublicSharedItem[];
+  cloneCount: number;
+}
+
+type DbExecutor = Pick<Database, "select" | "insert" | "update" | "delete">;
+
+async function touchTripUpdatedAt(
+  tx: DbExecutor,
+  tripId: string,
+): Promise<void> {
+  await tx
+    .update(trips)
+    .set({ updatedAt: new Date() })
+    .where(eq(trips.id, tripId));
+}
+
+export async function getTripPublicShareStatus(
+  userId: string,
+  tripId: string,
+): Promise<{ activeShare: TripPublicShareSummary | null }> {
+  await requireTripRole(userId, tripId, ["owner"]);
+  const db = getDb();
+
+  const [share] = await db
+    .select({
+      id: tripPublicShares.id,
+      cloneCount: tripPublicShares.cloneCount,
+      createdAt: tripPublicShares.createdAt,
+      updatedAt: tripPublicShares.updatedAt,
+    })
+    .from(tripPublicShares)
+    .where(
+      and(
+        eq(tripPublicShares.tripId, tripId),
+        isNull(tripPublicShares.revokedAt),
+      ),
+    )
+    .limit(1);
+
+  return { activeShare: share ?? null };
+}
+
+export async function createOrRotateTripPublicShare(
+  userId: string,
+  tripId: string,
+): Promise<{
+  share: TripPublicShareSummary;
+  sharePath: string;
+  rawToken: string;
+}> {
+  await requireTripRole(userId, tripId, ["owner"]);
+  const db = getDb();
+
+  const rawToken = generateRawInviteToken();
+  const tokenHash = hashInviteToken(rawToken);
+  const now = new Date();
+
+  const share = await db.transaction(async (tx) => {
+    await tx
+      .update(tripPublicShares)
+      .set({ revokedAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(tripPublicShares.tripId, tripId),
+          isNull(tripPublicShares.revokedAt),
+        ),
+      );
+
+    const [created] = await tx
+      .insert(tripPublicShares)
+      .values({
+        tripId,
+        createdByUserId: userId,
+        tokenHash,
+      })
+      .returning({
+        id: tripPublicShares.id,
+        cloneCount: tripPublicShares.cloneCount,
+        createdAt: tripPublicShares.createdAt,
+        updatedAt: tripPublicShares.updatedAt,
+      });
+
+    if (!created) {
+      throw new AppError("INTERNAL_ERROR", "建立公開分享連結失敗");
+    }
+
+    await touchTripUpdatedAt(tx, tripId);
+    return created;
+  });
+
+  return {
+    share,
+    sharePath: `/share/${rawToken}`,
+    rawToken,
+  };
+}
+
+export async function revokeTripPublicShare(
+  userId: string,
+  tripId: string,
+): Promise<{ revoked: boolean }> {
+  await requireTripRole(userId, tripId, ["owner"]);
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const now = new Date();
+    const revokedRows = await tx
+      .update(tripPublicShares)
+      .set({ revokedAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(tripPublicShares.tripId, tripId),
+          isNull(tripPublicShares.revokedAt),
+        ),
+      )
+      .returning({ id: tripPublicShares.id });
+
+    if (revokedRows.length > 0) {
+      await touchTripUpdatedAt(tx, tripId);
+    }
+
+    return { revoked: revokedRows.length > 0 };
+  });
+}
+
+async function loadActiveShareAndTemplate(
+  tx: DbExecutor,
+  rawToken: string,
+) {
+  if (!isValidRawInviteTokenFormat(rawToken)) {
+    throw new AppError("NOT_FOUND", "此公開分享連結無效或已停用");
+  }
+
+  const tokenHash = hashInviteToken(rawToken);
+  const [share] = await tx
+    .select({
+      id: tripPublicShares.id,
+      tripId: tripPublicShares.tripId,
+      cloneCount: tripPublicShares.cloneCount,
+    })
+    .from(tripPublicShares)
+    .where(
+      and(
+        eq(tripPublicShares.tokenHash, tokenHash),
+        isNull(tripPublicShares.revokedAt),
+      ),
+    )
+    .limit(1);
+
+  if (!share) {
+    throw new AppError("NOT_FOUND", "此公開分享連結無效或已停用");
+  }
+
+  const [[trip], days, scheduledItems] = await Promise.all([
+    tx
+      .select({
+        title: trips.title,
+        destination: trips.destination,
+        startDate: trips.startDate,
+        endDate: trips.endDate,
+        timezone: trips.timezone,
+        baseCurrency: trips.baseCurrency,
+      })
+      .from(trips)
+      .where(eq(trips.id, share.tripId))
+      .limit(1),
+    tx
+      .select({
+        id: tripDays.id,
+        dayNumber: tripDays.dayNumber,
+        title: tripDays.title,
+      })
+      .from(tripDays)
+      .where(eq(tripDays.tripId, share.tripId))
+      .orderBy(asc(tripDays.dayNumber)),
+    tx
+      .select({
+        tripDayId: itineraryItems.tripDayId,
+        category: itineraryItems.category,
+        title: itineraryItems.title,
+        startTime: itineraryItems.startTime,
+        endTime: itineraryItems.endTime,
+        locationName: itineraryItems.locationName,
+        address: itineraryItems.address,
+        localAddress: itineraryItems.localAddress,
+        mapUrl: itineraryItems.mapUrl,
+        lat: itineraryItems.lat,
+        lng: itineraryItems.lng,
+        sortOrder: itineraryItems.sortOrder,
+      })
+      .from(itineraryItems)
+      .where(
+        and(
+          eq(itineraryItems.tripId, share.tripId),
+          eq(itineraryItems.status, "scheduled"),
+        ),
+      )
+      .orderBy(asc(itineraryItems.sortOrder), asc(itineraryItems.createdAt)),
+  ]);
+
+  if (!trip) {
+    throw new AppError("NOT_FOUND", "此公開分享連結無效或已停用");
+  }
+
+  return { share, trip, days, scheduledItems };
+}
+
+export async function getPublicSharedTripByToken(
+  rawToken: string,
+): Promise<PublicSharedTripData> {
+  const db = getDb();
+  const { share, trip, days, scheduledItems } =
+    await loadActiveShareAndTemplate(db, rawToken);
+
+  const dayNumberById = new Map(days.map((d) => [d.id, d.dayNumber]));
+  const dayCount =
+    days.length > 0
+      ? days.length
+      : calculateTripDayCount(trip.startDate, trip.endDate);
+
+  const publicItems: PublicSharedItem[] = [];
+  for (const item of scheduledItems) {
+    if (!item.tripDayId) continue;
+    const dayNumber = dayNumberById.get(item.tripDayId);
+    if (dayNumber === undefined) continue;
+
+    publicItems.push({
+      dayNumber,
+      category: item.category,
+      title: item.title,
+      startTime: item.startTime,
+      endTime: item.endTime,
+      locationName: item.locationName,
+      address: item.address,
+      localAddress: item.localAddress,
+      mapUrl: item.mapUrl && isSafeHttpUrl(item.mapUrl) ? item.mapUrl : null,
+      lat: item.lat,
+      lng: item.lng,
+      sortOrder: item.sortOrder,
+    });
+  }
+
+  return {
+    trip: {
+      title: trip.title,
+      destination: trip.destination,
+      dayCount,
+      timezone: trip.timezone,
+      baseCurrency: trip.baseCurrency,
+    },
+    days: days.map((d) => ({
+      dayNumber: d.dayNumber,
+      title: d.title,
+    })),
+    items: publicItems,
+    cloneCount: share.cloneCount,
+  };
+}
+
+export async function clonePublicSharedTrip(
+  userId: string,
+  rawToken: string,
+  rawInput: CloneSharedTripInput,
+): Promise<{ trip: TripRecord }> {
+  const parsed = cloneSharedTripSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      parsed.error.issues[0]?.message ?? "複製參數格式無效",
+    );
+  }
+  const input = parsed.data;
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const { share, trip: sourceTrip, days, scheduledItems } =
+      await loadActiveShareAndTemplate(tx, rawToken);
+
+    const dayCount =
+      days.length > 0
+        ? days.length
+        : calculateTripDayCount(sourceTrip.startDate, sourceTrip.endDate);
+
+    const newEndDate = addDaysToIsoDate(
+      input.startDate,
+      Math.max(0, dayCount - 1),
+    );
+    const newTitle = input.title ?? buildDefaultCloneTitle(sourceTrip.title);
+
+    const [createdTrip] = await tx
+      .insert(trips)
+      .values({
+        title: newTitle,
+        destination: sourceTrip.destination,
+        startDate: input.startDate,
+        endDate: newEndDate,
+        timezone: sourceTrip.timezone,
+        baseCurrency: sourceTrip.baseCurrency,
+      })
+      .returning();
+
+    if (!createdTrip) {
+      throw new AppError("INTERNAL_ERROR", "複製旅程失敗");
+    }
+
+    await tx.insert(tripMembers).values({
+      tripId: createdTrip.id,
+      userId,
+      role: "owner",
+    });
+
+    const sourceDays =
+      days.length > 0
+        ? days
+        : Array.from({ length: dayCount }, (_, idx) => ({
+            id: `virtual-${idx + 1}`,
+            dayNumber: idx + 1,
+            title: null,
+          }));
+
+    const insertedDays = await tx
+      .insert(tripDays)
+      .values(
+        sourceDays.map((day) => ({
+          tripId: createdTrip.id,
+          dayNumber: day.dayNumber,
+          title: day.title,
+          notes: null,
+        })),
+      )
+      .returning({
+        id: tripDays.id,
+        dayNumber: tripDays.dayNumber,
+      });
+
+    const sourceDayNumberById = new Map(days.map((d) => [d.id, d.dayNumber]));
+    const newDayIdByNumber = new Map(
+      insertedDays.map((d) => [d.dayNumber, d.id]),
+    );
+
+    const itemsToInsert = scheduledItems
+      .map((item) => {
+        if (!item.tripDayId) return null;
+        const dayNumber = sourceDayNumberById.get(item.tripDayId);
+        if (dayNumber === undefined) return null;
+        const targetDayId = newDayIdByNumber.get(dayNumber);
+        if (!targetDayId) return null;
+
+        return {
+          tripId: createdTrip.id,
+          tripDayId: targetDayId,
+          status: "scheduled" as const,
+          category: item.category,
+          title: item.title,
+          startTime: item.startTime,
+          endTime: item.endTime,
+          locationName: item.locationName,
+          address: item.address,
+          localAddress: item.localAddress,
+          mapUrl:
+            item.mapUrl && isSafeHttpUrl(item.mapUrl) ? item.mapUrl : null,
+          lat: item.lat,
+          lng: item.lng,
+          sortOrder: item.sortOrder,
+          notes: null,
+        };
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+    if (itemsToInsert.length > 0) {
+      await tx.insert(itineraryItems).values(itemsToInsert);
+    }
+
+    const [updatedShare] = await tx
+      .update(tripPublicShares)
+      .set({
+        cloneCount: sql`${tripPublicShares.cloneCount} + 1`,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(tripPublicShares.id, share.id),
+          isNull(tripPublicShares.revokedAt),
+        ),
+      )
+      .returning({ id: tripPublicShares.id });
+
+    if (!updatedShare) {
+      throw new AppError("NOT_FOUND", "此公開分享連結無效或已停用");
+    }
+
+    return { trip: createdTrip };
+  });
+}

@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CopyPlus, Loader2, LogIn } from "lucide-react";
+import { CopyPlus, Download, Loader2, LogIn } from "lucide-react";
 import { toast } from "sonner";
 import { clonePublicSharedTripAction } from "@/actions/public-share";
 import { Button } from "@/components/ui/button";
@@ -29,6 +29,10 @@ export function PublicShareCloneBar({
   const [title, setTitle] = useState(defaultCloneTitle);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const icsHref = startDate
+    ? `/api/share/${rawToken}/ics?startDate=${encodeURIComponent(startDate)}`
+    : `/api/share/${rawToken}/ics`;
+
   if (!isSignedIn) {
     const safeNext = resolveSafeNextPath(`/share/${rawToken}`);
     return (
@@ -38,16 +42,25 @@ export function PublicShareCloneBar({
             喜歡這份行程安排？
           </p>
           <p className="text-xs text-muted-foreground">
-            登入 Tabi 後即可選擇你的出發日期，將這 {dayCount} 天已排程行程一鍵複製為自己的旅程。
+            登入 Tabi 後即可選擇你的出發日期，將這 {dayCount} 天已排程行程一鍵複製為自己的旅程，或先匯出至行事曆。
           </p>
         </div>
 
-        <Button asChild size="sm">
-          <Link href={`/?next=${encodeURIComponent(safeNext)}`}>
-            <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>登入並複製此行程範本</span>
-          </Link>
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild variant="outline" size="sm" className="bg-card">
+            <a href={icsHref}>
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>下載 .ics 行事曆</span>
+            </a>
+          </Button>
+
+          <Button asChild size="sm">
+            <Link href={`/?next=${encodeURIComponent(safeNext)}`}>
+              <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>登入並複製此行程範本</span>
+            </Link>
+          </Button>
+        </div>
       </div>
     );
   }
@@ -127,14 +140,23 @@ export function PublicShareCloneBar({
           />
         </div>
 
-        <Button type="submit" size="sm" disabled={isSubmitting} className="h-9">
-          {isSubmitting ? (
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          ) : (
-            <CopyPlus className="h-4 w-4" aria-hidden="true" />
-          )}
-          <span>一鍵複製到我的旅程</span>
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild variant="outline" size="sm" className="h-9 bg-card">
+            <a href={icsHref}>
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>下載 .ics</span>
+            </a>
+          </Button>
+
+          <Button type="submit" size="sm" disabled={isSubmitting} className="h-9">
+            {isSubmitting ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <CopyPlus className="h-4 w-4" aria-hidden="true" />
+            )}
+            <span>一鍵複製到我的旅程</span>
+          </Button>
+        </div>
       </div>
     </form>
   );

@@ -175,8 +175,18 @@
 - **防索引與防洩漏標頭**：
   - 對 `/share/:path*` 及 `GET /api/share/[token]` 套用 `X-Robots-Tag: noindex, nofollow` 與 `Referrer-Policy: no-referrer`，並於 `robots.ts` 禁止檢索 `/share`。
 
-### 後續路線圖（PR #10 期間嚴禁提前實作）
+### Phase 4 Part 2（PR #11：`.ics` 行事曆匯出與登機證列印版，`feat/pr-11-ics-export-print`）
+- **RFC 5545 `.ics` 行事曆匯出（純 TypeScript 實作，無需外部套件／DB Migration）**：
+  - 僅匯出 `scheduled` 行程項目（排除靈感清單、記帳與票證）。
+  - 具 `startTime` 之項目輸出為目的地時區時段事件（`DTSTART;TZID=...` / `DTEND;TZID=...`）；未填 `endTime` 或 `endTime <= startTime` 時預設 +60 分鐘（支援跨午夜進位至隔日）。
+  - 未填 `startTime` 之「彈性」項目輸出為當日全天事件（`DTSTART;VALUE=DATE:...` 與次日排他 `DTEND;VALUE=DATE:...`）。
+  - 嚴格防止 CRLF 注入與 75-octet 多位元組 UTF-8 斷行亂碼，並以 `buildSafeIcsContentDisposition` 清除 `Content-Disposition` 檔名中之 CRLF、路徑穿越與公式開頭字元（`=`, `+`, `-`, `@`）。
+- **成員匯出、列印版與公開範本 `.ics` 邊界**：
+  - `GET /api/trips/[tripId]/export/ics` 與 `/trips/[tripId]/print`：需登入且為該旅程成員（`owner` / `editor` / `viewer`，非成員回傳 `404`、未登入回傳 `401`／跳轉登入），`/trips/[tripId]/print` 採登機證實體行程表 `@media print` 排版（含當地地址與備註）。
+  - `GET /api/share/[token]/ics?startDate=YYYY-MM-DD`：支援未登入訪客匯出公開範本，預設以目的地今日為起始日（絕不洩漏原旅程擁有者出發日期、內部 ID 或任何備註），且套用 `X-Robots-Tag: noindex, nofollow`、`Referrer-Policy: no-referrer` 與 `Cache-Control: no-store`。
+
+### 後續路線圖（PR #11 期間嚴禁提前實作）
 - **Phase 2 選配收尾**：Resend 邀請寄信。
 - **Phase 3 選配擴展**：免費免卡物件儲存 PDF／圖片憑證附件上傳。
 - **Phase 4 後續**：
-  - `.ics` 行事曆匯出、免費層 LLM API 解析預訂確認信、PWA 離線快取、Playwright E2E 測試。
+  - 免費層 LLM API 解析預訂確認信、PWA 離線快取、Playwright E2E 測試。

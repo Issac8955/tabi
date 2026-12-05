@@ -139,3 +139,21 @@
   background: transparent;
   border: none;
 }
+
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  body {
+    background-color: #ffffff !important;
+    color: #181715 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

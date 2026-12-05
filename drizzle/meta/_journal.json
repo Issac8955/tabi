@@ -22,6 +22,13 @@
       "when": 1796401311110,
       "tag": "0002_spotty_wendigo",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796443632682,
+      "tag": "0003_cool_zarek",
+      "breakpoints": true
     }
   ]
 }

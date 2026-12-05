@@ -5,6 +5,7 @@ import {
   Calendar,
   Compass,
   MapPin,
+  Receipt,
   Settings,
   Ticket,
 } from "lucide-react";
@@ -63,6 +64,13 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
             <Link href={`/trips/${trip.id}/today`}>
               <Compass className="h-3.5 w-3.5" aria-hidden="true" />
               <span>今日視圖</span>
+            </Link>
+          </Button>
+
+          <Button asChild variant="outline" size="sm" className="bg-white">
+            <Link href={`/trips/${trip.id}/expenses`}>
+              <Receipt className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>記帳分帳</span>
             </Link>
           </Button>
 

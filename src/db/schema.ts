@@ -36,10 +36,16 @@ export const itineraryCategoryEnum = pgEnum("itinerary_category", [
   "other",
 ]);
 
+export const expenseSplitModeEnum = pgEnum("expense_split_mode", [
+  "equal",
+  "custom",
+]);
+
 export type TripRole = (typeof tripRoleEnum.enumValues)[number];
 export type ItineraryStatus = (typeof itineraryStatusEnum.enumValues)[number];
 export type ItineraryCategory =
   (typeof itineraryCategoryEnum.enumValues)[number];
+export type ExpenseSplitMode = (typeof expenseSplitModeEnum.enumValues)[number];
 
 // ---------------------------------------------------------------------------
 // Better Auth Tables
@@ -317,5 +323,125 @@ export const itineraryItemVotes = pgTable(
     ),
     index("itinerary_item_votes_trip_idx").on(table.tripId),
     index("itinerary_item_votes_item_idx").on(table.itemId),
+  ],
+);
+
+export const tripExchangeRates = pgTable(
+  "trip_exchange_rates",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    tripId: text("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    currency: text("currency").notNull(),
+    rateToBaseMicros: bigint("rate_to_base_micros", {
+      mode: "number",
+    }).notNull(),
+    updatedAt: timestamp("updated_at")
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("trip_exchange_rates_trip_currency_unique").on(
+      table.tripId,
+      table.currency,
+    ),
+    check("trip_exchange_rates_positive", sql`${table.rateToBaseMicros} > 0`),
+    check(
+      "trip_exchange_rates_currency_format",
+      sql`${table.currency} ~ '^[A-Z]{3}$'`,
+    ),
+  ],
+);
+
+export const tripExpenses = pgTable(
+  "trip_expenses",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    tripId: text("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    itineraryItemId: text("itinerary_item_id").references(
+      () => itineraryItems.id,
+      { onDelete: "set null" },
+    ),
+    paidByUserId: text("paid_by_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdByUserId: text("created_by_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    category: itineraryCategoryEnum("category").default("other").notNull(),
+    expenseDate: date("expense_date", { mode: "string" }).notNull(),
+    currency: text("currency").notNull(),
+    amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
+    exchangeRateMicros: bigint("exchange_rate_micros", {
+      mode: "number",
+    }).notNull(),
+    baseAmountMinor: bigint("base_amount_minor", { mode: "number" }).notNull(),
+    splitMode: expenseSplitModeEnum("split_mode").notNull(),
+    notes: text("notes"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at")
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("trip_expenses_trip_date_idx").on(table.tripId, table.expenseDate),
+    index("trip_expenses_itinerary_item_idx").on(table.itineraryItemId),
+    check("trip_expenses_amount_positive", sql`${table.amountMinor} > 0`),
+    check(
+      "trip_expenses_rate_positive",
+      sql`${table.exchangeRateMicros} > 0`,
+    ),
+    check(
+      "trip_expenses_base_amount_non_negative",
+      sql`${table.baseAmountMinor} >= 0`,
+    ),
+    check(
+      "trip_expenses_currency_format",
+      sql`${table.currency} ~ '^[A-Z]{3}$'`,
+    ),
+  ],
+);
+
+export const tripExpenseSplits = pgTable(
+  "trip_expense_splits",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    tripId: text("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    expenseId: text("expense_id")
+      .notNull()
+      .references(() => tripExpenses.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    shareMinor: bigint("share_minor", { mode: "number" }).notNull(),
+    baseShareMinor: bigint("base_share_minor", { mode: "number" }).notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("trip_expense_splits_expense_user_unique").on(
+      table.expenseId,
+      table.userId,
+    ),
+    index("trip_expense_splits_trip_idx").on(table.tripId),
+    index("trip_expense_splits_expense_idx").on(table.expenseId),
+    check("trip_expense_splits_share_non_negative", sql`${table.shareMinor} >= 0`),
+    check(
+      "trip_expense_splits_base_share_non_negative",
+      sql`${table.baseShareMinor} >= 0`,
+    ),
   ],
 );

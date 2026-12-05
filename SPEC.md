@@ -158,8 +158,25 @@
 - **專屬頁面（`/trips/[tripId]/tickets`）與全屏報到／QR 卡**：
   - 延續登機證票券風格，提供分類與私人篩選、一鍵複製 PNR、純白高對比全屏「出示票證／QR 碼」視圖（使用向量 `<svg>` QR 碼，免 `dangerouslySetInnerHTML`）。
 
-### 後續路線圖（PR #9 期間嚴禁提前實作）
+---
+
+## 八、Phase 4 推進（公開範本、匯出與離線體驗）
+
+### Phase 4 Part 1（PR #10：唯讀公開行程分享與一鍵範本複製，`feat/pr-10-public-share-clone`）
+- **`trip_public_shares`**：
+  - 欄位：`id`（CUID2）、`tripId`（FK `trips.id` cascade）、`createdByUserId`（FK `user.id` cascade）、`tokenHash`（SHA-256 雜湊儲存，不明文存資料庫）、`revokedAt`、`cloneCount`（非負整數統計複製次數）、`createdAt`、`updatedAt`。
+  - 單一啟用連結約束：透過 partial unique index 確保每個旅程最多僅有一個啟用中（`revoked_at IS NULL`）之分享連結；建立或重置連結時原子性撤銷舊連結並僅回傳一次明文 `/share/[token]`。
+- **嚴格最小資料揭露原則**：
+  - `/share/[token]` 與 `GET /api/share/[token]` 僅公開：`trip`（`title`、`destination`、`dayCount`、`timezone`、`baseCurrency`）、`days`（`dayNumber`、`title`）與 `scheduled` 行程（`category`、`title`、`startTime`、`endTime`、`locationName`、`address`、`localAddress`、安全 `http/https` `mapUrl`、`lat`、`lng`、`sortOrder`）。
+  - 嚴格隱藏內部 ID（`trip.id`/`day.id`/`item.id`）、原旅程出發／回程日期、任何備註（`notes`）、靈感清單、投票數、成員名單／Email、記帳分帳與票證憑證。
+- **權限與一鍵範本複製**：
+  - 僅旅程 `owner` 可啟用、重置或停用公開分享連結（`editor` / `viewer` 回傳 `403`，非成員回傳 `404`）。
+  - 任何已登入旅人可於 `/share/[token]`（或 `POST /api/share/[token]/clone`）自訂新出發日期與名稱一鍵複製為自己的全新旅程，並於單一 Drizzle Transaction 內原子建立 `trips`、`trip_members`（`owner`）、`trip_days`（不含備註）與已排程 `itinerary_items`（不含備註）並遞增 `cloneCount`。
+- **防索引與防洩漏標頭**：
+  - 對 `/share/:path*` 及 `GET /api/share/[token]` 套用 `X-Robots-Tag: noindex, nofollow` 與 `Referrer-Policy: no-referrer`，並於 `robots.ts` 禁止檢索 `/share`。
+
+### 後續路線圖（PR #10 期間嚴禁提前實作）
 - **Phase 2 選配收尾**：Resend 邀請寄信。
 - **Phase 3 選配擴展**：免費免卡物件儲存 PDF／圖片憑證附件上傳。
-- **Phase 4（智慧解析與離線能力）**：
-  - 免費層 LLM API 解析預訂確認信、PWA 離線快取、Playwright E2E 測試、唯讀公開行程範本一鍵複製。
+- **Phase 4 後續**：
+  - `.ics` 行事曆匯出、免費層 LLM API 解析預訂確認信、PWA 離線快取、Playwright E2E 測試。

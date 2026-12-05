@@ -1,13 +1,11 @@
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { ArrowLeft, Globe, Settings, Users } from "lucide-react";
+import { Globe, Settings, Users } from "lucide-react";
 import { TripInvitationsPanel } from "@/components/collaboration/trip-invitations-panel";
 import { TripMembersPanel } from "@/components/collaboration/trip-members-panel";
 import { TripPublicSharePanel } from "@/components/share/trip-public-share-panel";
 import { DeleteTripCard } from "@/components/trips/delete-trip-card";
 import { TripRoleBadge } from "@/components/trips/trip-role-badge";
 import { TripSettingsForm } from "@/components/trips/trip-settings-form";
-import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { getServerSession } from "@/lib/auth-session";
 import { resolveSafeNextPath } from "@/lib/safe-redirect";
@@ -58,20 +56,7 @@ export default async function TripSettingsPage({
   ]);
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-2xl space-y-6 px-4 py-8">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Button asChild variant="outline" size="sm" className="bg-white">
-          <Link href={`/trips/${trip.id}`}>
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>返回行程本</span>
-          </Link>
-        </Button>
-
-        <Button asChild variant="ghost" size="sm">
-          <Link href="/trips">所有旅程</Link>
-        </Button>
-      </div>
-
+    <main className="mx-auto w-full max-w-2xl space-y-6 px-4 py-6">
       {/* Trip Metadata & Date Adjustment */}
       <Card className="overflow-hidden border-border bg-card">
         <div className="flex items-center justify-between gap-3 border-b border-border bg-secondary/50 px-5 py-3">

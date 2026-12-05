@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { authClient } from "@/lib/auth-client";
+import { cn } from "@/lib/utils";
 
 interface BoardingPassAuthCardProps {
   googleEnabled: boolean;
@@ -189,9 +190,26 @@ export function BoardingPassAuthCard({
           setActiveTab(value === "signup" ? "signup" : "signin");
         }}
       >
-        <TabsList className="grid w-full grid-cols-2">
-          <TabsTrigger value="signin">登入</TabsTrigger>
-          <TabsTrigger value="signup">註冊</TabsTrigger>
+        <TabsList className="relative grid w-full grid-cols-2 p-1">
+          <span
+            aria-hidden="true"
+            className={cn(
+              "pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-0.25rem)] rounded-sm border border-border/70 bg-card transition-transform duration-200 ease-out motion-reduce:transition-none",
+              activeTab === "signup" ? "translate-x-full" : "translate-x-0",
+            )}
+          />
+          <TabsTrigger
+            value="signin"
+            className="relative z-10 data-[state=active]:bg-transparent"
+          >
+            登入
+          </TabsTrigger>
+          <TabsTrigger
+            value="signup"
+            className="relative z-10 data-[state=active]:bg-transparent"
+          >
+            註冊
+          </TabsTrigger>
         </TabsList>
 
         {errorMessage ? (

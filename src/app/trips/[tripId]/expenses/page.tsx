@@ -1,15 +1,7 @@
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import {
-  ArrowLeft,
-  Calendar,
-  Compass,
-  Receipt,
-  Settings,
-} from "lucide-react";
+import { Calendar, Receipt } from "lucide-react";
 import { TripExpensesWorkspace } from "@/components/expenses/trip-expenses-workspace";
 import { TripRoleBadge } from "@/components/trips/trip-role-badge";
-import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { getServerSession } from "@/lib/auth-session";
 import { formatMinorAmount } from "@/lib/money";
@@ -44,36 +36,9 @@ export default async function TripExpensesPage({
   }
 
   const { trip, role, totalBaseMinor, subtotalsByCurrency } = overview;
-  const canEdit = role === "owner" || role === "editor";
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-6xl space-y-6 px-4 py-8">
-      {/* Top Navigation */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button asChild variant="outline" size="sm" className="bg-white">
-          <Link href={`/trips/${trip.id}`}>
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>返回行程本</span>
-          </Link>
-        </Button>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button asChild variant="outline" size="sm" className="bg-white">
-            <Link href={`/trips/${trip.id}/today`}>
-              <Compass className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>今日視圖</span>
-            </Link>
-          </Button>
-
-          <Button asChild variant="outline" size="sm" className="bg-white">
-            <Link href={`/trips/${trip.id}/settings`}>
-              <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{canEdit ? "旅程設定" : "旅程資訊"}</span>
-            </Link>
-          </Button>
-        </div>
-      </div>
-
+    <main className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6">
       {/* Boarding Pass Ledger Header */}
       <Card className="overflow-hidden border-border bg-card">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-secondary/50 px-5 py-3">

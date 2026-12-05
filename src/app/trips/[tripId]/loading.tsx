@@ -2,18 +2,7 @@ import { Card } from "@/components/ui/card";
 
 export default function TripDetailLoading() {
   return (
-    <main className="mx-auto min-h-screen w-full max-w-6xl space-y-6 px-4 py-8">
-      {/* Top Navigation Skeleton */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="h-8 w-32 animate-pulse rounded-md bg-secondary" />
-        <div className="flex flex-wrap gap-2">
-          <div className="h-8 w-24 animate-pulse rounded-md bg-secondary" />
-          <div className="h-8 w-20 animate-pulse rounded-md bg-secondary" />
-          <div className="h-8 w-24 animate-pulse rounded-md bg-secondary" />
-          <div className="h-8 w-24 animate-pulse rounded-md bg-secondary" />
-        </div>
-      </div>
-
+    <main className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6">
       {/* Boarding Pass Header Skeleton */}
       <Card className="overflow-hidden border-border bg-card">
         <div className="flex items-center justify-between border-b border-border bg-secondary/50 px-5 py-3">

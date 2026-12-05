@@ -1,20 +1,8 @@
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import {
-  ArrowLeft,
-  Calendar,
-  Compass,
-  Download,
-  MapPin,
-  Printer,
-  Receipt,
-  Settings,
-  Ticket,
-} from "lucide-react";
+import { Calendar, MapPin, Ticket } from "lucide-react";
 import { TripItineraryWorkspace } from "@/components/itinerary/trip-itinerary-workspace";
 import { TripOfflineSyncBar } from "@/components/pwa/trip-offline-sync-bar";
 import { TripRoleBadge } from "@/components/trips/trip-role-badge";
-import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { getServerSession } from "@/lib/auth-session";
 import { resolveSafeNextPath } from "@/lib/safe-redirect";
@@ -53,61 +41,7 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
   const wishlistCount = items.length - scheduledCount;
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-6xl space-y-6 px-4 py-8">
-      {/* Top Navigation */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button asChild variant="outline" size="sm" className="bg-white">
-          <Link href="/trips">
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>返回我的旅程</span>
-          </Link>
-        </Button>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button asChild size="sm">
-            <Link href={`/trips/${trip.id}/today`}>
-              <Compass className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>今日視圖</span>
-            </Link>
-          </Button>
-
-          <Button asChild variant="outline" size="sm" className="bg-white">
-            <Link href={`/trips/${trip.id}/tickets`}>
-              <Ticket className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>票證庫</span>
-            </Link>
-          </Button>
-
-          <Button asChild variant="outline" size="sm" className="bg-white">
-            <Link href={`/trips/${trip.id}/expenses`}>
-              <Receipt className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>記帳分帳</span>
-            </Link>
-          </Button>
-
-          <Button asChild variant="outline" size="sm" className="bg-white">
-            <Link href={`/trips/${trip.id}/print`}>
-              <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>列印行程</span>
-            </Link>
-          </Button>
-
-          <Button asChild variant="outline" size="sm" className="bg-white">
-            <a href={`/api/trips/${trip.id}/export/ics`}>
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>匯出 .ics</span>
-            </a>
-          </Button>
-
-          <Button asChild variant="outline" size="sm" className="bg-white">
-            <Link href={`/trips/${trip.id}/settings`}>
-              <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{canEdit ? "旅程設定" : "旅程資訊"}</span>
-            </Link>
-          </Button>
-        </div>
-      </div>
-
+    <main className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6">
       {/* Boarding Pass Header */}
       <Card className="overflow-hidden border-border bg-card">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-secondary/50 px-5 py-3">

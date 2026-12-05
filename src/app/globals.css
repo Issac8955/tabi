@@ -86,19 +86,64 @@
   content: "";
   position: absolute;
   top: -7px;
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   border-radius: 9999px;
   background-color: var(--background);
   border: 1px solid var(--border);
 }
 
 .boarding-perforation::before {
-  left: -7px;
+  left: -8px;
 }
 
 .boarding-perforation::after {
-  right: -7px;
+  right: -8px;
+}
+
+.tabi-dot-grid {
+  background-image: radial-gradient(
+    rgba(24, 23, 21, 0.08) 1px,
+    transparent 1px
+  );
+  background-size: 22px 22px;
+}
+
+@keyframes tabi-flight-travel {
+  from {
+    stroke-dashoffset: 480;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.tabi-flight-travel {
+  animation: tabi-flight-travel 16s linear infinite;
+}
+
+@keyframes tabi-page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.tabi-page-enter {
+  animation: tabi-page-enter 190ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tabi-tabs-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.tabi-tabs-scroll::-webkit-scrollbar {
+  display: none;
 }
 
 /* Tabi Boarding Pass overrides for OpenStreetMap + Leaflet */
@@ -152,8 +197,31 @@
     print-color-adjust: exact;
   }
 
+  .tabi-page-enter {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .tabi-dot-grid {
+    background-image: none !important;
+  }
+
   .print-avoid-break {
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tabi-page-enter {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .tabi-flight-travel {
+    animation: none !important;
+    opacity: 0 !important;
   }
 }

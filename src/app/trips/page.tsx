@@ -30,7 +30,7 @@ export default async function TripsPage() {
   const trips = await listUserTrips(session.user.id);
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-4xl space-y-6 px-4 py-8">
+    <main className="tabi-page-enter mx-auto min-h-screen w-full max-w-4xl space-y-6 px-4 py-8">
       <ActiveUserGuard userId={session.user.id} />
       {/* Boarding Pass Passenger Bar */}
       <Card className="overflow-hidden border-border bg-card">
@@ -94,7 +94,7 @@ export default async function TripsPage() {
             return (
               <Card
                 key={trip.id}
-                className="flex flex-col justify-between overflow-hidden border-border bg-card"
+                className="flex flex-col justify-between overflow-hidden border-border bg-card transition-[transform,border-color] duration-200 ease-out hover:-translate-y-0.5 hover:border-foreground/30 motion-reduce:transition-none motion-reduce:transform-none"
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 border-b border-border bg-secondary/40 px-5 py-2.5">

@@ -26,7 +26,7 @@ export default async function InvitePage({ params }: InvitePageProps) {
 
   if (!preview) {
     return (
-      <main className="mx-auto flex min-h-screen w-full max-w-xl flex-col justify-center px-4 py-10">
+      <main className="tabi-page-enter mx-auto flex min-h-screen w-full max-w-xl flex-col justify-center px-4 py-10">
         <Card className="overflow-hidden border-border bg-card">
           <div className="flex items-center justify-between border-b border-border bg-secondary/50 px-5 py-3">
             <div className="flex items-center gap-2">
@@ -60,7 +60,7 @@ export default async function InvitePage({ params }: InvitePageProps) {
   const loginReturnUrl = `/?next=${encodeURIComponent(`/invite/${token}`)}`;
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-xl flex-col justify-center px-4 py-10">
+    <main className="tabi-page-enter mx-auto flex min-h-screen w-full max-w-xl flex-col justify-center px-4 py-10">
       <Card className="overflow-hidden border-border bg-card">
         <div className="flex items-center justify-between border-b border-border bg-secondary/50 px-5 py-3">
           <div className="flex items-center gap-2">

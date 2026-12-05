@@ -38,7 +38,7 @@ export default async function PublicSharePage({ params }: PublicSharePageProps) 
 
   if (!sharedData) {
     return (
-      <main className="mx-auto flex min-h-screen w-full max-w-xl flex-col justify-center px-4 py-10">
+      <main className="tabi-page-enter mx-auto flex min-h-screen w-full max-w-xl flex-col justify-center px-4 py-10">
         <Card className="overflow-hidden border-border bg-card">
           <div className="flex items-center justify-between border-b border-border bg-secondary/50 px-5 py-3">
             <div className="flex items-center gap-2">
@@ -86,7 +86,7 @@ export default async function PublicSharePage({ params }: PublicSharePageProps) 
   }
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-4xl space-y-6 px-4 py-8">
+    <main className="tabi-page-enter mx-auto min-h-screen w-full max-w-4xl space-y-6 px-4 py-8">
       {/* Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Button asChild variant="outline" size="sm" className="bg-white">

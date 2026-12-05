@@ -2,10 +2,12 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, Calendar, MapPin, Ticket } from "lucide-react";
 import { TodayViewPanel } from "@/components/itinerary/today-view-panel";
+import { TripOfflineSyncBar } from "@/components/pwa/trip-offline-sync-bar";
 import { TripRoleBadge } from "@/components/trips/trip-role-badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { getServerSession } from "@/lib/auth-session";
+import { resolveSafeNextPath } from "@/lib/safe-redirect";
 import { computeTodayViewState } from "@/lib/today-view";
 import { AppError } from "@/services/errors";
 import { getTripItinerary } from "@/services/itinerary";
@@ -17,12 +19,12 @@ interface TodayViewPageProps {
 }
 
 export default async function TodayViewPage({ params }: TodayViewPageProps) {
+  const { tripId } = await params;
   const session = await getServerSession();
   if (!session) {
-    redirect("/");
+    const safeNext = resolveSafeNextPath(`/trips/${tripId}/today`);
+    redirect(`/?next=${encodeURIComponent(safeNext)}`);
   }
-
-  const { tripId } = await params;
 
   let data;
   try {
@@ -85,6 +87,13 @@ export default async function TodayViewPage({ params }: TodayViewPageProps) {
           </div>
         </div>
       </Card>
+
+      <TripOfflineSyncBar
+        userId={session.user.id}
+        trip={trip}
+        role={role}
+        itinerary={{ days, items }}
+      />
 
       <TodayViewPanel trip={trip} state={todayState} />
     </main>

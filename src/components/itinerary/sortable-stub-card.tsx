@@ -13,6 +13,7 @@ interface SortableStubCardProps {
   days: TripDayRecord[];
   canEdit: boolean;
   canDrag: boolean;
+  isOffline?: boolean;
   isFirst: boolean;
   isLast: boolean;
   isBusy: boolean;

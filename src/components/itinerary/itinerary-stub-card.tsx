@@ -39,6 +39,7 @@ interface ItineraryStubCardProps {
   days: TripDayRecord[];
   canEdit: boolean;
   canDrag?: boolean;
+  isOffline?: boolean;
   isDragging?: boolean;
   dragHandleAttributes?: DraggableAttributes;
   dragHandleListeners?: SyntheticListenerMap;
@@ -60,6 +61,7 @@ export function ItineraryStubCard({
   days,
   canEdit,
   canDrag = false,
+  isOffline = false,
   isDragging = false,
   dragHandleAttributes,
   dragHandleListeners,
@@ -208,7 +210,7 @@ export function ItineraryStubCard({
                 size="sm"
                 aria-pressed={item.hasVoted}
                 aria-label={`為 ${item.title} 投票（目前 ${item.voteCount} 票）`}
-                disabled={isBusy}
+                disabled={isBusy || isOffline}
                 onClick={() => onToggleVote(item.id)}
                 className={cn(
                   "h-7 gap-1.5 px-2.5 font-mono text-xs tabular-nums",

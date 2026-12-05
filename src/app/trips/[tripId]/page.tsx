@@ -12,10 +12,12 @@ import {
   Ticket,
 } from "lucide-react";
 import { TripItineraryWorkspace } from "@/components/itinerary/trip-itinerary-workspace";
+import { TripOfflineSyncBar } from "@/components/pwa/trip-offline-sync-bar";
 import { TripRoleBadge } from "@/components/trips/trip-role-badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { getServerSession } from "@/lib/auth-session";
+import { resolveSafeNextPath } from "@/lib/safe-redirect";
 import { AppError } from "@/services/errors";
 import { getTripItinerary } from "@/services/itinerary";
 
@@ -26,12 +28,12 @@ interface TripDetailPageProps {
 }
 
 export default async function TripDetailPage({ params }: TripDetailPageProps) {
+  const { tripId } = await params;
   const session = await getServerSession();
   if (!session) {
-    redirect("/");
+    const safeNext = resolveSafeNextPath(`/trips/${tripId}`);
+    redirect(`/?next=${encodeURIComponent(safeNext)}`);
   }
-
-  const { tripId } = await params;
 
   let data;
   try {
@@ -162,6 +164,13 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
           <span>支援 OpenStreetMap 路線地圖、Google Maps 導航與當地地址放大卡</span>
         </div>
       </Card>
+
+      <TripOfflineSyncBar
+        userId={session.user.id}
+        trip={trip}
+        role={role}
+        itinerary={{ days, items }}
+      />
 
       {/* Interactive Timeline & Wishlist Workspace */}
       <TripItineraryWorkspace

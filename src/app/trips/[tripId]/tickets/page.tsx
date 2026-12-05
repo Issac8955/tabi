@@ -8,6 +8,7 @@ import {
   Settings,
   Ticket,
 } from "lucide-react";
+import { TripOfflineSyncBar } from "@/components/pwa/trip-offline-sync-bar";
 import { TripTicketsWorkspace } from "@/components/tickets/trip-tickets-workspace";
 import { TripRoleBadge } from "@/components/trips/trip-role-badge";
 import { Button } from "@/components/ui/button";
@@ -135,6 +136,13 @@ export default async function TripTicketsPage({ params }: TripTicketsPageProps) 
           <span>私人憑證僅建立者本人可見</span>
         </div>
       </Card>
+
+      <TripOfflineSyncBar
+        userId={session.user.id}
+        trip={trip}
+        role={role}
+        tickets={tickets}
+      />
 
       <TripTicketsWorkspace overview={overview} />
     </main>

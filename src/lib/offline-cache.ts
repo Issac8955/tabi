@@ -1,0 +1,740 @@
+import type { TripRole } from "@/db/schema";
+import { isSafeHttpUrl } from "@/lib/maps";
+import type { ItineraryItemRecord } from "@/services/itinerary";
+import type { TicketDetail } from "@/services/tickets";
+import type { TripDayRecord, TripRecord } from "@/services/trips";
+
+export const OFFLINE_CACHE_VERSION = 1 as const;
+export const OFFLINE_IDB_NAME = "tabi-offline-v1";
+export const OFFLINE_IDB_VERSION = 1;
+export const OFFLINE_LOCAL_STORAGE_PREFIX = "tabi:offline:";
+export const OFFLINE_CACHE_STORAGE_PREFIX = "tabi-";
+
+const IDB_META_STORE = "meta";
+const IDB_SNAPSHOT_STORE = "snapshots";
+const META_ACTIVE_USER_KEY = "active_user_id";
+const LS_ACTIVE_USER_KEY = `${OFFLINE_LOCAL_STORAGE_PREFIX}v1:active-user`;
+const LS_SNAPSHOT_PREFIX = `${OFFLINE_LOCAL_STORAGE_PREFIX}v1:snapshot:`;
+
+export interface OfflineTripSnapshot {
+  version: 1;
+  userId: string;
+  tripId: string;
+  trip: TripRecord;
+  role: TripRole;
+  days: TripDayRecord[];
+  items: ItineraryItemRecord[];
+  tickets: TicketDetail[];
+  hasItinerary: boolean;
+  hasTickets: boolean;
+  syncedAt: string;
+}
+
+export interface OfflineSnapshotStore {
+  getActiveUserId(): Promise<string | null>;
+  setActiveUserId(userId: string): Promise<void>;
+  getSnapshot(
+    userId: string,
+    tripId: string,
+  ): Promise<OfflineTripSnapshot | null>;
+  putSnapshot(snapshot: OfflineTripSnapshot): Promise<void>;
+  listUserSnapshots(userId: string): Promise<OfflineTripSnapshot[]>;
+  clearAll(): Promise<void>;
+}
+
+function toValidDate(value: Date | string | null | undefined): Date {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return new Date(value.getTime());
+  }
+  if (typeof value === "string") {
+    const parsed = new Date(value);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed;
+    }
+  }
+  return new Date(0);
+}
+
+function makeSnapshotKey(userId: string, tripId: string): string {
+  return `${userId}::${tripId}`;
+}
+
+export function sanitizeTripRecord(raw: TripRecord): TripRecord {
+  return {
+    id: String(raw.id),
+    title: String(raw.title),
+    destination: String(raw.destination),
+    startDate: String(raw.startDate),
+    endDate: String(raw.endDate),
+    timezone: String(raw.timezone),
+    baseCurrency: String(raw.baseCurrency),
+    createdAt: toValidDate(raw.createdAt),
+    updatedAt: toValidDate(raw.updatedAt),
+  };
+}
+
+export function sanitizeTripDayRecord(raw: TripDayRecord): TripDayRecord {
+  return {
+    id: String(raw.id),
+    tripId: String(raw.tripId),
+    dayNumber: Number(raw.dayNumber),
+    title: raw.title ?? null,
+    notes: raw.notes ?? null,
+    createdAt: toValidDate(raw.createdAt),
+    updatedAt: toValidDate(raw.updatedAt),
+  };
+}
+
+export function sanitizeItineraryItemRecord(
+  raw: ItineraryItemRecord,
+): ItineraryItemRecord {
+  const safeMapUrl =
+    raw.mapUrl && isSafeHttpUrl(raw.mapUrl) ? raw.mapUrl : null;
+  return {
+    id: String(raw.id),
+    tripId: String(raw.tripId),
+    tripDayId: raw.tripDayId ?? null,
+    status: raw.status,
+    category: raw.category,
+    title: String(raw.title),
+    startTime: raw.startTime ?? null,
+    endTime: raw.endTime ?? null,
+    locationName: raw.locationName ?? null,
+    address: raw.address ?? null,
+    localAddress: raw.localAddress ?? null,
+    mapUrl: safeMapUrl,
+    lat: typeof raw.lat === "number" && Number.isFinite(raw.lat) ? raw.lat : null,
+    lng: typeof raw.lng === "number" && Number.isFinite(raw.lng) ? raw.lng : null,
+    sortOrder: Number(raw.sortOrder),
+    notes: raw.notes ?? null,
+    createdAt: toValidDate(raw.createdAt),
+    updatedAt: toValidDate(raw.updatedAt),
+  };
+}
+
+export function sanitizeTicketDetail(raw: TicketDetail): TicketDetail {
+  const safeVoucherUrl =
+    raw.voucherUrl && isSafeHttpUrl(raw.voucherUrl) ? raw.voucherUrl : null;
+  return {
+    id: String(raw.id),
+    tripId: String(raw.tripId),
+    itineraryItemId: raw.itineraryItemId ?? null,
+    createdByUserId: String(raw.createdByUserId),
+    ticketType: raw.ticketType,
+    visibility: raw.visibility,
+    title: String(raw.title),
+    provider: raw.provider ?? null,
+    bookingReference: raw.bookingReference ?? null,
+    holderName: raw.holderName ?? null,
+    eventDate: raw.eventDate ?? null,
+    eventTime: raw.eventTime ?? null,
+    seatOrRefDetail: raw.seatOrRefDetail ?? null,
+    voucherUrl: safeVoucherUrl,
+    qrPayload: raw.qrPayload ?? null,
+    notes: raw.notes ?? null,
+    itineraryItemTitle: raw.itineraryItemTitle ?? null,
+    createdByName: String(raw.createdByName ?? ""),
+    createdAt: toValidDate(raw.createdAt),
+    updatedAt: toValidDate(raw.updatedAt),
+  };
+}
+
+function hydrateSnapshot(raw: OfflineTripSnapshot): OfflineTripSnapshot {
+  return {
+    version: OFFLINE_CACHE_VERSION,
+    userId: String(raw.userId),
+    tripId: String(raw.tripId),
+    trip: sanitizeTripRecord(raw.trip),
+    role: raw.role,
+    days: Array.isArray(raw.days) ? raw.days.map(sanitizeTripDayRecord) : [],
+    items: Array.isArray(raw.items)
+      ? raw.items.map(sanitizeItineraryItemRecord)
+      : [],
+    tickets: Array.isArray(raw.tickets)
+      ? raw.tickets.map(sanitizeTicketDetail)
+      : [],
+    hasItinerary: Boolean(raw.hasItinerary),
+    hasTickets: Boolean(raw.hasTickets),
+    syncedAt: String(raw.syncedAt),
+  };
+}
+
+function openIndexedDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === "undefined") {
+      reject(new Error("IndexedDB unavailable"));
+      return;
+    }
+
+    const request = indexedDB.open(OFFLINE_IDB_NAME, OFFLINE_IDB_VERSION);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(IDB_META_STORE)) {
+        db.createObjectStore(IDB_META_STORE);
+      }
+      if (!db.objectStoreNames.contains(IDB_SNAPSHOT_STORE)) {
+        db.createObjectStore(IDB_SNAPSHOT_STORE);
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () =>
+      reject(request.error ?? new Error("Failed to open IndexedDB"));
+  });
+}
+
+function idbRequest<T>(req: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error("IndexedDB request error"));
+  });
+}
+
+function createIndexedDbStore(): OfflineSnapshotStore {
+  return {
+    async getActiveUserId() {
+      const db = await openIndexedDb();
+      try {
+        const tx = db.transaction(IDB_META_STORE, "readonly");
+        const val = await idbRequest(
+          tx.objectStore(IDB_META_STORE).get(META_ACTIVE_USER_KEY),
+        );
+        return typeof val === "string" && val.length > 0 ? val : null;
+      } finally {
+        db.close();
+      }
+    },
+
+    async setActiveUserId(userId) {
+      const db = await openIndexedDb();
+      try {
+        const tx = db.transaction(IDB_META_STORE, "readwrite");
+        await idbRequest(
+          tx.objectStore(IDB_META_STORE).put(userId, META_ACTIVE_USER_KEY),
+        );
+      } finally {
+        db.close();
+      }
+    },
+
+    async getSnapshot(userId, tripId) {
+      const db = await openIndexedDb();
+      try {
+        const tx = db.transaction(IDB_SNAPSHOT_STORE, "readonly");
+        const raw = (await idbRequest(
+          tx
+            .objectStore(IDB_SNAPSHOT_STORE)
+            .get(makeSnapshotKey(userId, tripId)),
+        )) as OfflineTripSnapshot | undefined;
+        if (!raw || raw.userId !== userId) {
+          return null;
+        }
+        return hydrateSnapshot(raw);
+      } finally {
+        db.close();
+      }
+    },
+
+    async putSnapshot(snapshot) {
+      const db = await openIndexedDb();
+      try {
+        const tx = db.transaction(IDB_SNAPSHOT_STORE, "readwrite");
+        await idbRequest(
+          tx
+            .objectStore(IDB_SNAPSHOT_STORE)
+            .put(snapshot, makeSnapshotKey(snapshot.userId, snapshot.tripId)),
+        );
+      } finally {
+        db.close();
+      }
+    },
+
+    async listUserSnapshots(userId) {
+      const db = await openIndexedDb();
+      try {
+        const tx = db.transaction(IDB_SNAPSHOT_STORE, "readonly");
+        const all = (await idbRequest(
+          tx.objectStore(IDB_SNAPSHOT_STORE).getAll(),
+        )) as OfflineTripSnapshot[];
+        return all
+          .filter((item) => item && item.userId === userId)
+          .map(hydrateSnapshot)
+          .sort((a, b) => b.syncedAt.localeCompare(a.syncedAt));
+      } finally {
+        db.close();
+      }
+    },
+
+    async clearAll() {
+      const db = await openIndexedDb();
+      try {
+        const tx = db.transaction(
+          [IDB_META_STORE, IDB_SNAPSHOT_STORE],
+          "readwrite",
+        );
+        await Promise.all([
+          idbRequest(tx.objectStore(IDB_META_STORE).clear()),
+          idbRequest(tx.objectStore(IDB_SNAPSHOT_STORE).clear()),
+        ]);
+      } finally {
+        db.close();
+      }
+    },
+  };
+}
+
+function getLocalStorageSafely(): Storage | null {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      return window.localStorage;
+    }
+    if (typeof globalThis !== "undefined" && "localStorage" in globalThis) {
+      return (globalThis as { localStorage?: Storage }).localStorage ?? null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function createLocalStorageSnapshotStore(
+  storageOverride?: Pick<
+    Storage,
+    "getItem" | "setItem" | "removeItem" | "key" | "length"
+  > | null,
+): OfflineSnapshotStore {
+  const resolveStorage = () => storageOverride ?? getLocalStorageSafely();
+
+  return {
+    async getActiveUserId() {
+      const storage = resolveStorage();
+      if (!storage) {
+        return null;
+      }
+      const val = storage.getItem(LS_ACTIVE_USER_KEY);
+      return val && val.length > 0 ? val : null;
+    },
+
+    async setActiveUserId(userId) {
+      const storage = resolveStorage();
+      if (!storage) {
+        return;
+      }
+      storage.setItem(LS_ACTIVE_USER_KEY, userId);
+    },
+
+    async getSnapshot(userId, tripId) {
+      const storage = resolveStorage();
+      if (!storage) {
+        return null;
+      }
+      const key = `${LS_SNAPSHOT_PREFIX}${makeSnapshotKey(userId, tripId)}`;
+      const rawText = storage.getItem(key);
+      if (!rawText) {
+        return null;
+      }
+      try {
+        const parsed = JSON.parse(rawText) as OfflineTripSnapshot;
+        if (!parsed || parsed.userId !== userId) {
+          return null;
+        }
+        return hydrateSnapshot(parsed);
+      } catch {
+        return null;
+      }
+    },
+
+    async putSnapshot(snapshot) {
+      const storage = resolveStorage();
+      if (!storage) {
+        return;
+      }
+      const key = `${LS_SNAPSHOT_PREFIX}${makeSnapshotKey(snapshot.userId, snapshot.tripId)}`;
+      storage.setItem(key, JSON.stringify(snapshot));
+    },
+
+    async listUserSnapshots(userId) {
+      const storage = resolveStorage();
+      if (!storage) {
+        return [];
+      }
+      const results: OfflineTripSnapshot[] = [];
+      for (let i = 0; i < storage.length; i += 1) {
+        const key = storage.key(i);
+        if (!key || !key.startsWith(LS_SNAPSHOT_PREFIX)) {
+          continue;
+        }
+        const rawText = storage.getItem(key);
+        if (!rawText) {
+          continue;
+        }
+        try {
+          const parsed = JSON.parse(rawText) as OfflineTripSnapshot;
+          if (parsed && parsed.userId === userId) {
+            results.push(hydrateSnapshot(parsed));
+          }
+        } catch {
+          // Ignore corrupted record
+        }
+      }
+      return results.sort((a, b) => b.syncedAt.localeCompare(a.syncedAt));
+    },
+
+    async clearAll() {
+      const storage = resolveStorage();
+      if (!storage) {
+        return;
+      }
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < storage.length; i += 1) {
+        const key = storage.key(i);
+        if (key && key.startsWith(OFFLINE_LOCAL_STORAGE_PREFIX)) {
+          keysToRemove.push(key);
+        }
+      }
+      for (const key of keysToRemove) {
+        storage.removeItem(key);
+      }
+    },
+  };
+}
+
+function createBrowserResilientStore(): OfflineSnapshotStore {
+  const idbStore = createIndexedDbStore();
+  const lsStore = createLocalStorageSnapshotStore();
+
+  async function withFallback<T>(
+    idbOp: () => Promise<T>,
+    lsOp: () => Promise<T>,
+  ): Promise<T> {
+    if (typeof indexedDB !== "undefined") {
+      try {
+        return await idbOp();
+      } catch {
+        return lsOp();
+      }
+    }
+    return lsOp();
+  }
+
+  return {
+    getActiveUserId: () =>
+      withFallback(
+        () => idbStore.getActiveUserId(),
+        () => lsStore.getActiveUserId(),
+      ),
+    setActiveUserId: (userId) =>
+      withFallback(
+        () => idbStore.setActiveUserId(userId),
+        () => lsStore.setActiveUserId(userId),
+      ),
+    getSnapshot: (userId, tripId) =>
+      withFallback(
+        () => idbStore.getSnapshot(userId, tripId),
+        () => lsStore.getSnapshot(userId, tripId),
+      ),
+    putSnapshot: (snapshot) =>
+      withFallback(
+        () => idbStore.putSnapshot(snapshot),
+        () => lsStore.putSnapshot(snapshot),
+      ),
+    listUserSnapshots: (userId) =>
+      withFallback(
+        () => idbStore.listUserSnapshots(userId),
+        () => lsStore.listUserSnapshots(userId),
+      ),
+    clearAll: async () => {
+      await Promise.allSettled([idbStore.clearAll(), lsStore.clearAll()]);
+    },
+  };
+}
+
+function getDefaultStore(store?: OfflineSnapshotStore): OfflineSnapshotStore {
+  return store ?? createBrowserResilientStore();
+}
+
+export async function ensureActiveOfflineUser(
+  userId: string,
+  store?: OfflineSnapshotStore,
+): Promise<void> {
+  if (!userId) {
+    return;
+  }
+
+  const activeStore = getDefaultStore(store);
+  const previousUserId = await activeStore.getActiveUserId();
+  if (previousUserId && previousUserId !== userId) {
+    await activeStore.clearAll();
+  }
+  await activeStore.setActiveUserId(userId);
+}
+
+export async function saveTripItinerarySnapshot(
+  params: {
+    userId: string;
+    trip: TripRecord;
+    role: TripRole;
+    days: TripDayRecord[];
+    items: ItineraryItemRecord[];
+    syncedAt?: string;
+  },
+  store?: OfflineSnapshotStore,
+): Promise<OfflineTripSnapshot> {
+  const activeStore = getDefaultStore(store);
+  await ensureActiveOfflineUser(params.userId, activeStore);
+
+  const existing = await activeStore.getSnapshot(params.userId, params.trip.id);
+  const snapshot: OfflineTripSnapshot = {
+    version: OFFLINE_CACHE_VERSION,
+    userId: params.userId,
+    tripId: params.trip.id,
+    trip: sanitizeTripRecord(params.trip),
+    role: params.role,
+    days: params.days.map(sanitizeTripDayRecord),
+    items: params.items.map(sanitizeItineraryItemRecord),
+    tickets: existing?.tickets ?? [],
+    hasItinerary: true,
+    hasTickets: existing?.hasTickets ?? false,
+    syncedAt: params.syncedAt ?? new Date().toISOString(),
+  };
+
+  await activeStore.putSnapshot(snapshot);
+  return snapshot;
+}
+
+export async function saveTripTicketsSnapshot(
+  params: {
+    userId: string;
+    trip: TripRecord;
+    role: TripRole;
+    tickets: TicketDetail[];
+    syncedAt?: string;
+  },
+  store?: OfflineSnapshotStore,
+): Promise<OfflineTripSnapshot> {
+  const activeStore = getDefaultStore(store);
+  await ensureActiveOfflineUser(params.userId, activeStore);
+
+  const existing = await activeStore.getSnapshot(params.userId, params.trip.id);
+  const snapshot: OfflineTripSnapshot = {
+    version: OFFLINE_CACHE_VERSION,
+    userId: params.userId,
+    tripId: params.trip.id,
+    trip: sanitizeTripRecord(params.trip),
+    role: params.role,
+    days: existing?.days ?? [],
+    items: existing?.items ?? [],
+    tickets: params.tickets.map(sanitizeTicketDetail),
+    hasItinerary: existing?.hasItinerary ?? false,
+    hasTickets: true,
+    syncedAt: params.syncedAt ?? new Date().toISOString(),
+  };
+
+  await activeStore.putSnapshot(snapshot);
+  return snapshot;
+}
+
+export async function getTripSnapshot(
+  userId: string,
+  tripId: string,
+  store?: OfflineSnapshotStore,
+): Promise<OfflineTripSnapshot | null> {
+  if (!userId || !tripId) {
+    return null;
+  }
+  const activeStore = getDefaultStore(store);
+  const activeUserId = await activeStore.getActiveUserId();
+  if (activeUserId && activeUserId !== userId) {
+    return null;
+  }
+  const snapshot = await activeStore.getSnapshot(userId, tripId);
+  if (!snapshot || snapshot.userId !== userId) {
+    return null;
+  }
+  return snapshot;
+}
+
+export async function listUserTripSnapshots(
+  userId: string,
+  store?: OfflineSnapshotStore,
+): Promise<OfflineTripSnapshot[]> {
+  if (!userId) {
+    return [];
+  }
+  const activeStore = getDefaultStore(store);
+  const activeUserId = await activeStore.getActiveUserId();
+  if (activeUserId && activeUserId !== userId) {
+    return [];
+  }
+  return activeStore.listUserSnapshots(userId);
+}
+
+export async function listActiveUserSnapshots(
+  store?: OfflineSnapshotStore,
+): Promise<{ userId: string | null; snapshots: OfflineTripSnapshot[] }> {
+  const activeStore = getDefaultStore(store);
+  const activeUserId = await activeStore.getActiveUserId();
+  if (!activeUserId) {
+    return { userId: null, snapshots: [] };
+  }
+  const snapshots = await activeStore.listUserSnapshots(activeUserId);
+  return { userId: activeUserId, snapshots };
+}
+
+export interface ServiceWorkerMessageTarget {
+  postMessage: {
+    (message: unknown, transfer: Transferable[]): void;
+    (message: unknown): void;
+  };
+}
+
+export interface ClearClientOfflineDeps {
+  store?: OfflineSnapshotStore;
+  deleteDatabase?: (name: string) => void;
+  storage?: Pick<Storage, "key" | "length" | "removeItem"> | null;
+  cacheStorage?: Pick<CacheStorage, "keys" | "delete"> | null;
+  serviceWorker?: {
+    controller?: ServiceWorkerMessageTarget | null;
+    getRegistration?: () => Promise<
+      | {
+          active?: ServiceWorkerMessageTarget | null;
+        }
+      | undefined
+    >;
+  } | null;
+}
+
+async function notifyServiceWorkerToClearCaches(
+  serviceWorker: NonNullable<ClearClientOfflineDeps["serviceWorker"]>,
+): Promise<void> {
+  let target = serviceWorker.controller ?? null;
+  if (!target && typeof serviceWorker.getRegistration === "function") {
+    try {
+      const reg = await serviceWorker.getRegistration();
+      target = reg?.active ?? null;
+    } catch {
+      target = null;
+    }
+  }
+
+  if (!target) {
+    return;
+  }
+
+  if (typeof MessageChannel === "undefined") {
+    target.postMessage({ type: "CLEAR_TABI_CACHES" });
+    return;
+  }
+
+  await new Promise<void>((resolve) => {
+    const channel = new MessageChannel();
+    const timer = setTimeout(() => {
+      resolve();
+    }, 500);
+
+    channel.port1.onmessage = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+
+    try {
+      target.postMessage({ type: "CLEAR_TABI_CACHES" }, [channel.port2]);
+    } catch {
+      clearTimeout(timer);
+      resolve();
+    }
+  });
+}
+
+export async function clearClientOfflineState(
+  deps?: ClearClientOfflineDeps,
+): Promise<void> {
+  const tasks: Array<Promise<unknown>> = [];
+
+  if (deps?.store) {
+    tasks.push(deps.store.clearAll());
+  } else {
+    tasks.push(createBrowserResilientStore().clearAll());
+  }
+
+  if (deps?.deleteDatabase) {
+    try {
+      deps.deleteDatabase(OFFLINE_IDB_NAME);
+    } catch {
+      // Ignore best-effort deletion failure
+    }
+  } else if (typeof indexedDB !== "undefined") {
+    tasks.push(
+      new Promise<void>((resolve) => {
+        try {
+          const req = indexedDB.deleteDatabase(OFFLINE_IDB_NAME);
+          req.onsuccess = () => resolve();
+          req.onerror = () => resolve();
+          req.onblocked = () => resolve();
+          setTimeout(() => resolve(), 300);
+        } catch {
+          resolve();
+        }
+      }),
+    );
+  }
+
+  const storage =
+    deps?.storage !== undefined ? deps.storage : getLocalStorageSafely();
+  if (storage) {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key && key.startsWith(OFFLINE_LOCAL_STORAGE_PREFIX)) {
+        keysToRemove.push(key);
+      }
+    }
+    for (const key of keysToRemove) {
+      storage.removeItem(key);
+    }
+  }
+
+  const cacheStorage =
+    deps?.cacheStorage !== undefined
+      ? deps.cacheStorage
+      : typeof caches !== "undefined"
+        ? caches
+        : null;
+  if (cacheStorage) {
+    tasks.push(
+      cacheStorage.keys().then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key.startsWith(OFFLINE_CACHE_STORAGE_PREFIX))
+            .map((key) => cacheStorage.delete(key)),
+        ),
+      ),
+    );
+  }
+
+  const serviceWorker =
+    deps?.serviceWorker !== undefined
+      ? deps.serviceWorker
+      : typeof navigator !== "undefined" && "serviceWorker" in navigator
+        ? navigator.serviceWorker
+        : null;
+  if (serviceWorker) {
+    tasks.push(notifyServiceWorkerToClearCaches(serviceWorker));
+  }
+
+  await Promise.allSettled(tasks);
+}
+
+export function formatOfflineSyncTime(isoTimestamp: string): string {
+  const date = new Date(isoTimestamp);
+  if (Number.isNaN(date.getTime())) {
+    return "尚未同步";
+  }
+
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+
+  return `${year}-${month}-${day} ${hours}:${minutes}`;
+}

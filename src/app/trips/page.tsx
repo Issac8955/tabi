@@ -9,11 +9,13 @@ import {
   Ticket,
 } from "lucide-react";
 import { SignOutButton } from "@/components/auth/sign-out-button";
+import { ActiveUserGuard } from "@/components/pwa/active-user-guard";
 import { CreateTripDialog } from "@/components/trips/create-trip-dialog";
 import { TripRoleBadge } from "@/components/trips/trip-role-badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { getServerSession } from "@/lib/auth-session";
+import { resolveSafeNextPath } from "@/lib/safe-redirect";
 import { listUserTrips } from "@/services/trips";
 
 export const dynamic = "force-dynamic";
@@ -21,13 +23,15 @@ export const dynamic = "force-dynamic";
 export default async function TripsPage() {
   const session = await getServerSession();
   if (!session) {
-    redirect("/");
+    const safeNext = resolveSafeNextPath("/trips");
+    redirect(`/?next=${encodeURIComponent(safeNext)}`);
   }
 
   const trips = await listUserTrips(session.user.id);
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-4xl space-y-6 px-4 py-8">
+      <ActiveUserGuard userId={session.user.id} />
       {/* Boarding Pass Passenger Bar */}
       <Card className="overflow-hidden border-border bg-card">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-secondary/50 px-5 py-3">

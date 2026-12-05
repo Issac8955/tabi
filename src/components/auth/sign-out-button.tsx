@@ -1,22 +1,26 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { Loader2, LogOut } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { authClient } from "@/lib/auth-client";
+import { clearClientOfflineState } from "@/lib/offline-cache";
+import { performSignOut } from "@/lib/sign-out";
 
 export function SignOutButton() {
-  const router = useRouter();
   const [isPending, setIsPending] = useState(false);
 
   async function handleSignOut() {
     setIsPending(true);
     try {
-      await authClient.signOut();
-      router.push("/");
-      router.refresh();
+      await performSignOut({
+        signOut: () => authClient.signOut(),
+        clearOfflineState: () => clearClientOfflineState(),
+        navigate: (url) => {
+          window.location.assign(url);
+        },
+      });
     } catch {
       toast.error("登出時發生異常，請稍後再試。");
       setIsPending(false);

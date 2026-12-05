@@ -1,0 +1,294 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  clearClientOfflineState,
+  createLocalStorageSnapshotStore,
+  ensureActiveOfflineUser,
+  formatOfflineSyncTime,
+  getTripSnapshot,
+  listActiveUserSnapshots,
+  listUserTripSnapshots,
+  saveTripItinerarySnapshot,
+  saveTripTicketsSnapshot,
+} from "@/lib/offline-cache";
+import { performSignOut } from "@/lib/sign-out";
+import type { ItineraryItemRecord } from "@/services/itinerary";
+import type { TicketDetail } from "@/services/tickets";
+import type { TripDayRecord, TripRecord } from "@/services/trips";
+
+function createMemoryStorage() {
+  const map = new Map<string, string>();
+  return {
+    get length() {
+      return map.size;
+    },
+    key(index: number) {
+      return Array.from(map.keys())[index] ?? null;
+    },
+    getItem(key: string) {
+      return map.get(key) ?? null;
+    },
+    setItem(key: string, value: string) {
+      map.set(key, value);
+    },
+    removeItem(key: string) {
+      map.delete(key);
+    },
+    keysSnapshot() {
+      return Array.from(map.keys());
+    },
+  };
+}
+
+const sampleTrip: TripRecord = {
+  id: "trip_tokyo_1",
+  title: "東京五日賞櫻",
+  destination: "Tokyo",
+  startDate: "2026-04-01",
+  endDate: "2026-04-05",
+  timezone: "Asia/Tokyo",
+  baseCurrency: "HKD",
+  createdAt: new Date("2026-03-01T00:00:00Z"),
+  updatedAt: new Date("2026-03-02T00:00:00Z"),
+};
+
+const sampleDay: TripDayRecord = {
+  id: "day_1",
+  tripId: "trip_tokyo_1",
+  dayNumber: 1,
+  title: "抵達成田與新宿",
+  notes: null,
+  createdAt: new Date("2026-03-01T00:00:00Z"),
+  updatedAt: new Date("2026-03-01T00:00:00Z"),
+};
+
+const sampleItem: ItineraryItemRecord = {
+  id: "item_1",
+  tripId: "trip_tokyo_1",
+  tripDayId: "day_1",
+  status: "scheduled",
+  category: "flight",
+  title: "CX504 抵達 NRT",
+  startTime: "14:20",
+  endTime: null,
+  locationName: "成田國際機場第一航廈",
+  address: "Narita Terminal 1",
+  localAddress: "千葉県成田市三里塚御料牧場1-1",
+  mapUrl: "https://maps.google.com/?q=Narita+Airport",
+  lat: 35.772,
+  lng: 140.3929,
+  sortOrder: 0,
+  notes: "領取西瓜卡",
+  createdAt: new Date("2026-03-01T00:00:00Z"),
+  updatedAt: new Date("2026-03-01T00:00:00Z"),
+};
+
+const sampleTicket: TicketDetail = {
+  id: "ticket_1",
+  tripId: "trip_tokyo_1",
+  itineraryItemId: "item_1",
+  createdByUserId: "user_a",
+  ticketType: "flight",
+  visibility: "private",
+  title: "CX504 登機證",
+  provider: "Cathay Pacific",
+  bookingReference: "PNR888",
+  holderName: "CHAN TAI MAN",
+  eventDate: "2026-04-01",
+  eventTime: "09:05",
+  seatOrRefDetail: "Seat 14A · Gate 23",
+  voucherUrl: "https://example.com/pass",
+  qrPayload: "M1CHAN/TAIMAN PNR888 HKGNRT",
+  notes: null,
+  itineraryItemTitle: "CX504 抵達 NRT",
+  createdByName: "Traveler A",
+  createdAt: new Date("2026-03-01T00:00:00Z"),
+  updatedAt: new Date("2026-03-01T00:00:00Z"),
+};
+
+describe("offline snapshot cache and user isolation", () => {
+  it("merges itinerary and tickets snapshots for the same user without dropping QR payload", async () => {
+    const storage = createMemoryStorage();
+    const store = createLocalStorageSnapshotStore(storage);
+
+    await saveTripItinerarySnapshot(
+      {
+        userId: "user_a",
+        trip: sampleTrip,
+        role: "owner",
+        days: [sampleDay],
+        items: [sampleItem],
+        syncedAt: "2026-04-01T01:00:00.000Z",
+      },
+      store,
+    );
+
+    const merged = await saveTripTicketsSnapshot(
+      {
+        userId: "user_a",
+        trip: sampleTrip,
+        role: "owner",
+        tickets: [sampleTicket],
+        syncedAt: "2026-04-01T01:05:00.000Z",
+      },
+      store,
+    );
+
+    expect(merged.hasItinerary).toBe(true);
+    expect(merged.hasTickets).toBe(true);
+    expect(merged.items).toHaveLength(1);
+    expect(merged.tickets).toHaveLength(1);
+    expect(merged.tickets[0]?.qrPayload).toBe("M1CHAN/TAIMAN PNR888 HKGNRT");
+    expect(merged.tickets[0]?.bookingReference).toBe("PNR888");
+    expect(merged.trip.createdAt).toBeInstanceOf(Date);
+  });
+
+  it("isolates snapshots by userId and wipes old user data when active user switches", async () => {
+    const storage = createMemoryStorage();
+    const store = createLocalStorageSnapshotStore(storage);
+
+    await saveTripTicketsSnapshot(
+      {
+        userId: "user_a",
+        trip: sampleTrip,
+        role: "owner",
+        tickets: [sampleTicket],
+        syncedAt: "2026-04-01T01:00:00.000Z",
+      },
+      store,
+    );
+
+    expect(await getTripSnapshot("user_b", "trip_tokyo_1", store)).toBeNull();
+    expect(await listUserTripSnapshots("user_b", store)).toEqual([]);
+
+    await ensureActiveOfflineUser("user_b", store);
+
+    const activeAfterSwitch = await listActiveUserSnapshots(store);
+    expect(activeAfterSwitch.userId).toBe("user_b");
+    expect(activeAfterSwitch.snapshots).toEqual([]);
+    expect(await listUserTripSnapshots("user_a", store)).toEqual([]);
+  });
+
+  it("strips unsafe URLs and unexpected properties during sanitization", async () => {
+    const storage = createMemoryStorage();
+    const store = createLocalStorageSnapshotStore(storage);
+
+    const unsafeItem = {
+      ...sampleItem,
+      mapUrl: "javascript:alert(1)",
+      sessionToken: "must-never-be-stored",
+    } as ItineraryItemRecord;
+
+    const unsafeTicket = {
+      ...sampleTicket,
+      voucherUrl: "data:text/html,evil",
+      authCookie: "secret-cookie",
+    } as TicketDetail;
+
+    await saveTripItinerarySnapshot(
+      {
+        userId: "user_a",
+        trip: sampleTrip,
+        role: "owner",
+        days: [sampleDay],
+        items: [unsafeItem],
+      },
+      store,
+    );
+    const saved = await saveTripTicketsSnapshot(
+      {
+        userId: "user_a",
+        trip: sampleTrip,
+        role: "owner",
+        tickets: [unsafeTicket],
+      },
+      store,
+    );
+
+    expect(saved.items[0]?.mapUrl).toBeNull();
+    expect("sessionToken" in saved.items[0]!).toBe(false);
+    expect(saved.tickets[0]?.voucherUrl).toBeNull();
+    expect("authCookie" in saved.tickets[0]!).toBe(false);
+  });
+
+  it("clearClientOfflineState clears store, tabi localStorage, tabi-* caches, and notifies SW", async () => {
+    const storage = createMemoryStorage();
+    storage.setItem("unrelated:pref", "keep-me");
+    const store = createLocalStorageSnapshotStore(storage);
+
+    await saveTripItinerarySnapshot(
+      {
+        userId: "user_a",
+        trip: sampleTrip,
+        role: "owner",
+        days: [sampleDay],
+        items: [sampleItem],
+      },
+      store,
+    );
+
+    const deletedCaches: string[] = [];
+    const cacheStorage = {
+      async keys() {
+        return ["tabi-static-v1", "tabi-shell-v1", "other-app-cache"];
+      },
+      async delete(name: string) {
+        deletedCaches.push(name);
+        return true;
+      },
+    };
+
+    const postedMessages: unknown[] = [];
+    const serviceWorker = {
+      controller: {
+        postMessage(message: unknown, transfer?: Transferable[]) {
+          postedMessages.push(message);
+          const port = transfer?.[0] as MessagePort | undefined;
+          port?.postMessage?.({ ok: true });
+        },
+      },
+    };
+
+    await clearClientOfflineState({
+      store,
+      deleteDatabase: vi.fn(),
+      storage,
+      cacheStorage,
+      serviceWorker,
+    });
+
+    const activeAfterClear = await listActiveUserSnapshots(store);
+    expect(activeAfterClear).toEqual({ userId: null, snapshots: [] });
+    expect(storage.keysSnapshot()).toEqual(["unrelated:pref"]);
+    expect(deletedCaches).toEqual(["tabi-static-v1", "tabi-shell-v1"]);
+    expect(postedMessages).toEqual([{ type: "CLEAR_TABI_CACHES" }]);
+  });
+
+  it("performSignOut executes signOut -> clearOfflineState -> hard navigation in order", async () => {
+    const order: string[] = [];
+
+    await performSignOut({
+      signOut: async () => {
+        order.push("signOut");
+      },
+      clearOfflineState: async () => {
+        order.push("clearOfflineState");
+      },
+      navigate: (url) => {
+        order.push(`navigate:${url}`);
+      },
+    });
+
+    expect(order).toEqual([
+      "signOut",
+      "clearOfflineState",
+      "navigate:/",
+    ]);
+  });
+
+  it("formats offline sync timestamps cleanly", () => {
+    expect(formatOfflineSyncTime("invalid")).toBe("尚未同步");
+    expect(formatOfflineSyncTime("2026-04-01T08:05:00.000Z")).toMatch(
+      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/,
+    );
+  });
+});

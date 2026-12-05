@@ -148,9 +148,18 @@
 - **專屬頁面（`/trips/[tripId]/expenses`）**：
   - 延續登機證票券帳本風格，提供支出分類篩選、新增／編輯支出 Modal（連動行程項目、多幣種自動帶入匯率快照、均分／自訂金額即時校驗）、成員收支總覽與最少轉帳建議。
 
-### 後續路線圖（PR #8 期間嚴禁提前實作）
+### Phase 3 Part 2（PR #9：結構化票務憑證庫與全屏出示 QR 碼卡，`feat/pr-9-ticket-vault`）
+- **零外部 API Key 結構化憑證庫（`trip_tickets`）**：
+  - `ticket_type` enum（`flight` | `train` | `lodging` | `attraction` | `insurance` | `other`）與 `ticket_visibility` enum（`shared` | `private`）。
+  - 欄位涵蓋：可選綁定 `itinerary_items.id`（`onDelete: "set null"`）、`createdByUserId`、標題、供應商／航空公司、訂位代號（`bookingReference` / PNR）、持有人、日期與 `HH:mm` 時間、座位／月台／航廈明細、嚴格限制 `http://` / `https://` 之外部憑證連結（`voucherUrl`）、純前端向量 QR 碼內容（`qrPayload`）及備註。
+- **隱私與 RBAC 權限邊界**：
+  - `shared` 憑證由全體旅程成員共享；`owner` 與 `editor` 可新增／編輯／刪除，`viewer` 僅可唯讀檢視與出示。
+  - `private` 憑證僅建立者本人（`created_by_user_id === userId`）可見與操作，其他成員（含 `owner`）於查詢與異動時一律不可見（回傳 `404`）；非建立者不得將他人 `shared` 憑證轉為 `private`（回傳 `403`）。
+- **專屬頁面（`/trips/[tripId]/tickets`）與全屏報到／QR 卡**：
+  - 延續登機證票券風格，提供分類與私人篩選、一鍵複製 PNR、純白高對比全屏「出示票證／QR 碼」視圖（使用向量 `<svg>` QR 碼，免 `dangerouslySetInnerHTML`）。
+
+### 後續路線圖（PR #9 期間嚴禁提前實作）
 - **Phase 2 選配收尾**：Resend 邀請寄信。
-- **Phase 3 後續**：
-  - 免費免卡物件儲存票務憑證庫。
+- **Phase 3 選配擴展**：免費免卡物件儲存 PDF／圖片憑證附件上傳。
 - **Phase 4（智慧解析與離線能力）**：
   - 免費層 LLM API 解析預訂確認信、PWA 離線快取、Playwright E2E 測試、唯讀公開行程範本一鍵複製。

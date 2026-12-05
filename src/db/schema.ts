@@ -41,11 +41,27 @@ export const expenseSplitModeEnum = pgEnum("expense_split_mode", [
   "custom",
 ]);
 
+export const ticketTypeEnum = pgEnum("ticket_type", [
+  "flight",
+  "train",
+  "lodging",
+  "attraction",
+  "insurance",
+  "other",
+]);
+
+export const ticketVisibilityEnum = pgEnum("ticket_visibility", [
+  "shared",
+  "private",
+]);
+
 export type TripRole = (typeof tripRoleEnum.enumValues)[number];
 export type ItineraryStatus = (typeof itineraryStatusEnum.enumValues)[number];
 export type ItineraryCategory =
   (typeof itineraryCategoryEnum.enumValues)[number];
 export type ExpenseSplitMode = (typeof expenseSplitModeEnum.enumValues)[number];
+export type TicketType = (typeof ticketTypeEnum.enumValues)[number];
+export type TicketVisibility = (typeof ticketVisibilityEnum.enumValues)[number];
 
 // ---------------------------------------------------------------------------
 // Better Auth Tables
@@ -442,6 +458,55 @@ export const tripExpenseSplits = pgTable(
     check(
       "trip_expense_splits_base_share_non_negative",
       sql`${table.baseShareMinor} >= 0`,
+    ),
+  ],
+);
+
+export const tripTickets = pgTable(
+  "trip_tickets",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    tripId: text("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    itineraryItemId: text("itinerary_item_id").references(
+      () => itineraryItems.id,
+      { onDelete: "set null" },
+    ),
+    createdByUserId: text("created_by_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    ticketType: ticketTypeEnum("ticket_type").default("other").notNull(),
+    visibility: ticketVisibilityEnum("visibility").default("shared").notNull(),
+    title: text("title").notNull(),
+    provider: text("provider"),
+    bookingReference: text("booking_reference"),
+    holderName: text("holder_name"),
+    eventDate: date("event_date", { mode: "string" }),
+    eventTime: text("event_time"),
+    seatOrRefDetail: text("seat_or_ref_detail"),
+    voucherUrl: text("voucher_url"),
+    qrPayload: text("qr_payload"),
+    notes: text("notes"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at")
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("trip_tickets_trip_date_idx").on(table.tripId, table.eventDate),
+    index("trip_tickets_itinerary_item_idx").on(table.itineraryItemId),
+    index("trip_tickets_creator_idx").on(table.createdByUserId),
+    check(
+      "trip_tickets_voucher_url_protocol",
+      sql`(${table.voucherUrl} IS NULL OR ${table.voucherUrl} ~* '^https?://')`,
+    ),
+    check(
+      "trip_tickets_event_time_format",
+      sql`(${table.eventTime} IS NULL OR ${table.eventTime} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$')`,
     ),
   ],
 );

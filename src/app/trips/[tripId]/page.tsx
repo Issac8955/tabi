@@ -68,6 +68,13 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
           </Button>
 
           <Button asChild variant="outline" size="sm" className="bg-white">
+            <Link href={`/trips/${trip.id}/tickets`}>
+              <Ticket className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>票證庫</span>
+            </Link>
+          </Button>
+
+          <Button asChild variant="outline" size="sm" className="bg-white">
             <Link href={`/trips/${trip.id}/expenses`}>
               <Receipt className="h-3.5 w-3.5" aria-hidden="true" />
               <span>記帳分帳</span>

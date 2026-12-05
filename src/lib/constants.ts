@@ -83,3 +83,32 @@ export const COMMON_TIMEZONES = [
   { value: "Europe/Paris", label: "巴黎 (Europe/Paris)" },
   { value: "America/New_York", label: "紐約 (America/New_York)" },
 ] as const;
+
+export const TICKET_TYPES = [
+  "flight",
+  "train",
+  "lodging",
+  "attraction",
+  "insurance",
+  "other",
+] as const;
+
+export type TicketTypeValue = (typeof TICKET_TYPES)[number];
+
+export const TICKET_VISIBILITIES = ["shared", "private"] as const;
+
+export type TicketVisibilityValue = (typeof TICKET_VISIBILITIES)[number];
+
+export interface TicketTypeMeta {
+  readonly label: string;
+  readonly color: string;
+}
+
+export const TICKET_TYPE_META: Record<TicketTypeValue, TicketTypeMeta> = {
+  flight: { label: "機票", color: "#2B4C7E" },
+  train: { label: "鐵路／交通", color: "#4A5D73" },
+  lodging: { label: "住宿預訂", color: "#2D6A4F" },
+  attraction: { label: "景點門票", color: "#C97B2A" },
+  insurance: { label: "旅遊保險", color: "#7B4B6A" },
+  other: { label: "其他憑證", color: "#5C574F" },
+};

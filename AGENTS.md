@@ -15,8 +15,8 @@
    - 嚴禁引入或鎖死 Windows 專屬原生二進位依賴（避免 `pnpm-lock.yaml` 導致 Linux build 失敗）。
    - `package.json` scripts 嚴禁使用 `rm -rf`、`VAR=value cmd`、`&&` bash 特有語法或平台專屬指令；一律使用跨平台 Node 腳本或純 CLI 參數。
 3. **嚴禁偷步實作超出當前 PR 範圍之功能**：
-   - Phase 1（PR #1–#4）、Phase 2 核心協作功能（PR #5–#7）及 Phase 3 核心功能（PR #8 記帳分帳、PR #9 票務憑證庫）已完成並合併入 `main`；目前為 Phase 4 Part 1（PR #10：唯讀公開行程分享與一鍵範本複製）。
-   - 其餘功能（Resend 寄信、物件儲存附件上傳、`.ics` 匯出、LLM 解析、PWA、Playwright）僅記錄於 `SPEC.md`，PR #10 期間嚴禁提前實作。
+   - Phase 1（PR #1–#4）、Phase 2（PR #5–#7）、Phase 3（PR #8–#9）及 Phase 4 Part 1（PR #10：唯讀公開行程分享與一鍵範本複製）已完成並合併入 `main`；目前為 Phase 4 Part 2（PR #11：`.ics` 行事曆匯出與登機證列印版）。
+   - 其餘功能（Resend 寄信、物件儲存附件上傳、LLM 解析、PWA、Playwright）僅記錄於 `SPEC.md`，PR #11 期間嚴禁提前實作。
 
 ---
 

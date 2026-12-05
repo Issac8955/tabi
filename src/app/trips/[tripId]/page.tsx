@@ -4,7 +4,9 @@ import {
   ArrowLeft,
   Calendar,
   Compass,
+  Download,
   MapPin,
+  Printer,
   Receipt,
   Settings,
   Ticket,
@@ -79,6 +81,20 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
               <Receipt className="h-3.5 w-3.5" aria-hidden="true" />
               <span>記帳分帳</span>
             </Link>
+          </Button>
+
+          <Button asChild variant="outline" size="sm" className="bg-white">
+            <Link href={`/trips/${trip.id}/print`}>
+              <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>列印行程</span>
+            </Link>
+          </Button>
+
+          <Button asChild variant="outline" size="sm" className="bg-white">
+            <a href={`/api/trips/${trip.id}/export/ics`}>
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>匯出 .ics</span>
+            </a>
           </Button>
 
           <Button asChild variant="outline" size="sm" className="bg-white">

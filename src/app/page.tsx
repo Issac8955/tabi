@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Plane, Ticket } from "lucide-react";
 import { BoardingPassAuthCard } from "@/components/auth/boarding-pass-auth-card";
@@ -35,7 +34,7 @@ export default async function HomePage({ searchParams }: HomePageProps) {
             </span>
           </div>
           <span className="font-mono text-xs text-muted-foreground tabular-nums">
-            GATE SIN1 · PHASE 1
+            GATE 222
           </span>
         </div>
 
@@ -52,7 +51,7 @@ export default async function HomePage({ searchParams }: HomePageProps) {
             </div>
             <div className="flex items-center gap-1.5 rounded-sm border border-border bg-white px-2.5 py-1 font-mono text-xs text-foreground tabular-nums">
               <Plane className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>HKG → NRT</span>
+              <span>HKG → Everywhere</span>
             </div>
           </div>
 
@@ -85,21 +84,11 @@ export default async function HomePage({ searchParams }: HomePageProps) {
         <div className="boarding-perforation" />
 
         {/* Boarding Stub: Direct Auth */}
-        <div className="space-y-5 bg-white p-6">
+        <div className="bg-white p-6">
           <BoardingPassAuthCard
             googleEnabled={isGoogleOAuthEnabled}
             nextPath={safeNext}
           />
-
-          <div className="flex items-center justify-between border-t border-dashed border-border pt-3 text-xs text-muted-foreground">
-            <span>Phase 1 · 登機證與實體行程本</span>
-            <Link
-              href="/api/health"
-              className="font-mono text-xs text-foreground underline underline-offset-4 hover:text-muted-foreground tabular-nums"
-            >
-              /api/health
-            </Link>
-          </div>
         </div>
       </Card>
     </main>

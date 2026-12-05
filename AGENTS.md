@@ -14,9 +14,9 @@
    - 本機為 Windows，GitHub Actions CI 與 Vercel 為 Linux。
    - 嚴禁引入或鎖死 Windows 專屬原生二進位依賴（避免 `pnpm-lock.yaml` 導致 Linux build 失敗）。
    - `package.json` scripts 嚴禁使用 `rm -rf`、`VAR=value cmd`、`&&` bash 特有語法或平台專屬指令；一律使用跨平台 Node 腳本或純 CLI 參數。
-3. **嚴禁偷步實作超出當前 PR 範圍之功能**：
-   - Phase 1（PR #1–#4）、Phase 2（PR #5–#7）、Phase 3（PR #8–#9）及 Phase 4 Part 1–2（PR #10 公開行程分享與範本複製、PR #11 `.ics` 匯出與列印版）已完成並合併入 `main`；目前為 Phase 4 Part 3（PR #12：輕量原生 PWA 離線快取、登出清快取與 Production 收尾加固）。
-   - 其餘功能（Resend 寄信、物件儲存附件上傳、LLM 解析、Playwright）僅記錄於 `SPEC.md`，PR #12 期間嚴禁提前實作。
+3. **已鎖定交付範圍與刻意不納入項目**：
+   - Phase 1（PR #1–#4）、Phase 2（PR #5–#7）、Phase 3（PR #8–#9）及 Phase 4（PR #10 公開行程分享與範本複製、PR #11 `.ics` 匯出與列印版、PR #12 原生 PWA 離線快取與收尾加固、PR #13 Playwright E2E 全流程自動化測試與 CI 整合）已全面收官。
+   - **刻意不納入／後續可選項目**：Resend 寄信、物件儲存附件上傳、免費層 LLM API 解析預訂確認信。嚴禁擅自引入額外外部付費依賴。
 
 ---
 
@@ -72,9 +72,10 @@
    - 任何 Schema 變更一律執行 `pnpm db:generate` 產生 SQL 檔案納入 Git，並透過 `pnpm db:migrate` 套用。
    - `itinerary_items.tripDayId` 必須維持 `onDelete: "restrict"`，與 DB `CHECK` 一致性約束共同防止級聯刪除或孤兒狀態。
    - 縮短旅程日數時必須於 Transaction 內將多出天數的 `itinerary_items` 設為 `tripDayId = null` 與 `status = 'wishlist'`，再刪除多餘 `trip_days`。
-3. **Vitest 整合測試防撞車**：
+3. **Vitest 與 Playwright 整合／E2E 測試防撞車**：
    - `vitest.config.ts` 必須維持 `fileParallelism: false`（串行執行測試檔案），避免多份整合測試同時對 `TEST_DATABASE_URL` 執行 `TRUNCATE` 產生競爭條件。
-   - 測試輔助工具必須設有防呆檢查：拒絕在未設定 `TEST_DATABASE_URL` 或看似正式環境連線的情況下清空資料表。
+   - `playwright.config.ts` 必須維持 `workers: 1`、`fullyParallel: false`，並針對 Production Build（`pnpm exec next start`）執行。
+   - 所有測試與 E2E 輔助工具必須設有 Fail-Fast 防呆檢查：拒絕在未設定 `TEST_DATABASE_URL` 或指向 `DATABASE_URL`／正式環境連線的情況下啟動或清空資料表，且結束時必須呼叫 `pool.end()` 釋放連線池。
 
 ---
 
@@ -112,6 +113,7 @@
    - `pnpm lint`
    - `pnpm typecheck`
    - `pnpm test`
-   - （有能力／有需要時執行 `pnpm build`）
+   - `pnpm build`（或 `pnpm vercel-build`）
+   - `pnpm test:e2e`（首次需先執行 `pnpm exec playwright install chromium`）
 4. 以 `gh pr create` 建立 Pull Request，內容附上改動摘要與驗證結果。
 5. **嚴禁自動執行 `gh pr merge`**：所有 PR 必須等待 GitHub Actions CI 全綠、Vercel Preview 部署完成並由人類手動驗收後，才於 GitHub 手動合併。

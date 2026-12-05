@@ -152,6 +152,7 @@ export function TicketCheckinDialog({
           <div className="space-y-2 rounded-md border border-[#E2DDD3] bg-white p-4">
             <svg
               role="img"
+              data-testid="ticket-qr-svg"
               aria-label={`${ticket.title} 報到 QR 碼`}
               viewBox={`0 0 ${qrMatrix.size + 2} ${qrMatrix.size + 2}`}
               className="mx-auto h-48 w-48 sm:h-56 sm:w-56"

@@ -184,6 +184,7 @@ export function LeafletRouteCanvas({
     <div className="tabi-leaflet-root relative z-0 isolate h-[360px] w-full overflow-hidden rounded-md border border-border bg-card sm:h-[460px]">
       <div
         ref={containerRef}
+        data-testid="leaflet-route-canvas"
         className="h-full w-full"
         aria-label="OpenStreetMap 每日行程路線地圖"
       />

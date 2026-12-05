@@ -587,6 +587,11 @@ export interface ServiceWorkerMessageTarget {
   };
 }
 
+export interface ServiceWorkerRegistrationTarget {
+  active?: ServiceWorkerMessageTarget | null;
+  unregister?: () => Promise<boolean>;
+}
+
 export interface ClearClientOfflineDeps {
   store?: OfflineSnapshotStore;
   deleteDatabase?: (name: string) => void;
@@ -594,12 +599,8 @@ export interface ClearClientOfflineDeps {
   cacheStorage?: Pick<CacheStorage, "keys" | "delete"> | null;
   serviceWorker?: {
     controller?: ServiceWorkerMessageTarget | null;
-    getRegistration?: () => Promise<
-      | {
-          active?: ServiceWorkerMessageTarget | null;
-        }
-      | undefined
-    >;
+    getRegistration?: () => Promise<ServiceWorkerRegistrationTarget | undefined>;
+    getRegistrations?: () => Promise<readonly ServiceWorkerRegistrationTarget[]>;
   } | null;
 }
 
@@ -645,9 +646,41 @@ async function notifyServiceWorkerToClearCaches(
   });
 }
 
+async function unregisterTabiServiceWorkers(
+  serviceWorker: NonNullable<ClearClientOfflineDeps["serviceWorker"]>,
+): Promise<void> {
+  if (typeof serviceWorker.getRegistrations === "function") {
+    const regs = await serviceWorker.getRegistrations();
+    await Promise.allSettled(
+      regs.map((reg) =>
+        typeof reg.unregister === "function" ? reg.unregister() : Promise.resolve(false),
+      ),
+    );
+    return;
+  }
+
+  if (typeof serviceWorker.getRegistration === "function") {
+    const reg = await serviceWorker.getRegistration();
+    if (reg && typeof reg.unregister === "function") {
+      await reg.unregister();
+    }
+  }
+}
+
 export async function clearClientOfflineState(
   deps?: ClearClientOfflineDeps,
 ): Promise<void> {
+  const serviceWorker =
+    deps?.serviceWorker !== undefined
+      ? deps.serviceWorker
+      : typeof navigator !== "undefined" && "serviceWorker" in navigator
+        ? navigator.serviceWorker
+        : null;
+  if (serviceWorker) {
+    await notifyServiceWorkerToClearCaches(serviceWorker).catch(() => undefined);
+    await unregisterTabiServiceWorkers(serviceWorker).catch(() => undefined);
+  }
+
   const tasks: Array<Promise<unknown>> = [];
 
   if (deps?.store) {
@@ -709,16 +742,6 @@ export async function clearClientOfflineState(
         ),
       ),
     );
-  }
-
-  const serviceWorker =
-    deps?.serviceWorker !== undefined
-      ? deps.serviceWorker
-      : typeof navigator !== "undefined" && "serviceWorker" in navigator
-        ? navigator.serviceWorker
-        : null;
-  if (serviceWorker) {
-    tasks.push(notifyServiceWorkerToClearCaches(serviceWorker));
   }
 
   await Promise.allSettled(tasks);

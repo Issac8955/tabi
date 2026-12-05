@@ -1,0 +1,34 @@
+import { config as loadDotenv } from "dotenv";
+import pg from "pg";
+import { assertSafeTestDatabaseUrl, resolveSslConfig } from "@/db/config";
+
+loadDotenv({ path: ".env.local", override: false, quiet: true });
+loadDotenv({ path: ".env", override: false, quiet: true });
+
+let poolSingleton: pg.Pool | null = null;
+
+function getE2ePool(): pg.Pool {
+  const testUrl = assertSafeTestDatabaseUrl(process.env);
+  if (!poolSingleton) {
+    poolSingleton = new pg.Pool({
+      connectionString: testUrl,
+      ssl: resolveSslConfig(testUrl),
+      max: 2,
+    });
+  }
+  return poolSingleton;
+}
+
+export async function truncateAllE2eTables(): Promise<void> {
+  const pool = getE2ePool();
+  await pool.query(
+    'TRUNCATE TABLE trip_public_shares, trip_tickets, trip_expense_splits, trip_expenses, trip_exchange_rates, itinerary_item_votes, trip_invitations, itinerary_items, trip_days, trip_members, trips, rate_limit, verification, account, session, "user" RESTART IDENTITY CASCADE;',
+  );
+}
+
+export async function closeE2eDb(): Promise<void> {
+  if (poolSingleton) {
+    await poolSingleton.end();
+    poolSingleton = null;
+  }
+}

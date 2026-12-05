@@ -103,6 +103,7 @@ export function ItineraryStubCard({
   return (
     <>
       <article
+        data-testid="itinerary-stub-card"
         className={cn(
           "flex overflow-hidden rounded-md border border-border bg-white transition-colors",
           isDragging && "border-dashed border-foreground/60 opacity-50",
@@ -124,6 +125,7 @@ export function ItineraryStubCard({
           {canEdit && canDrag ? (
             <button
               type="button"
+              data-testid="itinerary-drag-handle"
               aria-label={`拖拉調整 ${item.title} 順序`}
               className="inline-flex h-7 w-7 touch-none cursor-grab items-center justify-center rounded-sm border border-transparent text-muted-foreground hover:border-border hover:bg-white hover:text-foreground active:cursor-grabbing"
               {...dragHandleAttributes}

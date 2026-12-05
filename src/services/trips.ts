@@ -3,6 +3,8 @@ import { getDb } from "@/db";
 import {
   itineraryItems,
   tripDays,
+  tripExchangeRates,
+  tripExpenses,
   tripMembers,
   trips,
   type TripRole,
@@ -255,6 +257,35 @@ export async function updateTrip(
   const db = getDb();
 
   return db.transaction(async (tx) => {
+    const [existingTrip] = await tx
+      .select({ baseCurrency: trips.baseCurrency })
+      .from(trips)
+      .where(eq(trips.id, tripId))
+      .limit(1);
+
+    if (!existingTrip) {
+      throw new AppError("NOT_FOUND", "找不到旅程");
+    }
+
+    if (input.baseCurrency !== existingTrip.baseCurrency) {
+      const [existingExpense] = await tx
+        .select({ id: tripExpenses.id })
+        .from(tripExpenses)
+        .where(eq(tripExpenses.tripId, tripId))
+        .limit(1);
+
+      if (existingExpense) {
+        throw new AppError(
+          "VALIDATION_ERROR",
+          "此旅程已有記帳紀錄，無法直接變更基準貨幣",
+        );
+      }
+
+      await tx
+        .delete(tripExchangeRates)
+        .where(eq(tripExchangeRates.tripId, tripId));
+    }
+
     const existingDays = await tx
       .select()
       .from(tripDays)

@@ -131,9 +131,26 @@
   - 點擊標記或清單項目顯示焦點資訊卡（含 `CategoryStamp`、座標、段距、Google Maps 導航、出示當地地址放大卡與快速編輯），並於側欄列出「尚未設定座標的已排程項目」供擁有者／編輯者一鍵補釘座標。
   - 嚴格使用免費 OpenStreetMap 圖磚並附完整署名，零外部付費或需申請 Key 之地理編碼 API。
 
-### 後續路線圖（PR #7 期間嚴禁提前實作）
-- **Phase 2 後續**：Resend 邀請寄信。
-- **Phase 3（票務憑證與分帳結算）**：
-  - 免費免卡物件儲存票務憑證庫、行程連動多幣種記帳與分帳、最少轉帳次數結算（一律以整數最小貨幣單位計算，避免浮點誤差）。
+---
+
+## 七、Phase 3 推進（票務憑證與分帳結算）
+
+### Phase 3 Part 1（PR #8：行程連動多幣種記帳與分帳結算，`feat/pr-8-expenses-split`）
+- **核心資料表（純 Neon PostgreSQL，無需外部 API Key）**：
+  - **`trip_exchange_rates`**：儲存旅程外幣對 `trips.base_currency` 之匯率快照（`rateToBaseMicros`，`10^6` 微率整數儲存，`(trip_id, currency)` 唯一索引）。
+  - **`trip_expenses`**：支援可選綁定 `itinerary_items.id`（`onDelete: "set null"`）、`paidByUserId`、`createdByUserId`、`category`（7 類分類印章）、`expenseDate`、`currency`、`amountMinor`（整數最小貨幣單位）、`exchangeRateMicros`、`baseAmountMinor`、`splitMode`（`equal` | `custom`）及 `notes`。
+  - **`trip_expense_splits`**：每筆支出對各參與者之原始幣種分擔 `shareMinor` 與基準幣種分擔 `baseShareMinor`（`(expense_id, user_id)` 唯一索引）；以 `BigInt` 乘除與 Hamilton 最大餘數法保證各分擔總和嚴格等於總金額，零浮點誤差。
+- **最少轉帳次數結算（Minimum-Transfer Settlement）**：
+  - 依 `trips.baseCurrency` 彙整每位成員（含已退出但有歷史帳務之成員）之已付、應付與淨額，並以精準配對與貪婪配對演算法算出最少筆數結算建議，附一鍵複製繁體中文結算文字。
+- **RBAC 與基準貨幣防呆**：
+  - `owner` 與 `editor` 可新增、編輯、刪除支出及維護旅程匯率快照；`viewer` 僅可唯讀檢視（寫入回傳 `403`）；非成員或跨行程資源一律回傳 `404`。
+  - 當旅程已有記帳紀錄時，禁止直接修改 `trips.baseCurrency`（回傳 `400`）。
+- **專屬頁面（`/trips/[tripId]/expenses`）**：
+  - 延續登機證票券帳本風格，提供支出分類篩選、新增／編輯支出 Modal（連動行程項目、多幣種自動帶入匯率快照、均分／自訂金額即時校驗）、成員收支總覽與最少轉帳建議。
+
+### 後續路線圖（PR #8 期間嚴禁提前實作）
+- **Phase 2 選配收尾**：Resend 邀請寄信。
+- **Phase 3 後續**：
+  - 免費免卡物件儲存票務憑證庫。
 - **Phase 4（智慧解析與離線能力）**：
   - 免費層 LLM API 解析預訂確認信、PWA 離線快取、Playwright E2E 測試、唯讀公開行程範本一鍵複製。

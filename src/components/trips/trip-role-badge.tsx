@@ -1,25 +1,32 @@
 import { Badge } from "@/components/ui/badge";
 import type { TripRole } from "@/db/schema";
 
-const ROLE_META: Record<TripRole, { label: string; className: string }> = {
+const ROLE_META: Record<TripRole, { label: string; cssVar: string }> = {
   owner: {
     label: "擁有者",
-    className: "border-[#2B4C7E] bg-[#2B4C7E]/10 text-[#2B4C7E]",
+    cssVar: "var(--stamp-flight)",
   },
   editor: {
     label: "編輯者",
-    className: "border-[#2D6A4F] bg-[#2D6A4F]/10 text-[#2D6A4F]",
+    cssVar: "var(--stamp-lodging)",
   },
   viewer: {
     label: "檢視者",
-    className: "border-[#5C574F] bg-[#5C574F]/10 text-[#5C574F]",
+    cssVar: "var(--stamp-other)",
   },
 };
 
 export function TripRoleBadge({ role }: { role: TripRole }) {
   const meta = ROLE_META[role];
   return (
-    <Badge variant="stamp" className={meta.className}>
+    <Badge
+      variant="stamp"
+      style={{
+        color: meta.cssVar,
+        borderColor: meta.cssVar,
+        backgroundColor: `color-mix(in srgb, ${meta.cssVar} 14%, transparent)`,
+      }}
+    >
       {meta.label}
     </Badge>
   );

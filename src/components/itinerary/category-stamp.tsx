@@ -5,9 +5,9 @@ export function CategoryStamp({ category }: { category: ItineraryCategory }) {
   return (
     <span
       style={{
-        color: meta.color,
-        borderColor: meta.color,
-        backgroundColor: `${meta.color}14`,
+        color: meta.cssVar,
+        borderColor: meta.cssVar,
+        backgroundColor: `color-mix(in srgb, ${meta.cssVar} 14%, transparent)`,
       }}
       className="inline-flex shrink-0 items-center rounded-sm border px-2 py-0.5 text-xs font-medium tracking-wide"
     >

@@ -185,7 +185,7 @@ export function TripExpensesWorkspace({
               onClick={() => setCategoryFilter("all")}
               className={cn(
                 "h-7 px-2.5 text-xs tabular-nums",
-                categoryFilter !== "all" && "bg-white",
+                categoryFilter !== "all" && "bg-surface",
               )}
             >
               全部（{overview.expenses.length}）
@@ -206,7 +206,7 @@ export function TripExpensesWorkspace({
                   onClick={() => setCategoryFilter(category)}
                   className={cn(
                     "h-7 px-2.5 text-xs tabular-nums",
-                    categoryFilter !== category && "bg-white",
+                    categoryFilter !== category && "bg-surface",
                   )}
                 >
                   {CATEGORY_META[category].label}（{count}）
@@ -253,7 +253,7 @@ export function TripExpensesWorkspace({
                 return (
                   <article
                     key={expense.id}
-                    className="flex overflow-hidden rounded-md border border-border bg-white"
+                    className="flex overflow-hidden rounded-md border border-border bg-surface"
                   >
                     {/* Left Date & Currency Stub */}
                     <div className="flex w-[84px] shrink-0 flex-col justify-between bg-card px-2 py-3 text-center sm:w-24">
@@ -391,14 +391,14 @@ export function TripExpensesWorkspace({
                   variant="outline"
                   size="sm"
                   onClick={handleCopySettlementText}
-                  className="h-7 gap-1 bg-white px-2 text-xs"
+                  className="h-7 gap-1 bg-surface px-2 text-xs"
                 >
                   <Copy className="h-3 w-3" aria-hidden="true" />
                   <span>複製結算</span>
                 </Button>
               </div>
 
-              <div className="space-y-2.5 bg-white p-4">
+              <div className="space-y-2.5 bg-surface p-4">
                 {overview.settlement.transfers.length === 0 ? (
                   <p className="py-2 text-center text-xs text-muted-foreground">
                     全部帳目已結清，目前無須轉帳。
@@ -452,7 +452,7 @@ export function TripExpensesWorkspace({
                 </span>
               </div>
 
-              <div className="divide-y divide-border bg-white">
+              <div className="divide-y divide-border bg-surface">
                 {overview.settlement.balances.map((balance) => (
                   <div
                     key={balance.userId}
@@ -480,9 +480,9 @@ export function TripExpensesWorkspace({
                       className={cn(
                         "shrink-0 font-mono text-xs font-bold tabular-nums",
                         balance.netMinor > 0
-                          ? "text-[#2D6A4F]"
+                          ? "text-[color:var(--stamp-lodging)]"
                           : balance.netMinor < 0
-                            ? "text-[#C84B31]"
+                            ? "text-[color:var(--stamp-food)]"
                             : "text-muted-foreground",
                       )}
                     >
@@ -508,7 +508,7 @@ export function TripExpensesWorkspace({
                 </span>
               </div>
 
-              <div className="space-y-3 bg-white p-4">
+              <div className="space-y-3 bg-surface p-4">
                 {overview.exchangeRates.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
                     尚未儲存外幣匯率快照。新增外幣支出時可自動保存常用匯率。

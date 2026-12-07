@@ -577,7 +577,7 @@ export function TripItineraryWorkspace({
                     onClick={() => setMobileFilter(option.id)}
                     className={cn(
                       "h-8 px-3 text-xs",
-                      mobileFilter !== option.id && "bg-white",
+                      mobileFilter !== option.id && "bg-surface",
                     )}
                   >
                     {option.label}
@@ -605,7 +605,7 @@ export function TripItineraryWorkspace({
                 size="sm"
                 disabled={!isOnline}
                 onClick={() => openCreateForDay(null)}
-                className="bg-white"
+                className="bg-surface"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 <span>新增靈感</span>
@@ -657,7 +657,7 @@ export function TripItineraryWorkspace({
                     <a
                       key={day.id}
                       href={`#day-${day.dayNumber}`}
-                      className="rounded-sm border border-border bg-white px-2.5 py-1 font-mono text-xs text-muted-foreground tabular-nums hover:border-foreground hover:text-foreground"
+                      className="rounded-sm border border-border bg-surface px-2.5 py-1 font-mono text-xs text-muted-foreground tabular-nums hover:border-foreground hover:text-foreground"
                     >
                       DAY {String(day.dayNumber).padStart(2, "0")}
                     </a>
@@ -697,7 +697,7 @@ export function TripItineraryWorkspace({
                               size="sm"
                               disabled={!isOnline}
                               onClick={() => openCreateForDay(day.id)}
-                              className="h-7 bg-white px-2.5 text-xs"
+                              className="h-7 bg-surface px-2.5 text-xs"
                             >
                               <Plus className="h-3 w-3" aria-hidden="true" />
                               <span>加到此日</span>
@@ -705,7 +705,7 @@ export function TripItineraryWorkspace({
                           ) : null}
                         </div>
 
-                        <div className="bg-white px-4 py-3">
+                        <div className="bg-surface px-4 py-3">
                           <DayHeaderEditor
                             tripId={trip.id}
                             day={day}
@@ -787,7 +787,7 @@ export function TripItineraryWorkspace({
                         prev === "manual" ? "votes" : "manual",
                       )
                     }
-                    className="h-7 gap-1 bg-white px-2.5 text-xs"
+                    className="h-7 gap-1 bg-surface px-2.5 text-xs"
                   >
                     <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
                     <span>
@@ -796,7 +796,7 @@ export function TripItineraryWorkspace({
                   </Button>
                 </div>
 
-                <div className="bg-white px-4 py-2.5 text-xs text-muted-foreground">
+                <div className="bg-surface px-4 py-2.5 text-xs text-muted-foreground">
                   {wishlistSort === "votes"
                     ? "目前依旅伴投票數由高至低顯示（切回手動排序可拖拉）。"
                     : "所有旅伴皆可投票；可拖拉卡片排入左側天數或使用下拉選單。"}
@@ -847,7 +847,7 @@ export function TripItineraryWorkspace({
 
           <DragOverlay>
             {activeDragItem ? (
-              <div className="w-72 rounded-md border border-foreground/40 bg-white px-4 py-3">
+              <div className="w-72 rounded-md border border-foreground/40 bg-surface px-4 py-3">
                 <div className="flex items-center gap-2">
                   <CategoryStamp category={activeDragItem.category} />
                   <p className="truncate text-sm font-semibold text-foreground">

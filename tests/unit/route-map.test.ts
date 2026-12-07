@@ -7,6 +7,8 @@ import {
   formatDistanceKm,
   getInitialCenterForTimezone,
   haversineDistanceKm,
+  OSM_TILE_REFERRER_POLICY,
+  OSM_TILE_URL,
 } from "@/lib/route-map";
 import type { ItineraryItemWithVotes } from "@/services/itinerary";
 import type { TripDayRecord } from "@/services/trips";
@@ -209,5 +211,12 @@ describe("route-map pure helpers", () => {
     expect(getInitialCenterForTimezone("Unknown/Zone")).toEqual(
       DEFAULT_MAP_CENTER,
     );
+  });
+
+  it("uses official standard OpenStreetMap tile URL and strict-origin referrer policy", () => {
+    expect(OSM_TILE_URL).toBe(
+      "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    );
+    expect(OSM_TILE_REFERRER_POLICY).toBe("strict-origin");
   });
 });

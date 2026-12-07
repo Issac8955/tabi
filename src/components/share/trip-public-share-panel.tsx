@@ -110,11 +110,17 @@ export function TripPublicSharePanel({
       </div>
 
       {generatedUrl ? (
-        <div className="space-y-2 rounded-sm border border-[#2D6A4F]/40 bg-[#2D6A4F]/5 p-3.5">
-          <p className="text-xs font-semibold text-[#2D6A4F]">
+        <div
+          style={{
+            borderColor: "color-mix(in srgb, var(--stamp-lodging) 40%, transparent)",
+            backgroundColor: "color-mix(in srgb, var(--stamp-lodging) 8%, transparent)",
+          }}
+          className="space-y-2 rounded-sm border p-3.5"
+        >
+          <p className="text-xs font-semibold text-[color:var(--stamp-lodging)]">
             請立即複製保存以下公開分享連結（基於安全原則，系統僅儲存雜湊，不會再次顯示明文網址）：
           </p>
-          <p className="break-all rounded-sm border border-border bg-white px-2.5 py-2 font-mono text-xs text-foreground">
+          <p className="break-all rounded-sm border border-border bg-surface px-2.5 py-2 font-mono text-xs text-foreground">
             {generatedUrl}
           </p>
           <div className="flex flex-wrap items-center gap-2">
@@ -123,7 +129,7 @@ export function TripPublicSharePanel({
               size="sm"
               variant="outline"
               onClick={handleCopyUrl}
-              className="h-8 bg-white text-xs"
+              className="h-8 bg-surface text-xs"
             >
               <Copy className="h-3.5 w-3.5" aria-hidden="true" />
               <span>複製連結</span>
@@ -133,7 +139,7 @@ export function TripPublicSharePanel({
               asChild
               size="sm"
               variant="outline"
-              className="h-8 bg-white text-xs"
+              className="h-8 bg-surface text-xs"
             >
               <a
                 href={generatedUrl}
@@ -170,7 +176,7 @@ export function TripPublicSharePanel({
             variant="outline"
             disabled={isBusy}
             onClick={handleRevoke}
-            className="border-destructive/40 bg-white text-destructive hover:bg-destructive/5 hover:text-destructive"
+            className="border-destructive/40 bg-surface text-destructive hover:bg-destructive/5 hover:text-destructive"
           >
             <ShieldOff className="h-3.5 w-3.5" aria-hidden="true" />
             <span>停用公開分享</span>

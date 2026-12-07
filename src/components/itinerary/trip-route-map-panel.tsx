@@ -153,7 +153,7 @@ export function TripRouteMapPanel({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 bg-white px-4 py-3">
+          <div className="flex flex-wrap items-center gap-1.5 bg-surface px-4 py-3">
             <Button
               type="button"
               size="sm"
@@ -208,7 +208,7 @@ export function TripRouteMapPanel({
             />
 
             {selectedStop ? (
-              <Card className="overflow-hidden border-border bg-white">
+              <Card className="overflow-hidden border-border bg-surface">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/45 px-4 py-2.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span
@@ -335,11 +335,11 @@ export function TripRouteMapPanel({
               </div>
 
               {summary.totalPinnedCount === 0 ? (
-                <div className="bg-white px-4 py-5 text-center text-xs text-muted-foreground">
+                <div className="bg-surface px-4 py-5 text-center text-xs text-muted-foreground">
                   尚無已標記座標的站點。
                 </div>
               ) : (
-                <div className="divide-y divide-border bg-white">
+                <div className="divide-y divide-border bg-surface">
                   {summary.visibleRoutes.map((route) => {
                     if (route.pinnedStops.length === 0) {
                       return null;
@@ -386,7 +386,7 @@ export function TripRouteMapPanel({
                                     "flex w-full items-start gap-2.5 rounded-sm border px-2.5 py-2 text-left transition-colors",
                                     isSelected
                                       ? "border-foreground bg-card"
-                                      : "border-border bg-white hover:bg-card/60",
+                                      : "border-border bg-surface hover:bg-card/60",
                                   )}
                                 >
                                   <span
@@ -429,7 +429,7 @@ export function TripRouteMapPanel({
                   </span>
                 </div>
 
-                <div className="divide-y divide-border bg-white">
+                <div className="divide-y divide-border bg-surface">
                   {summary.visibleRoutes.flatMap((route) =>
                     route.unpinnedItems.map((item) => (
                       <div

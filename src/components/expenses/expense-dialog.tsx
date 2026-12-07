@@ -574,7 +574,7 @@ export function ExpenseDialog({
                 placeholder="例如：0.0523"
                 required
                 disabled={isSubmitting}
-                className="bg-white font-mono text-xs tabular-nums"
+                className="bg-surface font-mono text-xs tabular-nums"
                 value={form.exchangeRate}
                 onChange={(e) =>
                   setForm({ ...form, exchangeRate: e.target.value })
@@ -652,7 +652,7 @@ export function ExpenseDialog({
                 分帳方式
               </span>
 
-              <div className="inline-flex rounded-md border border-border bg-white p-0.5">
+              <div className="inline-flex rounded-md border border-border bg-surface p-0.5">
                 <Button
                   type="button"
                   size="sm"
@@ -691,7 +691,7 @@ export function ExpenseDialog({
                         onClick={() => toggleEqualParticipant(p.userId)}
                         className={cn(
                           "h-7 gap-1 px-2.5 text-xs",
-                          !selected && "bg-white",
+                          !selected && "bg-surface",
                         )}
                       >
                         {selected ? (
@@ -728,7 +728,7 @@ export function ExpenseDialog({
                       inputMode="decimal"
                       placeholder="0"
                       disabled={isSubmitting}
-                      className="h-8 w-32 bg-white text-right font-mono text-xs tabular-nums"
+                      className="h-8 w-32 bg-surface text-right font-mono text-xs tabular-nums"
                       value={form.customShares[p.userId] ?? ""}
                       onChange={(e) =>
                         setForm((prev) => ({
@@ -749,8 +749,8 @@ export function ExpenseDialog({
                       "font-mono text-[11px] tabular-nums",
                       customValidation.diffMinor === 0 &&
                         !customValidation.hasInvalid
-                        ? "text-[#2D6A4F]"
-                        : "text-[#C84B31]",
+                        ? "text-[color:var(--stamp-lodging)]"
+                        : "text-[color:var(--stamp-food)]",
                     )}
                   >
                     {customValidation.hasInvalid

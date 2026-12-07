@@ -103,7 +103,7 @@ export function DayHeaderEditor({
               setNotes(day.notes ?? "");
               setIsEditing(false);
             }}
-            className="h-8 bg-white px-2 text-xs"
+            className="h-8 bg-surface px-2 text-xs"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>

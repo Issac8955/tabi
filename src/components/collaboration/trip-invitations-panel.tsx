@@ -32,23 +32,23 @@ interface TripInvitationsPanelProps {
 
 const STATUS_META: Record<
   InvitationStatus,
-  { label: string; className: string }
+  { label: string; cssVar: string }
 > = {
   active: {
     label: "有效",
-    className: "border-[#2D6A4F] bg-[#2D6A4F]/10 text-[#2D6A4F]",
+    cssVar: "var(--stamp-lodging)",
   },
   accepted: {
     label: "已接受",
-    className: "border-[#2B4C7E] bg-[#2B4C7E]/10 text-[#2B4C7E]",
+    cssVar: "var(--stamp-flight)",
   },
   revoked: {
     label: "已撤銷",
-    className: "border-[#C84B31] bg-[#C84B31]/10 text-[#C84B31]",
+    cssVar: "var(--stamp-food)",
   },
   expired: {
     label: "已過期",
-    className: "border-[#5C574F] bg-[#5C574F]/10 text-[#5C574F]",
+    cssVar: "var(--stamp-other)",
   },
 };
 
@@ -190,7 +190,15 @@ export function TripInvitationsPanel({
       </form>
 
       {latestInviteUrl ? (
-        <div className="space-y-2 rounded-sm border border-[#2D6A4F]/40 bg-[#2D6A4F]/5 p-3">
+        <div
+          style={{
+            borderColor:
+              "color-mix(in srgb, var(--stamp-lodging) 40%, transparent)",
+            backgroundColor:
+              "color-mix(in srgb, var(--stamp-lodging) 8%, transparent)",
+          }}
+          className="space-y-2 rounded-sm border p-3"
+        >
           <p className="text-xs font-medium text-foreground">
             新邀請連結（僅顯示這一次，請複製給你的旅伴）：
           </p>
@@ -199,7 +207,7 @@ export function TripInvitationsPanel({
               readOnly
               aria-label="邀請連結網址"
               value={latestInviteUrl}
-              className="bg-white font-mono text-xs"
+              className="bg-surface font-mono text-xs"
               onFocus={(e) => e.currentTarget.select()}
             />
             <Button
@@ -207,7 +215,7 @@ export function TripInvitationsPanel({
               variant="outline"
               size="sm"
               onClick={handleCopy}
-              className="shrink-0 bg-white"
+              className="shrink-0 bg-surface"
             >
               {copied ? (
                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
@@ -235,7 +243,12 @@ export function TripInvitationsPanel({
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     <span
-                      className={`inline-flex items-center rounded-sm border px-2 py-0.5 text-xs font-medium ${statusMeta.className}`}
+                      style={{
+                        color: statusMeta.cssVar,
+                        borderColor: statusMeta.cssVar,
+                        backgroundColor: `color-mix(in srgb, ${statusMeta.cssVar} 14%, transparent)`,
+                      }}
+                      className="inline-flex items-center rounded-sm border px-2 py-0.5 text-xs font-medium"
                     >
                       {statusMeta.label}
                     </span>

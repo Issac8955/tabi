@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, Calendar, Download, MapPin, Ticket } from "lucide-react";
 import { CategoryStamp } from "@/components/itinerary/category-stamp";
 import { PrintToolbarButton } from "@/components/itinerary/print-toolbar-button";
+import { ThemeSwitcher } from "@/components/theme/theme-switcher";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { getServerSession } from "@/lib/auth-session";
@@ -58,7 +59,7 @@ export default async function TripPrintPage({ params }: TripPrintPageProps) {
     <main className="mx-auto min-h-screen w-full max-w-4xl space-y-6 px-4 py-8 print:max-w-none print:px-0 print:py-0">
       {/* Screen-Only Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
-        <Button asChild variant="outline" size="sm" className="bg-white">
+        <Button asChild variant="outline" size="sm" className="bg-surface">
           <Link href={`/trips/${trip.id}`}>
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
             <span>返回行程本</span>
@@ -66,7 +67,8 @@ export default async function TripPrintPage({ params }: TripPrintPageProps) {
         </Button>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button asChild variant="outline" size="sm" className="bg-white">
+          <ThemeSwitcher compact />
+          <Button asChild variant="outline" size="sm" className="bg-surface">
             <a href={`/api/trips/${trip.id}/export/ics`}>
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               <span>下載 .ics 行事曆</span>
@@ -90,7 +92,7 @@ export default async function TripPrintPage({ params }: TripPrintPageProps) {
           </span>
         </div>
 
-        <div className="space-y-3 bg-white p-6">
+        <div className="space-y-3 bg-surface p-6 print:bg-white">
           <div className="flex items-center gap-1.5 font-mono text-xs text-muted-foreground">
             <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>{trip.destination}</span>
@@ -120,7 +122,7 @@ export default async function TripPrintPage({ params }: TripPrintPageProps) {
 
           return (
             <section key={day.id} className="space-y-2">
-              <div className="print-avoid-break rounded-md border border-border bg-white">
+              <div className="print-avoid-break rounded-md border border-border bg-surface print:bg-white">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/40 px-4 py-2 print:bg-white">
                   <div className="flex items-center gap-2.5 font-mono text-xs tabular-nums">
                     <span className="font-semibold text-foreground">

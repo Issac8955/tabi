@@ -9,7 +9,7 @@ export default function TripsLoading() {
           <div className="h-4 w-36 animate-pulse rounded-sm bg-secondary" />
           <div className="h-4 w-20 animate-pulse rounded-sm bg-secondary" />
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-4 bg-white px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-4 bg-surface px-5 py-4">
           <div className="space-y-2">
             <div className="h-3 w-28 animate-pulse rounded-sm bg-secondary" />
             <div className="h-5 w-44 animate-pulse rounded-sm bg-secondary" />
@@ -31,7 +31,7 @@ export default function TripsLoading() {
               <div className="h-3.5 w-1/2 animate-pulse rounded-sm bg-secondary" />
             </div>
             <div className="boarding-perforation" />
-            <div className="flex items-center justify-between bg-white px-5 py-3">
+            <div className="flex items-center justify-between bg-surface px-5 py-3">
               <div className="h-3.5 w-28 animate-pulse rounded-sm bg-secondary" />
               <div className="h-7 w-20 animate-pulse rounded-sm bg-secondary" />
             </div>

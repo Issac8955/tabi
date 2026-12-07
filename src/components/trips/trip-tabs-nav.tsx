@@ -13,6 +13,7 @@ import {
   Settings,
   Ticket,
 } from "lucide-react";
+import { ThemeSwitcher } from "@/components/theme/theme-switcher";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -184,12 +185,12 @@ export function TripTabsNav({ tripId, canEdit }: TripTabsNavProps) {
     >
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-1.5 px-4 pt-2.5">
         {/* Top Utility Row */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2">
           <Button
             asChild
             variant="outline"
             size="sm"
-            className="h-7 bg-white px-2.5 text-xs"
+            className="h-7 shrink-0 bg-surface px-2.5 text-xs"
           >
             <Link href="/trips">
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -197,16 +198,19 @@ export function TripTabsNav({ tripId, canEdit }: TripTabsNavProps) {
             </Link>
           </Button>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
+            <ThemeSwitcher compact />
+
             <Button
               asChild
               variant="outline"
               size="sm"
-              className="h-7 bg-white px-2.5 text-xs"
+              className="h-7 bg-surface px-2 text-xs sm:px-2.5"
             >
               <Link href={`/trips/${tripId}/print`}>
                 <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>列印行程</span>
+                <span className="hidden sm:inline">列印行程</span>
+                <span className="sm:hidden">列印</span>
               </Link>
             </Button>
 
@@ -214,11 +218,12 @@ export function TripTabsNav({ tripId, canEdit }: TripTabsNavProps) {
               asChild
               variant="outline"
               size="sm"
-              className="h-7 bg-white px-2.5 text-xs"
+              className="h-7 bg-surface px-2 text-xs sm:px-2.5"
             >
               <a href={`/api/trips/${tripId}/export/ics`} download>
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>匯出 .ics</span>
+                <span className="hidden sm:inline">匯出 .ics</span>
+                <span className="sm:hidden">.ics</span>
               </a>
             </Button>
           </div>

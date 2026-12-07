@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowLeft, Globe, MapPin, Ticket } from "lucide-react";
 import { PublicShareCloneBar } from "@/components/share/public-share-clone-bar";
 import { PublicShareItemCard } from "@/components/share/public-share-item-card";
+import { ThemeSwitcher } from "@/components/theme/theme-switcher";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { getServerSession } from "@/lib/auth-session";
@@ -39,6 +40,9 @@ export default async function PublicSharePage({ params }: PublicSharePageProps) 
   if (!sharedData) {
     return (
       <main className="tabi-page-enter mx-auto flex min-h-screen w-full max-w-xl flex-col justify-center px-4 py-10">
+        <div className="mb-3 flex justify-end">
+          <ThemeSwitcher compact />
+        </div>
         <Card className="overflow-hidden border-border bg-card">
           <div className="flex items-center justify-between border-b border-border bg-secondary/50 px-5 py-3">
             <div className="flex items-center gap-2">
@@ -52,7 +56,7 @@ export default async function PublicSharePage({ params }: PublicSharePageProps) 
             </span>
           </div>
 
-          <div className="space-y-4 bg-white p-6">
+          <div className="space-y-4 bg-surface p-6">
             <h1 className="text-xl font-bold text-foreground">
               此公開行程連結無效或已停用
             </h1>
@@ -89,17 +93,20 @@ export default async function PublicSharePage({ params }: PublicSharePageProps) 
     <main className="tabi-page-enter mx-auto min-h-screen w-full max-w-4xl space-y-6 px-4 py-8">
       {/* Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button asChild variant="outline" size="sm" className="bg-white">
+        <Button asChild variant="outline" size="sm" className="bg-surface">
           <Link href={isSignedIn ? "/trips" : "/"}>
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{isSignedIn ? "前往我的旅程" : "前往 Tabi 首頁"}</span>
           </Link>
         </Button>
 
-        <span className="inline-flex items-center gap-1.5 rounded-sm border border-border bg-white px-2.5 py-1 font-mono text-xs text-muted-foreground">
-          <Globe className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>唯讀公開範本</span>
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <ThemeSwitcher compact />
+          <span className="inline-flex items-center gap-1.5 rounded-sm border border-border bg-surface px-2.5 py-1 font-mono text-xs text-muted-foreground">
+            <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>唯讀公開範本</span>
+          </span>
+        </div>
       </div>
 
       {/* Boarding Pass Public Template Header */}
@@ -128,7 +135,7 @@ export default async function PublicSharePage({ params }: PublicSharePageProps) 
               </h1>
             </div>
 
-            <div className="shrink-0 rounded-sm border border-border bg-white px-3.5 py-2 text-left sm:text-right">
+            <div className="shrink-0 rounded-sm border border-border bg-surface px-3.5 py-2 text-left sm:text-right">
               <p className="font-mono text-[11px] tracking-wider text-muted-foreground uppercase">
                 DURATION
               </p>
@@ -147,7 +154,7 @@ export default async function PublicSharePage({ params }: PublicSharePageProps) 
 
         <div className="boarding-perforation" />
 
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-white px-6 py-3 font-mono text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-surface px-6 py-3 font-mono text-xs text-muted-foreground">
           <span>公開範本僅展示已排程地點，已隱藏私人備註、成員與帳票資訊</span>
           <span>支援一鍵複製自訂出發日</span>
         </div>
@@ -168,7 +175,7 @@ export default async function PublicSharePage({ params }: PublicSharePageProps) 
             <a
               key={day.dayNumber}
               href={`#share-day-${day.dayNumber}`}
-              className="rounded-sm border border-border bg-white px-2.5 py-1 font-mono text-xs text-muted-foreground tabular-nums hover:border-foreground hover:text-foreground"
+              className="rounded-sm border border-border bg-surface px-2.5 py-1 font-mono text-xs text-muted-foreground tabular-nums hover:border-foreground hover:text-foreground"
             >
               DAY {String(day.dayNumber).padStart(2, "0")}
             </a>
@@ -197,7 +204,7 @@ export default async function PublicSharePage({ params }: PublicSharePageProps) 
                 </div>
 
                 {day.title ? (
-                  <div className="bg-white px-4 py-2.5 text-sm font-medium text-foreground">
+                  <div className="bg-surface px-4 py-2.5 text-sm font-medium text-foreground">
                     {day.title}
                   </div>
                 ) : null}

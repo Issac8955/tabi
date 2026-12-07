@@ -55,7 +55,7 @@ function ReadOnlyStubRow({
   return (
     <article
       aria-label={`${item.title} (${destination})`}
-      className="flex overflow-hidden rounded-md border border-border bg-white"
+      className="flex overflow-hidden rounded-md border border-border bg-surface"
     >
       <div className="flex w-[72px] shrink-0 flex-col justify-start bg-card px-2 py-3 text-center sm:w-20 sm:px-3">
         <span className="font-mono text-xs font-semibold text-foreground tabular-nums">
@@ -158,7 +158,7 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
               </span>
             </div>
 
-            <div className="flex flex-col gap-3 bg-white p-6 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-3 bg-surface p-6 sm:flex-row sm:items-center sm:justify-between">
               <div className="space-y-1">
                 <p className="text-xs text-muted-foreground">
                   目的地當地時間（{trip.timezone}）
@@ -227,7 +227,7 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
             </div>
 
             {state.nextUpItem ? (
-              <div className="space-y-4 bg-white p-5">
+              <div className="space-y-4 bg-surface p-5">
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <CategoryStamp category={state.nextUpItem.category} />
@@ -293,7 +293,7 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
                 </div>
               </div>
             ) : (
-              <div className="bg-white p-5 text-sm text-muted-foreground">
+              <div className="bg-surface p-5 text-sm text-muted-foreground">
                 今日預定時段行程已告一段落，或尚未安排項目。
               </div>
             )}
@@ -348,7 +348,7 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-surface p-6">
               <div className="space-y-1">
                 <h2 className="text-xl font-bold tracking-tight text-foreground">
                   旅程已圓滿結束
@@ -375,7 +375,7 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
                     className={
                       isSelected
                         ? "h-7 px-2.5 font-mono text-xs tabular-nums"
-                        : "h-7 bg-white px-2.5 font-mono text-xs tabular-nums"
+                        : "h-7 bg-surface px-2.5 font-mono text-xs tabular-nums"
                     }
                   >
                     DAY {String(day.dayNumber).padStart(2, "0")}

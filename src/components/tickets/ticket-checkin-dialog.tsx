@@ -79,15 +79,16 @@ export function TicketCheckinDialog({
       role="dialog"
       aria-modal="true"
       aria-label="出示票證與 QR 碼"
-      className="fixed inset-0 z-50 flex flex-col justify-between overflow-y-auto bg-white px-5 py-6 text-[#181715]"
+      data-testid="ticket-checkin-scanner-safe"
+      className="scanner-safe fixed inset-0 z-50 flex flex-col justify-between overflow-y-auto bg-white px-5 py-6 text-[#111111]"
     >
       {/* Top Bar */}
       <div className="flex items-center justify-between gap-3 border-b border-[#E2DDD3] pb-4">
         <div className="min-w-0">
-          <p className="font-mono text-xs tracking-wider text-[#6B665E] uppercase">
+          <p className="font-mono text-xs tracking-wider text-[#55514A] uppercase">
             CHECK-IN PASS · {destination}
           </p>
-          <p className="truncate text-sm font-semibold text-[#181715]">
+          <p className="truncate text-sm font-semibold text-[#111111]">
             {ticket.title}
           </p>
         </div>
@@ -97,7 +98,7 @@ export function TicketCheckinDialog({
           variant="outline"
           size="sm"
           onClick={() => onOpenChange(false)}
-          className="shrink-0 border-[#181715]/30 bg-white text-[#181715]"
+          className="shrink-0 border-[#181715]/30 bg-white text-[#111111] hover:bg-[#EFECE4]"
         >
           <X className="h-4 w-4" aria-hidden="true" />
           <span>關閉</span>
@@ -129,10 +130,10 @@ export function TicketCheckinDialog({
 
         {ticket.bookingReference ? (
           <div className="w-full space-y-2 rounded-md border border-[#E2DDD3] bg-[#FCFBF8] px-4 py-4">
-            <p className="font-mono text-[11px] tracking-widest text-[#6B665E] uppercase">
+            <p className="font-mono text-[11px] tracking-widest text-[#55514A] uppercase">
               BOOKING REFERENCE / PNR
             </p>
-            <p className="break-all font-mono text-3xl font-bold tracking-wider text-[#181715] sm:text-4xl">
+            <p className="break-all font-mono text-3xl font-bold tracking-wider text-[#111111] sm:text-4xl">
               {ticket.bookingReference}
             </p>
             <Button
@@ -140,7 +141,7 @@ export function TicketCheckinDialog({
               variant="outline"
               size="sm"
               onClick={handleCopyPnr}
-              className="h-7 bg-white px-2.5 text-xs"
+              className="h-7 border-[#E2DDD3] bg-white px-2.5 text-xs text-[#111111] hover:bg-[#EFECE4]"
             >
               <Copy className="h-3 w-3" aria-hidden="true" />
               <span>複製代號</span>
@@ -149,7 +150,7 @@ export function TicketCheckinDialog({
         ) : null}
 
         {qrMatrix ? (
-          <div className="space-y-2 rounded-md border border-[#E2DDD3] bg-white p-4">
+          <div className="space-y-2 rounded-md border border-[#E2DDD3] bg-white p-5">
             <svg
               role="img"
               data-testid="ticket-qr-svg"
@@ -178,18 +179,18 @@ export function TicketCheckinDialog({
                     y={y}
                     width={1}
                     height={1}
-                    fill="#181715"
+                    fill="#111111"
                   />
                 );
               })}
             </svg>
-            <p className="inline-flex items-center gap-1 font-mono text-[11px] text-[#6B665E]">
+            <p className="inline-flex items-center gap-1 font-mono text-[11px] text-[#55514A]">
               <QrCode className="h-3 w-3" aria-hidden="true" />
               <span>已將報到資料編碼為向量 QR 碼</span>
             </p>
           </div>
         ) : (
-          <p className="font-mono text-xs text-[#6B665E]">
+          <p className="font-mono text-xs text-[#55514A]">
             尚未填寫 QR 碼內容或訂位代號
           </p>
         )}
@@ -239,7 +240,12 @@ export function TicketCheckinDialog({
         </div>
 
         {safeVoucherUrl ? (
-          <Button asChild variant="outline" size="sm" className="bg-white">
+          <Button
+            asChild
+            variant="outline"
+            size="sm"
+            className="border-[#E2DDD3] bg-white text-[#111111] hover:bg-[#EFECE4]"
+          >
             <a
               href={safeVoucherUrl}
               target="_blank"

@@ -124,7 +124,7 @@ export function TripTicketsWorkspace({ overview }: TripTicketsWorkspaceProps) {
               onClick={() => setFilterMode("all")}
               className={cn(
                 "h-7 px-2.5 text-xs tabular-nums",
-                filterMode !== "all" && "bg-white",
+                filterMode !== "all" && "bg-surface",
               )}
             >
               全部（{overview.tickets.length}）
@@ -146,7 +146,7 @@ export function TripTicketsWorkspace({ overview }: TripTicketsWorkspaceProps) {
                   onClick={() => setFilterMode(type)}
                   className={cn(
                     "h-7 px-2.5 text-xs tabular-nums",
-                    filterMode !== type && "bg-white",
+                    filterMode !== type && "bg-surface",
                   )}
                 >
                   {TICKET_TYPE_META[type].label}（{count}）
@@ -162,7 +162,7 @@ export function TripTicketsWorkspace({ overview }: TripTicketsWorkspaceProps) {
                 onClick={() => setFilterMode("private")}
                 className={cn(
                   "h-7 gap-1 px-2.5 text-xs tabular-nums",
-                  filterMode !== "private" && "bg-white",
+                  filterMode !== "private" && "bg-surface",
                 )}
               >
                 <Lock className="h-3 w-3" aria-hidden="true" />
@@ -219,7 +219,7 @@ export function TripTicketsWorkspace({ overview }: TripTicketsWorkspaceProps) {
               return (
                 <article
                   key={ticket.id}
-                  className="flex overflow-hidden rounded-md border border-border bg-white"
+                  className="flex overflow-hidden rounded-md border border-border bg-surface"
                 >
                   {/* Left Monospace Date/Time Stub */}
                   <div className="flex w-[84px] shrink-0 flex-col justify-between bg-card px-2 py-3 text-center sm:w-24">
@@ -246,9 +246,9 @@ export function TripTicketsWorkspace({ overview }: TripTicketsWorkspaceProps) {
                         <div className="flex flex-wrap items-center gap-2">
                           <span
                             style={{
-                              color: typeMeta.color,
-                              borderColor: typeMeta.color,
-                              backgroundColor: `${typeMeta.color}14`,
+                              color: typeMeta.cssVar,
+                              borderColor: typeMeta.cssVar,
+                              backgroundColor: `color-mix(in srgb, ${typeMeta.cssVar} 14%, transparent)`,
                             }}
                             className="inline-flex shrink-0 items-center rounded-sm border px-2 py-0.5 text-xs font-medium"
                           >
@@ -256,7 +256,16 @@ export function TripTicketsWorkspace({ overview }: TripTicketsWorkspaceProps) {
                           </span>
 
                           {ticket.visibility === "private" ? (
-                            <span className="inline-flex items-center gap-1 rounded-sm border border-[#7B4B6A]/50 bg-[#7B4B6A]/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#7B4B6A]">
+                            <span
+                              style={{
+                                color: "var(--stamp-shopping)",
+                                borderColor:
+                                  "color-mix(in srgb, var(--stamp-shopping) 50%, transparent)",
+                                backgroundColor:
+                                  "color-mix(in srgb, var(--stamp-shopping) 12%, transparent)",
+                              }}
+                              className="inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-medium"
+                            >
                               <Lock className="h-2.5 w-2.5" aria-hidden="true" />
                               私人
                             </span>

@@ -1,10 +1,14 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
+  color-scheme: light;
   --background: #f7f5f0;
   --foreground: #181715;
   --card: #fcfbf8;
   --card-foreground: #181715;
+  --surface: #ffffff;
   --popover: #ffffff;
   --popover-foreground: #181715;
   --primary: #181715;
@@ -22,7 +26,7 @@
   --ring: #181715;
   --radius: 0.375rem;
 
-  /* Seven low-saturation itinerary stamp colors */
+  /* Seven low-saturation itinerary stamp colors (Daylight Boarding Pass) */
   --stamp-flight: #2b4c7e;
   --stamp-lodging: #2d6a4f;
   --stamp-food: #c84b31;
@@ -32,11 +36,45 @@
   --stamp-other: #5c574f;
 }
 
+.dark {
+  color-scheme: dark;
+  --background: #141311;
+  --foreground: #ebe7df;
+  --card: #1c1b18;
+  --card-foreground: #ebe7df;
+  --surface: #22201d;
+  --popover: #24221f;
+  --popover-foreground: #ebe7df;
+  --primary: #ebe7df;
+  --primary-foreground: #181715;
+  --secondary: #282622;
+  --secondary-foreground: #ebe7df;
+  --muted: #282622;
+  --muted-foreground: #a59f94;
+  --accent: #2f2c27;
+  --accent-foreground: #ebe7df;
+  --destructive: #ef7d67;
+  --destructive-foreground: #181715;
+  --border: #34312b;
+  --input: #3d3932;
+  --ring: #ebe7df;
+
+  /* Seven WCAG AA calibrated itinerary stamp colors (Night Flight) */
+  --stamp-flight: #8bb4ec;
+  --stamp-lodging: #78c7a3;
+  --stamp-food: #f28b73;
+  --stamp-attraction: #e8a85e;
+  --stamp-transit: #9cb4cf;
+  --stamp-shopping: #d39bbf;
+  --stamp-other: #b4aea3;
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
+  --color-surface: var(--surface);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
@@ -109,6 +147,45 @@
   background-size: 22px 22px;
 }
 
+.dark .tabi-dot-grid {
+  background-image: radial-gradient(
+    rgba(235, 231, 223, 0.08) 1px,
+    transparent 1px
+  );
+}
+
+/* Scanner-Safe Surface: strictly non-inverted white card for QR/barcodes and taxi/local address cards */
+.scanner-safe {
+  color-scheme: light;
+  background-color: #ffffff !important;
+  color: #111111 !important;
+  --background: #ffffff;
+  --foreground: #111111;
+  --card: #fcfbf8;
+  --card-foreground: #111111;
+  --surface: #ffffff;
+  --popover: #ffffff;
+  --popover-foreground: #111111;
+  --primary: #181715;
+  --primary-foreground: #ffffff;
+  --secondary: #f7f5f0;
+  --secondary-foreground: #111111;
+  --muted: #f7f5f0;
+  --muted-foreground: #55514a;
+  --accent: #efece4;
+  --accent-foreground: #111111;
+  --border: #e2ddd3;
+  --input: #e2ddd3;
+  --ring: #111111;
+  --stamp-flight: #2b4c7e;
+  --stamp-lodging: #2d6a4f;
+  --stamp-food: #c84b31;
+  --stamp-attraction: #c97b2a;
+  --stamp-transit: #4a5d73;
+  --stamp-shopping: #7b4b6a;
+  --stamp-other: #5c574f;
+}
+
 @keyframes tabi-flight-travel {
   from {
     stroke-dashoffset: 480;
@@ -149,35 +226,55 @@
 /* Tabi Boarding Pass overrides for OpenStreetMap + Leaflet */
 .tabi-leaflet-root .leaflet-container {
   font-family: var(--font-sans);
-  background-color: #efece4;
+  background-color: var(--secondary);
+}
+
+.dark .tabi-leaflet-root .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(88%) contrast(88%) saturate(80%);
 }
 
 .tabi-leaflet-root .leaflet-control-zoom a {
-  background-color: #ffffff;
-  color: #181715;
-  border-color: #e2ddd3;
+  background-color: var(--surface);
+  color: var(--foreground);
+  border-color: var(--border);
 }
 
 .tabi-leaflet-root .leaflet-control-zoom a:hover {
-  background-color: #fcfbf8;
+  background-color: var(--card);
 }
 
 .tabi-leaflet-root .leaflet-control-attribution {
-  background-color: rgba(252, 251, 248, 0.92);
-  color: #6b665e;
+  background-color: color-mix(in srgb, var(--card) 92%, transparent);
+  color: var(--muted-foreground);
   font-family: var(--font-mono);
   font-size: 10px;
 }
 
+.tabi-leaflet-root .leaflet-control-attribution a {
+  color: var(--foreground);
+}
+
 .tabi-leaflet-root .leaflet-tooltip {
-  border: 1px solid #e2ddd3;
+  border: 1px solid var(--border);
   border-radius: 4px;
-  background-color: #ffffff;
-  color: #181715;
+  background-color: var(--popover);
+  color: var(--popover-foreground);
   font-size: 12px;
   font-weight: 600;
   padding: 4px 8px;
-  box-shadow: 0 2px 6px rgba(24, 23, 21, 0.12);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+}
+
+.tabi-leaflet-root .leaflet-popup-content-wrapper,
+.tabi-leaflet-root .leaflet-popup-tip {
+  background-color: var(--popover);
+  color: var(--popover-foreground);
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+.tabi-leaflet-root .leaflet-popup-close-button {
+  color: var(--muted-foreground);
 }
 
 .tabi-leaflet-marker {
@@ -190,6 +287,39 @@
     margin: 12mm;
   }
 
+  :root,
+  .dark {
+    color-scheme: light !important;
+    --background: #ffffff !important;
+    --foreground: #181715 !important;
+    --card: #fcfbf8 !important;
+    --card-foreground: #181715 !important;
+    --surface: #ffffff !important;
+    --popover: #ffffff !important;
+    --popover-foreground: #181715 !important;
+    --primary: #181715 !important;
+    --primary-foreground: #ffffff !important;
+    --secondary: #efece4 !important;
+    --secondary-foreground: #181715 !important;
+    --muted: #efece4 !important;
+    --muted-foreground: #6b665e !important;
+    --accent: #efece4 !important;
+    --accent-foreground: #181715 !important;
+    --destructive: #c84b31 !important;
+    --destructive-foreground: #ffffff !important;
+    --border: #e2ddd3 !important;
+    --input: #e2ddd3 !important;
+    --ring: #181715 !important;
+    --stamp-flight: #2b4c7e !important;
+    --stamp-lodging: #2d6a4f !important;
+    --stamp-food: #c84b31 !important;
+    --stamp-attraction: #c97b2a !important;
+    --stamp-transit: #4a5d73 !important;
+    --stamp-shopping: #7b4b6a !important;
+    --stamp-other: #5c574f !important;
+  }
+
+  html,
   body {
     background-color: #ffffff !important;
     color: #181715 !important;

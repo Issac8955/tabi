@@ -105,7 +105,7 @@ export function ItineraryStubCard({
       <article
         data-testid="itinerary-stub-card"
         className={cn(
-          "flex overflow-hidden rounded-md border border-border bg-white transition-colors",
+          "flex overflow-hidden rounded-md border border-border bg-surface transition-colors",
           isDragging && "border-dashed border-foreground/60 opacity-50",
         )}
       >
@@ -127,7 +127,7 @@ export function ItineraryStubCard({
               type="button"
               data-testid="itinerary-drag-handle"
               aria-label={`拖拉調整 ${item.title} 順序`}
-              className="inline-flex h-7 w-7 touch-none cursor-grab items-center justify-center rounded-sm border border-transparent text-muted-foreground hover:border-border hover:bg-white hover:text-foreground active:cursor-grabbing"
+              className="inline-flex h-7 w-7 touch-none cursor-grab items-center justify-center rounded-sm border border-transparent text-muted-foreground hover:border-border hover:bg-surface hover:text-foreground active:cursor-grabbing"
               {...dragHandleAttributes}
               {...dragHandleListeners}
             >
@@ -143,7 +143,14 @@ export function ItineraryStubCard({
               <div className="flex flex-wrap items-center gap-2">
                 <CategoryStamp category={item.category} />
                 {hasPinnedCoords ? (
-                  <span className="inline-flex items-center rounded-sm border border-[#2D6A4F]/40 bg-[#2D6A4F]/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#2D6A4F]">
+                  <span
+                    style={{
+                      color: "var(--stamp-lodging)",
+                      borderColor: "color-mix(in srgb, var(--stamp-lodging) 40%, transparent)",
+                      backgroundColor: "color-mix(in srgb, var(--stamp-lodging) 12%, transparent)",
+                    }}
+                    className="inline-flex items-center rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-medium"
+                  >
                     已定位
                   </span>
                 ) : null}
@@ -214,11 +221,19 @@ export function ItineraryStubCard({
                 aria-label={`為 ${item.title} 投票（目前 ${item.voteCount} 票）`}
                 disabled={isBusy || isOffline}
                 onClick={() => onToggleVote(item.id)}
+                style={
+                  item.hasVoted
+                    ? {
+                        color: "var(--stamp-flight)",
+                        borderColor: "var(--stamp-flight)",
+                        backgroundColor:
+                          "color-mix(in srgb, var(--stamp-flight) 12%, transparent)",
+                      }
+                    : undefined
+                }
                 className={cn(
                   "h-7 gap-1.5 px-2.5 font-mono text-xs tabular-nums",
-                  item.hasVoted
-                    ? "border-[#2B4C7E] bg-[#2B4C7E]/10 text-[#2B4C7E] hover:bg-[#2B4C7E]/15"
-                    : "bg-card text-foreground",
+                  !item.hasVoted && "bg-card text-foreground",
                 )}
               >
                 <ThumbsUp className="h-3 w-3" aria-hidden="true" />

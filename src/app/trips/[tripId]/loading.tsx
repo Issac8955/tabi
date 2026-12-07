@@ -15,7 +15,7 @@ export default function TripDetailLoading() {
           <div className="h-4 w-48 animate-pulse rounded-sm bg-secondary" />
         </div>
         <div className="boarding-perforation" />
-        <div className="flex items-center justify-between bg-white px-6 py-3">
+        <div className="flex items-center justify-between bg-surface px-6 py-3">
           <div className="h-3.5 w-40 animate-pulse rounded-sm bg-secondary" />
           <div className="h-3.5 w-52 animate-pulse rounded-sm bg-secondary" />
         </div>
@@ -25,7 +25,7 @@ export default function TripDetailLoading() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="space-y-4">
           {[1, 2].map((day) => (
-            <Card key={day} className="overflow-hidden border-border bg-white">
+            <Card key={day} className="overflow-hidden border-border bg-surface">
               <div className="flex items-center justify-between border-b border-border bg-secondary/40 px-4 py-2.5">
                 <div className="h-4 w-32 animate-pulse rounded-sm bg-secondary" />
                 <div className="h-7 w-20 animate-pulse rounded-sm bg-secondary" />
@@ -42,7 +42,7 @@ export default function TripDetailLoading() {
           <div className="border-b border-border bg-secondary/40 px-4 py-2.5">
             <div className="h-4 w-28 animate-pulse rounded-sm bg-secondary" />
           </div>
-          <div className="space-y-2 bg-white p-4">
+          <div className="space-y-2 bg-surface p-4">
             <div className="h-14 animate-pulse rounded-md bg-card" />
             <div className="h-14 animate-pulse rounded-md bg-card" />
           </div>

@@ -3,6 +3,7 @@
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef } from "react";
 import L from "leaflet";
+import { createOsmTileLayer } from "@/components/itinerary/osm-tile-layer";
 import type { DayRoute } from "@/lib/route-map";
 
 interface LeafletRouteCanvasProps {
@@ -20,11 +21,11 @@ function createPinMarkerIcon(params: {
   isSelected: boolean;
 }): L.DivIcon {
   const border = params.isSelected
-    ? "2px solid #181715"
-    : "2px solid #FFFFFF";
+    ? "2px solid var(--foreground)"
+    : "2px solid var(--surface)";
   const ring = params.isSelected
-    ? "box-shadow: 0 0 0 3px rgba(24, 23, 21, 0.25), 0 3px 8px rgba(24, 23, 21, 0.28);"
-    : "box-shadow: 0 2px 6px rgba(24, 23, 21, 0.24);";
+    ? "box-shadow: 0 0 0 3px color-mix(in srgb, var(--foreground) 25%, transparent), 0 3px 8px rgba(0, 0, 0, 0.28);"
+    : "box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24);";
   const minWidth = params.label.length > 2 ? 38 : 28;
 
   return L.divIcon({
@@ -64,11 +65,7 @@ export function LeafletRouteCanvas({
       zoomControl: true,
     });
 
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors',
-    }).addTo(map);
+    createOsmTileLayer().addTo(map);
 
     const layerGroup = L.layerGroup().addTo(map);
     const markerMap = markerMapRef.current;

@@ -1,14 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { Check, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { acceptTripInvitationAction } from "@/actions/collaboration";
 import { Button } from "@/components/ui/button";
 
 export function AcceptInviteButton({ token }: { token: string }) {
-  const router = useRouter();
   const [isPending, setIsPending] = useState(false);
 
   async function handleAccept() {
@@ -22,8 +20,8 @@ export function AcceptInviteButton({ token }: { token: string }) {
       }
 
       toast.success("已成功加入旅程！");
-      router.push(`/trips/${result.data.tripId}`);
-      router.refresh();
+      // Full navigation ensures Document Referrer Policy resets cleanly after leaving /invite/[token].
+      window.location.assign(`/trips/${result.data.tripId}`);
     } catch {
       toast.error("接受邀請時發生異常，請稍後再試。");
       setIsPending(false);

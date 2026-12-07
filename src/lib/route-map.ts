@@ -3,6 +3,9 @@ import { isValidCoordinates } from "@/lib/maps";
 import type { ItineraryItemWithVotes } from "@/services/itinerary";
 import type { TripDayRecord } from "@/services/trips";
 
+export const OSM_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+export const OSM_TILE_REFERRER_POLICY = "strict-origin" as const;
+
 export const DAY_ROUTE_COLORS = [
   "#2B4C7E",
   "#C84B31",

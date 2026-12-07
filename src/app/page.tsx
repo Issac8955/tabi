@@ -5,10 +5,12 @@ import {
   LandingAtmosphereLayer,
   LandingNotebookPreview,
 } from "@/components/auth/landing-notebook-preview";
+import { CategoryStamp } from "@/components/itinerary/category-stamp";
+import { ThemeSwitcher } from "@/components/theme/theme-switcher";
 import { Card } from "@/components/ui/card";
 import { isGoogleOAuthEnabled } from "@/lib/auth";
 import { getServerSession } from "@/lib/auth-session";
-import { CATEGORY_META, ITINERARY_CATEGORIES } from "@/lib/constants";
+import { ITINERARY_CATEGORIES } from "@/lib/constants";
 import { resolveSafeNextPath } from "@/lib/safe-redirect";
 
 export const dynamic = "force-dynamic";
@@ -60,6 +62,9 @@ export default async function HomePage({ searchParams }: HomePageProps) {
       <LandingAtmosphereLayer />
 
       <main className="tabi-page-enter relative z-10 mx-auto flex min-h-screen w-full max-w-5xl flex-col justify-center px-4 py-8 lg:py-12">
+        <div className="mb-4 flex justify-end">
+          <ThemeSwitcher compact />
+        </div>
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,440px)] lg:gap-x-10 lg:gap-y-6">
           {/* Section 1: Brand Identity & 7 Category Stamps */}
           <section className="space-y-3.5 lg:col-start-1 lg:row-start-1">
@@ -78,22 +83,9 @@ export default async function HomePage({ searchParams }: HomePageProps) {
 
             {/* 7 Category Stamps Preview */}
             <div className="flex flex-wrap gap-1.5 pt-0.5">
-              {ITINERARY_CATEGORIES.map((category) => {
-                const meta = CATEGORY_META[category];
-                return (
-                  <span
-                    key={category}
-                    style={{
-                      color: meta.color,
-                      borderColor: meta.color,
-                      backgroundColor: `${meta.color}14`,
-                    }}
-                    className="inline-flex items-center rounded-sm border px-2 py-0.5 text-xs font-medium tracking-wide"
-                  >
-                    {meta.label}
-                  </span>
-                );
-              })}
+              {ITINERARY_CATEGORIES.map((category) => (
+                <CategoryStamp key={category} category={category} />
+              ))}
             </div>
           </section>
 
@@ -118,7 +110,7 @@ export default async function HomePage({ searchParams }: HomePageProps) {
                 <span className="font-mono text-[11px] tracking-wider text-muted-foreground uppercase">
                   PASSENGER CHECK-IN
                 </span>
-                <div className="flex items-center gap-1.5 rounded-sm border border-border bg-white px-2.5 py-1 font-mono text-xs text-foreground tabular-nums">
+                <div className="flex items-center gap-1.5 rounded-sm border border-border bg-surface px-2.5 py-1 font-mono text-xs text-foreground tabular-nums">
                   <Plane className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>HKG → Everywhere</span>
                 </div>
@@ -128,7 +120,7 @@ export default async function HomePage({ searchParams }: HomePageProps) {
               <div className="boarding-perforation" />
 
               {/* Boarding Stub: Direct Auth */}
-              <div className="bg-white p-5 sm:p-6">
+              <div className="bg-surface p-5 sm:p-6">
                 <BoardingPassAuthCard
                   googleEnabled={isGoogleOAuthEnabled}
                   nextPath={safeNext}

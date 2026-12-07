@@ -15,11 +15,11 @@ export function LandingAtmosphereLayer() {
         viewBox="0 0 1440 900"
         fill="none"
         preserveAspectRatio="xMidYMid slice"
-        className="hidden h-full w-full lg:block"
+        className="hidden h-full w-full text-foreground lg:block"
       >
         <path
           d="M-60 660 C 260 440, 620 220, 1140 240 C 1290 246, 1390 210, 1500 150"
-          stroke="#181715"
+          stroke="currentColor"
           strokeOpacity="0.09"
           strokeWidth="1.25"
           strokeDasharray="4 6"
@@ -27,21 +27,21 @@ export function LandingAtmosphereLayer() {
         <path
           d="M-60 660 C 260 440, 620 220, 1140 240 C 1290 246, 1390 210, 1500 150"
           className="tabi-flight-travel"
-          stroke="#2B4C7E"
-          strokeOpacity="0.35"
+          stroke="var(--stamp-flight)"
+          strokeOpacity="0.4"
           strokeWidth="2"
           strokeLinecap="round"
           strokeDasharray="18 462"
         />
         <path
           d="M120 860 C 480 720, 920 650, 1480 460"
-          stroke="#181715"
+          stroke="currentColor"
           strokeOpacity="0.07"
           strokeWidth="1"
           strokeDasharray="3 7"
         />
-        <circle cx="1140" cy="240" r="3" fill="#2B4C7E" fillOpacity="0.25" />
-        <circle cx="340" cy="430" r="2.5" fill="#181715" fillOpacity="0.16" />
+        <circle cx="1140" cy="240" r="3" fill="var(--stamp-flight)" fillOpacity="0.3" />
+        <circle cx="340" cy="430" r="2.5" fill="currentColor" fillOpacity="0.16" />
       </svg>
 
       {/* Low-opacity passport circular stamp watermarks */}
@@ -138,7 +138,7 @@ export function LandingNotebookPreview() {
       className="space-y-3"
     >
       {/* 1. Stub Itinerary Timeline Note Card */}
-      <div className="rounded-md border border-border bg-white lg:-rotate-[1deg] lg:transition-transform lg:duration-200 lg:ease-out lg:hover:-translate-y-0.5 motion-reduce:transition-none motion-reduce:transform-none">
+      <div className="rounded-md border border-border bg-surface lg:-rotate-[1deg] lg:transition-transform lg:duration-200 lg:ease-out lg:hover:-translate-y-0.5 motion-reduce:transition-none motion-reduce:transform-none">
         <div className="flex items-stretch">
           <div className="flex w-[76px] shrink-0 flex-col justify-between bg-secondary/40 px-2.5 py-3 font-mono tabular-nums">
             <span className="text-[10px] font-medium tracking-wider text-muted-foreground">
@@ -151,9 +151,9 @@ export function LandingNotebookPreview() {
               <div className="flex min-w-0 items-center gap-2">
                 <span
                   style={{
-                    color: attractionMeta.color,
-                    borderColor: attractionMeta.color,
-                    backgroundColor: `${attractionMeta.color}14`,
+                    color: attractionMeta.cssVar,
+                    borderColor: attractionMeta.cssVar,
+                    backgroundColor: `color-mix(in srgb, ${attractionMeta.cssVar} 14%, transparent)`,
                   }}
                   className="inline-flex shrink-0 items-center rounded-sm border px-1.5 py-0.5 text-[11px] font-medium"
                 >
@@ -191,23 +191,23 @@ export function LandingNotebookPreview() {
             <p className="font-mono text-xs font-medium text-foreground tabular-nums">
               JPY 6,000 ≈ HKD 300
             </p>
-            <div className="inline-flex items-center rounded-sm border border-border bg-white px-2 py-0.5 text-[11px] text-muted-foreground">
+            <div className="inline-flex items-center rounded-sm border border-border bg-surface px-2 py-0.5 text-[11px] text-muted-foreground">
               最少轉帳結算：1 筆完成
             </div>
           </div>
         </div>
 
         {/* Ticket Stub + Decorative Vector QR Card */}
-        <div className="rounded-md border border-border bg-white p-3.5 lg:-rotate-[0.6deg] lg:transition-transform lg:duration-200 lg:ease-out lg:hover:-translate-y-0.5 motion-reduce:transition-none motion-reduce:transform-none">
+        <div className="rounded-md border border-border bg-surface p-3.5 lg:-rotate-[0.6deg] lg:transition-transform lg:duration-200 lg:ease-out lg:hover:-translate-y-0.5 motion-reduce:transition-none motion-reduce:transform-none">
           <div className="flex items-center justify-between gap-2 border-b border-dashed border-border pb-2">
             <span className="font-mono text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
               BOARDING STUB · CX504
             </span>
             <span
               style={{
-                color: lodgingMeta.color,
-                borderColor: lodgingMeta.color,
-                backgroundColor: `${lodgingMeta.color}14`,
+                color: lodgingMeta.cssVar,
+                borderColor: lodgingMeta.cssVar,
+                backgroundColor: `color-mix(in srgb, ${lodgingMeta.cssVar} 14%, transparent)`,
               }}
               className="inline-flex shrink-0 items-center rounded-sm border px-1.5 py-0.5 text-[10px] font-medium"
             >
@@ -231,13 +231,13 @@ export function LandingNotebookPreview() {
               fill="currentColor"
             >
               <rect x="2" y="2" width="8" height="8" rx="0.5" />
-              <rect x="4" y="4" width="4" height="4" fill="#FCFBF8" />
+              <rect x="4" y="4" width="4" height="4" fill="var(--card)" />
               <rect x="5" y="5" width="2" height="2" />
               <rect x="18" y="2" width="8" height="8" rx="0.5" />
-              <rect x="20" y="4" width="4" height="4" fill="#FCFBF8" />
+              <rect x="20" y="4" width="4" height="4" fill="var(--card)" />
               <rect x="21" y="5" width="2" height="2" />
               <rect x="2" y="18" width="8" height="8" rx="0.5" />
-              <rect x="4" y="20" width="4" height="4" fill="#FCFBF8" />
+              <rect x="4" y="20" width="4" height="4" fill="var(--card)" />
               <rect x="5" y="21" width="2" height="2" />
               <rect x="12" y="3" width="2" height="2" />
               <rect x="14" y="6" width="2" height="2" />

@@ -102,13 +102,30 @@ export type TicketVisibilityValue = (typeof TICKET_VISIBILITIES)[number];
 export interface TicketTypeMeta {
   readonly label: string;
   readonly color: string;
+  readonly cssVar: string;
 }
 
 export const TICKET_TYPE_META: Record<TicketTypeValue, TicketTypeMeta> = {
-  flight: { label: "機票", color: "#2B4C7E" },
-  train: { label: "鐵路／交通", color: "#4A5D73" },
-  lodging: { label: "住宿預訂", color: "#2D6A4F" },
-  attraction: { label: "景點門票", color: "#C97B2A" },
-  insurance: { label: "旅遊保險", color: "#7B4B6A" },
-  other: { label: "其他憑證", color: "#5C574F" },
+  flight: { label: "機票", color: "#2B4C7E", cssVar: "var(--stamp-flight)" },
+  train: {
+    label: "鐵路／交通",
+    color: "#4A5D73",
+    cssVar: "var(--stamp-transit)",
+  },
+  lodging: {
+    label: "住宿預訂",
+    color: "#2D6A4F",
+    cssVar: "var(--stamp-lodging)",
+  },
+  attraction: {
+    label: "景點門票",
+    color: "#C97B2A",
+    cssVar: "var(--stamp-attraction)",
+  },
+  insurance: {
+    label: "旅遊保險",
+    color: "#7B4B6A",
+    cssVar: "var(--stamp-shopping)",
+  },
+  other: { label: "其他憑證", color: "#5C574F", cssVar: "var(--stamp-other)" },
 };

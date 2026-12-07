@@ -62,7 +62,7 @@ export default async function TripTicketsPage({ params }: TripTicketsPageProps) 
               </h1>
             </div>
 
-            <div className="shrink-0 rounded-sm border border-border bg-white px-3.5 py-2 text-left sm:text-right">
+            <div className="shrink-0 rounded-sm border border-border bg-surface px-3.5 py-2 text-left sm:text-right">
               <p className="font-mono text-[11px] tracking-wider text-muted-foreground uppercase">
                 PASSES
               </p>
@@ -88,7 +88,7 @@ export default async function TripTicketsPage({ params }: TripTicketsPageProps) 
 
         <div className="boarding-perforation" />
 
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-white px-6 py-3 font-mono text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-surface px-6 py-3 font-mono text-xs text-muted-foreground">
           <span>支援一鍵全屏出示訂位代號與向量 QR 碼</span>
           <span>私人憑證僅建立者本人可見</span>
         </div>

@@ -169,11 +169,15 @@ export function TripOfflineSyncBar({
     return (
       <div
         role="status"
-        className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#C84B31]/40 bg-[#C84B31]/8 px-4 py-2.5 text-xs text-foreground"
+        style={{
+          borderColor: "color-mix(in srgb, var(--stamp-food) 40%, transparent)",
+          backgroundColor: "color-mix(in srgb, var(--stamp-food) 10%, transparent)",
+        }}
+        className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-4 py-2.5 text-xs text-foreground"
       >
         <div className="flex min-w-0 items-center gap-2">
           <CloudOff
-            className="h-4 w-4 shrink-0 text-[#C84B31]"
+            className="h-4 w-4 shrink-0 text-[color:var(--stamp-food)]"
             aria-hidden="true"
           />
           <span className="font-mono font-medium tabular-nums">
@@ -188,7 +192,7 @@ export function TripOfflineSyncBar({
           asChild
           variant="outline"
           size="sm"
-          className="h-7 shrink-0 bg-white px-2.5 text-xs"
+          className="h-7 shrink-0 bg-surface px-2.5 text-xs"
         >
           <Link href="/offline">開啟離線檢視本</Link>
         </Button>
@@ -200,7 +204,7 @@ export function TripOfflineSyncBar({
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card px-4 py-2 text-xs text-muted-foreground">
       <div className="flex min-w-0 items-center gap-2">
         <Wifi
-          className="h-3.5 w-3.5 shrink-0 text-[#2D6A4F]"
+          className="h-3.5 w-3.5 shrink-0 text-[color:var(--stamp-lodging)]"
           aria-hidden="true"
         />
         <span className="font-mono tabular-nums">
@@ -214,7 +218,7 @@ export function TripOfflineSyncBar({
         size="sm"
         disabled={isSyncing}
         onClick={handleRefreshSnapshot}
-        className="h-7 shrink-0 gap-1.5 bg-white px-2.5 text-xs text-foreground"
+        className="h-7 shrink-0 gap-1.5 bg-surface px-2.5 text-xs text-foreground"
       >
         <RefreshCw
           className={isSyncing ? "h-3 w-3 animate-spin" : "h-3 w-3"}

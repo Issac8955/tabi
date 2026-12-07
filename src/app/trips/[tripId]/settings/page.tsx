@@ -69,7 +69,7 @@ export default async function TripSettingsPage({
           <TripRoleBadge role={role} />
         </div>
 
-        <div className="space-y-4 bg-white p-6">
+        <div className="space-y-4 bg-surface p-6">
           <div className="space-y-1">
             <h1 className="text-lg font-bold tracking-tight text-foreground">
               {trip.title}
@@ -109,7 +109,7 @@ export default async function TripSettingsPage({
           </span>
         </div>
 
-        <div className="space-y-4 bg-white p-6">
+        <div className="space-y-4 bg-surface p-6">
           <div className="space-y-1">
             <h2 className="text-base font-semibold text-foreground">
               旅伴與權限管理
@@ -149,7 +149,7 @@ export default async function TripSettingsPage({
             </span>
           </div>
 
-          <div className="space-y-4 bg-white p-6">
+          <div className="space-y-4 bg-surface p-6">
             <div className="space-y-1">
               <h2 className="text-base font-semibold text-foreground">
                 唯讀公開行程分享與範本複製
@@ -170,12 +170,12 @@ export default async function TripSettingsPage({
       {/* Danger Zone (Owner Only) */}
       {isOwner ? (
         <Card className="overflow-hidden border-destructive/40 bg-card">
-          <div className="border-b border-destructive/25 bg-destructive/5 px-5 py-2.5">
+          <div className="border-b border-destructive/30 bg-destructive/10 px-5 py-2.5">
             <span className="font-mono text-xs font-semibold tracking-widest text-destructive uppercase">
               DANGER ZONE
             </span>
           </div>
-          <div className="bg-white p-6">
+          <div className="bg-surface p-6">
             <DeleteTripCard tripId={trip.id} tripTitle={trip.title} />
           </div>
         </Card>

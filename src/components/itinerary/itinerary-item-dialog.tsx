@@ -475,7 +475,7 @@ export function ItineraryItemDialog({
                   max={90}
                   placeholder="35.714765"
                   disabled={isSubmitting}
-                  className="bg-white font-mono text-xs tabular-nums"
+                  className="bg-surface font-mono text-xs tabular-nums"
                   value={form.lat}
                   onChange={(e) => setForm({ ...form, lat: e.target.value })}
                 />
@@ -493,7 +493,7 @@ export function ItineraryItemDialog({
                   max={180}
                   placeholder="139.796655"
                   disabled={isSubmitting}
-                  className="bg-white font-mono text-xs tabular-nums"
+                  className="bg-surface font-mono text-xs tabular-nums"
                   value={form.lng}
                   onChange={(e) => setForm({ ...form, lng: e.target.value })}
                 />

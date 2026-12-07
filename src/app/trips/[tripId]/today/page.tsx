@@ -50,7 +50,7 @@ export default async function TodayViewPage({ params }: TodayViewPageProps) {
           <TripRoleBadge role={role} />
         </div>
 
-        <div className="flex flex-col gap-2 bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-2 bg-surface px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0 space-y-1">
             <div className="flex items-center gap-1.5 font-mono text-xs text-muted-foreground">
               <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />

@@ -109,10 +109,14 @@ export function TripSettingsForm({
       {isShrinking ? (
         <div
           role="status"
-          className="flex items-start gap-2.5 rounded-sm border border-[#C97B2A]/40 bg-[#C97B2A]/10 px-3 py-2.5 text-xs text-foreground"
+          style={{
+            borderColor: "color-mix(in srgb, var(--stamp-attraction) 45%, transparent)",
+            backgroundColor: "color-mix(in srgb, var(--stamp-attraction) 12%, transparent)",
+          }}
+          className="flex items-start gap-2.5 rounded-sm border px-3 py-2.5 text-xs text-foreground"
         >
           <AlertTriangle
-            className="mt-0.5 h-4 w-4 shrink-0 text-[#C97B2A]"
+            className="mt-0.5 h-4 w-4 shrink-0 text-[color:var(--stamp-attraction)]"
             aria-hidden="true"
           />
           <div className="space-y-1">

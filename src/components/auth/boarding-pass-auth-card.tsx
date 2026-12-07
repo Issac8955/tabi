@@ -161,7 +161,7 @@ export function BoardingPassAuthCard({
           <Button
             type="button"
             variant="outline"
-            className="w-full bg-white"
+            className="w-full bg-surface"
             disabled={isSubmitting}
             onClick={handleGoogleSignIn}
           >
@@ -175,7 +175,7 @@ export function BoardingPassAuthCard({
 
           <div className="relative flex items-center py-0.5">
             <div className="w-full border-t border-dashed border-border" />
-            <span className="shrink-0 bg-white px-3 font-mono text-[11px] text-muted-foreground uppercase tracking-wider">
+            <span className="shrink-0 bg-surface px-3 font-mono text-[11px] text-muted-foreground uppercase tracking-wider">
               或以電郵通行證
             </span>
             <div className="w-full border-t border-dashed border-border" />

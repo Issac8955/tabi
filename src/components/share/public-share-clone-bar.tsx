@@ -2,7 +2,6 @@
 
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { CopyPlus, Download, Loader2, LogIn } from "lucide-react";
 import { toast } from "sonner";
 import { clonePublicSharedTripAction } from "@/actions/public-share";
@@ -24,7 +23,6 @@ export function PublicShareCloneBar({
   dayCount,
   isSignedIn,
 }: PublicShareCloneBarProps) {
-  const router = useRouter();
   const [startDate, setStartDate] = useState("");
   const [title, setTitle] = useState(defaultCloneTitle);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -36,7 +34,7 @@ export function PublicShareCloneBar({
   if (!isSignedIn) {
     const safeNext = resolveSafeNextPath(`/share/${rawToken}`);
     return (
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-white p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-surface p-4">
         <div className="space-y-0.5">
           <p className="text-sm font-semibold text-foreground">
             喜歡這份行程安排？
@@ -85,8 +83,8 @@ export function PublicShareCloneBar({
       }
 
       toast.success(`已成功複製為「${result.data.trip.title}」`);
-      router.push(`/trips/${result.data.trip.id}`);
-      router.refresh();
+      // Full navigation resets Document Referrer Policy cleanly when leaving /share/[token].
+      window.location.assign(`/trips/${result.data.trip.id}`);
     } catch {
       toast.error("複製行程範本時發生異常，請稍後再試。");
     } finally {
@@ -97,7 +95,7 @@ export function PublicShareCloneBar({
   return (
     <form
       onSubmit={handleClone}
-      className="space-y-3 rounded-md border border-border bg-white p-4"
+      className="space-y-3 rounded-md border border-border bg-surface p-4"
     >
       <div className="space-y-0.5">
         <p className="text-sm font-semibold text-foreground">

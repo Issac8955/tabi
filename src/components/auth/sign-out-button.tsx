@@ -34,7 +34,7 @@ export function SignOutButton() {
       size="sm"
       disabled={isPending}
       onClick={handleSignOut}
-      className="bg-white"
+      className="bg-surface"
     >
       {isPending ? (
         <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />

@@ -1,8 +1,15 @@
 import { Suspense } from "react";
 import type { Metadata, Viewport } from "next";
 import { JetBrains_Mono, Noto_Sans_TC } from "next/font/google";
+import { cookies } from "next/headers";
+import { ThemeProvider } from "@/components/theme/theme-provider";
 import { NavigationProgress } from "@/components/ui/navigation-progress";
 import { Toaster } from "@/components/ui/sonner";
+import {
+  buildThemeInitScript,
+  parseThemePreference,
+  THEME_COOKIE_NAME,
+} from "@/lib/theme";
 import "./globals.css";
 
 const notoSansTc = Noto_Sans_TC({
@@ -19,7 +26,10 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const viewport: Viewport = {
-  themeColor: "#181715",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f7f5f0" },
+    { media: "(prefers-color-scheme: dark)", color: "#141311" },
+  ],
 };
 
 export const metadata: Metadata = {
@@ -50,22 +60,37 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const cookieStore = await cookies();
+  const initialTheme = parseThemePreference(
+    cookieStore.get(THEME_COOKIE_NAME)?.value,
+  );
+  const initialDarkClass = initialTheme === "dark" ? " dark" : "";
+
   return (
     <html
       lang="zh-Hant"
-      className={`${notoSansTc.variable} ${jetbrainsMono.variable}`}
+      suppressHydrationWarning
+      data-theme-preference={initialTheme}
+      className={`${notoSansTc.variable} ${jetbrainsMono.variable}${initialDarkClass}`}
     >
+      <head>
+        <script
+          dangerouslySetInnerHTML={{ __html: buildThemeInitScript() }}
+        />
+      </head>
       <body className="min-h-screen bg-background text-foreground font-sans antialiased">
-        <Suspense fallback={null}>
-          <NavigationProgress />
-        </Suspense>
-        {children}
-        <Toaster />
+        <ThemeProvider initialPreference={initialTheme}>
+          <Suspense fallback={null}>
+            <NavigationProgress />
+          </Suspense>
+          {children}
+          <Toaster />
+        </ThemeProvider>
       </body>
     </html>
   );

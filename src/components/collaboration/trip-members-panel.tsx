@@ -121,7 +121,7 @@ export function TripMembersPanel({
                   >
                     <SelectTrigger
                       aria-label={`調整 ${member.userName} 權限`}
-                      className="h-8 w-28 bg-white text-xs"
+                      className="h-8 w-28 bg-surface text-xs"
                     >
                       <SelectValue />
                     </SelectTrigger>
@@ -137,7 +137,7 @@ export function TripMembersPanel({
                     size="sm"
                     disabled={isBusy}
                     onClick={() => handleRemove(member)}
-                    className="h-8 bg-white px-2.5 text-xs text-destructive hover:text-destructive"
+                    className="h-8 bg-surface px-2.5 text-xs text-destructive hover:text-destructive"
                   >
                     <UserMinus className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>移除</span>
@@ -152,7 +152,7 @@ export function TripMembersPanel({
                   size="sm"
                   disabled={isBusy}
                   onClick={() => handleRemove(member)}
-                  className="h-8 bg-white px-2.5 text-xs text-destructive hover:text-destructive"
+                  className="h-8 bg-surface px-2.5 text-xs text-destructive hover:text-destructive"
                 >
                   <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>退出旅程</span>

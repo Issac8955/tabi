@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { SignOutButton } from "@/components/auth/sign-out-button";
 import { ActiveUserGuard } from "@/components/pwa/active-user-guard";
+import { ThemeSwitcher } from "@/components/theme/theme-switcher";
 import { CreateTripDialog } from "@/components/trips/create-trip-dialog";
 import { TripRoleBadge } from "@/components/trips/trip-role-badge";
 import { Button } from "@/components/ui/button";
@@ -41,13 +42,14 @@ export default async function TripsPage() {
               TABI · MY TRIPS
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <ThemeSwitcher compact />
             <CreateTripDialog />
             <SignOutButton />
           </div>
         </div>
 
-        <div className="flex flex-col gap-2 bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-2 bg-surface px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="font-mono text-[11px] text-muted-foreground uppercase tracking-wider">
               PASSENGER
@@ -80,7 +82,7 @@ export default async function TripsPage() {
             </p>
           </div>
           <div className="boarding-perforation" />
-          <div className="flex items-center justify-between bg-white px-6 py-4">
+          <div className="flex items-center justify-between bg-surface px-6 py-4">
             <span className="font-mono text-xs text-muted-foreground">
               READY FOR DEPARTURE
             </span>
@@ -137,7 +139,7 @@ export default async function TripsPage() {
 
                 <div>
                   <div className="boarding-perforation" />
-                  <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-5 py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-surface px-5 py-3">
                     <div className="flex items-center gap-2">
                       <Button asChild size="sm">
                         <Link href={`/trips/${trip.id}`}>
@@ -150,7 +152,7 @@ export default async function TripsPage() {
                         asChild
                         variant="outline"
                         size="sm"
-                        className="bg-white"
+                        className="bg-surface"
                       >
                         <Link href={`/trips/${trip.id}/today`}>
                           <Compass className="h-3.5 w-3.5" aria-hidden="true" />
@@ -160,7 +162,7 @@ export default async function TripsPage() {
                     </div>
 
                     {canEdit ? (
-                      <Button asChild variant="outline" size="sm" className="bg-white">
+                      <Button asChild variant="outline" size="sm" className="bg-surface">
                         <Link href={`/trips/${trip.id}/settings`}>
                           <Settings className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>設定</span>

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Calendar, MapPin, Ticket } from "lucide-react";
 import { AcceptInviteButton } from "@/components/collaboration/accept-invite-button";
+import { ThemeSwitcher } from "@/components/theme/theme-switcher";
 import { TripRoleBadge } from "@/components/trips/trip-role-badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -27,6 +28,9 @@ export default async function InvitePage({ params }: InvitePageProps) {
   if (!preview) {
     return (
       <main className="tabi-page-enter mx-auto flex min-h-screen w-full max-w-xl flex-col justify-center px-4 py-10">
+        <div className="mb-3 flex justify-end">
+          <ThemeSwitcher compact />
+        </div>
         <Card className="overflow-hidden border-border bg-card">
           <div className="flex items-center justify-between border-b border-border bg-secondary/50 px-5 py-3">
             <div className="flex items-center gap-2">
@@ -38,7 +42,7 @@ export default async function InvitePage({ params }: InvitePageProps) {
             <span className="font-mono text-xs text-destructive">INVALID</span>
           </div>
 
-          <div className="space-y-4 bg-white p-6">
+          <div className="space-y-4 bg-surface p-6">
             <h1 className="text-xl font-bold tracking-tight text-foreground">
               邀請連結無效或不存在
             </h1>
@@ -61,6 +65,9 @@ export default async function InvitePage({ params }: InvitePageProps) {
 
   return (
     <main className="tabi-page-enter mx-auto flex min-h-screen w-full max-w-xl flex-col justify-center px-4 py-10">
+      <div className="mb-3 flex justify-end">
+        <ThemeSwitcher compact />
+      </div>
       <Card className="overflow-hidden border-border bg-card">
         <div className="flex items-center justify-between border-b border-border bg-secondary/50 px-5 py-3">
           <div className="flex items-center gap-2">
@@ -100,7 +107,7 @@ export default async function InvitePage({ params }: InvitePageProps) {
 
         <div className="boarding-perforation" />
 
-        <div className="space-y-4 bg-white p-6">
+        <div className="space-y-4 bg-surface p-6">
           {preview.alreadyMember ? (
             <div className="space-y-3">
               <p className="text-sm text-foreground">

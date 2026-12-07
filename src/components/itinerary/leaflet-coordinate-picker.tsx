@@ -3,6 +3,7 @@
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef } from "react";
 import L from "leaflet";
+import { createOsmTileLayer } from "@/components/itinerary/osm-tile-layer";
 import { isValidCoordinates } from "@/lib/maps";
 
 interface LeafletCoordinatePickerProps {
@@ -17,7 +18,7 @@ function createPickerIcon(): L.DivIcon {
     className: "tabi-leaflet-marker",
     iconSize: [24, 24],
     iconAnchor: [12, 12],
-    html: '<div style="width:24px;height:24px;border-radius:6px;background:#C84B31;color:#FFFFFF;border:2px solid #FFFFFF;box-shadow:0 2px 6px rgba(24,23,21,0.3);display:flex;align-items:center;justify-content:center;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;font-weight:700;">●</div>',
+    html: '<div style="width:24px;height:24px;border-radius:6px;background:var(--stamp-food);color:#FFFFFF;border:2px solid var(--surface);box-shadow:0 2px 6px rgba(0,0,0,0.3);display:flex;align-items:center;justify-content:center;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;font-weight:700;">●</div>',
   });
 }
 
@@ -55,11 +56,7 @@ export function LeafletCoordinatePicker({
       zoomControl: true,
     });
 
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>',
-    }).addTo(map);
+    createOsmTileLayer({ compactAttribution: true }).addTo(map);
 
     map.on("click", (event: L.LeafletMouseEvent) => {
       onChangeRef.current({

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { TodayViewPanel } from "@/components/itinerary/today-view-panel";
+import { ThemeSwitcher } from "@/components/theme/theme-switcher";
 import { TicketCheckinDialog } from "@/components/tickets/ticket-checkin-dialog";
 import { TripRoleBadge } from "@/components/trips/trip-role-badge";
 import { Button } from "@/components/ui/button";
@@ -115,12 +116,24 @@ export function OfflineViewer() {
       {/* Top Status & Navigation */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div
-          className={cn(
-            "inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1 font-mono text-xs",
+          style={
             isOnline
-              ? "border-[#2D6A4F]/40 bg-[#2D6A4F]/10 text-[#2D6A4F]"
-              : "border-[#C84B31]/40 bg-[#C84B31]/10 text-[#C84B31]",
-          )}
+              ? {
+                  color: "var(--stamp-lodging)",
+                  borderColor:
+                    "color-mix(in srgb, var(--stamp-lodging) 40%, transparent)",
+                  backgroundColor:
+                    "color-mix(in srgb, var(--stamp-lodging) 12%, transparent)",
+                }
+              : {
+                  color: "var(--stamp-food)",
+                  borderColor:
+                    "color-mix(in srgb, var(--stamp-food) 40%, transparent)",
+                  backgroundColor:
+                    "color-mix(in srgb, var(--stamp-food) 12%, transparent)",
+                }
+          }
+          className="inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1 font-mono text-xs"
         >
           {isOnline ? (
             <>
@@ -136,8 +149,9 @@ export function OfflineViewer() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <ThemeSwitcher compact />
           {selectedSnapshot && isOnline ? (
-            <Button asChild variant="outline" size="sm" className="bg-white">
+            <Button asChild variant="outline" size="sm" className="bg-surface">
               <Link href={`/trips/${selectedSnapshot.tripId}`}>
                 <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>返回旅程</span>
@@ -145,7 +159,7 @@ export function OfflineViewer() {
             </Button>
           ) : null}
 
-          <Button asChild variant="outline" size="sm" className="bg-white">
+          <Button asChild variant="outline" size="sm" className="bg-surface">
             <Link href="/trips">我的旅程</Link>
           </Button>
         </div>
@@ -167,7 +181,7 @@ export function OfflineViewer() {
           ) : null}
         </div>
 
-        <div className="space-y-2 bg-white px-5 py-4">
+        <div className="space-y-2 bg-surface px-5 py-4">
           <h1 className="text-xl font-bold tracking-tight text-foreground">
             離線行程與票務備忘
           </h1>
@@ -213,7 +227,7 @@ export function OfflineViewer() {
                     size="sm"
                     variant={active ? "default" : "outline"}
                     onClick={() => setSelectedTripId(snap.tripId)}
-                    className={cn("h-8 text-xs", !active && "bg-white")}
+                    className={cn("h-8 text-xs", !active && "bg-surface")}
                   >
                     <span className="max-w-[180px] truncate">
                       {snap.trip.title}
@@ -234,7 +248,7 @@ export function OfflineViewer() {
               <TripRoleBadge role={selectedSnapshot.role} />
             </div>
 
-            <div className="flex flex-col gap-2 bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-2 bg-surface px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0 space-y-1">
                 <h2 className="break-words text-lg font-bold tracking-tight text-foreground">
                   {selectedSnapshot.trip.title}
@@ -296,7 +310,7 @@ export function OfflineViewer() {
                       {scheduledDaysSummary.map(({ day, date, items }) => (
                         <Card
                           key={day.id}
-                          className="overflow-hidden border-border bg-white"
+                          className="overflow-hidden border-border bg-surface"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2">
                             <span className="font-mono text-xs font-semibold text-foreground tabular-nums">
@@ -369,7 +383,7 @@ export function OfflineViewer() {
                 return (
                   <article
                     key={ticket.id}
-                    className="flex overflow-hidden rounded-md border border-border bg-white"
+                    className="flex overflow-hidden rounded-md border border-border bg-surface"
                   >
                     <div className="flex w-[80px] shrink-0 flex-col justify-between bg-card px-2 py-3 text-center sm:w-24">
                       <div>
@@ -396,16 +410,25 @@ export function OfflineViewer() {
                           <div className="flex flex-wrap items-center gap-2">
                             <span
                               style={{
-                                color: typeMeta.color,
-                                borderColor: typeMeta.color,
-                                backgroundColor: `${typeMeta.color}14`,
+                                color: typeMeta.cssVar,
+                                borderColor: typeMeta.cssVar,
+                                backgroundColor: `color-mix(in srgb, ${typeMeta.cssVar} 14%, transparent)`,
                               }}
                               className="inline-flex shrink-0 items-center rounded-sm border px-2 py-0.5 text-xs font-medium"
                             >
                               {typeMeta.label}
                             </span>
                             {ticket.visibility === "private" ? (
-                              <span className="inline-flex items-center gap-1 rounded-sm border border-[#7B4B6A]/50 bg-[#7B4B6A]/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#7B4B6A]">
+                              <span
+                                style={{
+                                  color: "var(--stamp-shopping)",
+                                  borderColor:
+                                    "color-mix(in srgb, var(--stamp-shopping) 50%, transparent)",
+                                  backgroundColor:
+                                    "color-mix(in srgb, var(--stamp-shopping) 12%, transparent)",
+                                }}
+                                className="inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-medium"
+                              >
                                 <Lock className="h-2.5 w-2.5" aria-hidden="true" />
                                 私人
                               </span>

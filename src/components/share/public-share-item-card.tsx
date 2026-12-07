@@ -42,7 +42,7 @@ export function PublicShareItemCard({
 
   return (
     <>
-      <article className="flex overflow-hidden rounded-md border border-border bg-white">
+      <article className="flex overflow-hidden rounded-md border border-border bg-surface">
         {/* Left Fixed Monospace Time Column */}
         <div className="flex w-[68px] shrink-0 flex-col items-center justify-center bg-card px-1.5 py-3 text-center sm:w-20 sm:px-2.5">
           <span className="block font-mono text-xs font-semibold text-foreground tabular-nums">

@@ -21,6 +21,7 @@ interface SortableStubCardProps {
   onDelete: (item: ItineraryItemWithVotes) => void;
   onReorder: (itemId: string, direction: "up" | "down") => void;
   onMoveToWishlist: (item: ItineraryItemWithVotes) => void;
+  onDemoteToPlanB?: (item: ItineraryItemWithVotes) => void;
   onScheduleToDay: (item: ItineraryItemWithVotes, tripDayId: string) => void;
   onToggleVote: (itemId: string) => void;
 }

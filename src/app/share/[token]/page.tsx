@@ -1,12 +1,18 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft, Globe, MapPin, Ticket } from "lucide-react";
+import { PlanBDrawer } from "@/components/itinerary/plan-b-drawer";
+import {
+  SpanBannerStrip,
+  type SpanBannerDisplayItem,
+} from "@/components/itinerary/span-banner-strip";
 import { PublicShareCloneBar } from "@/components/share/public-share-clone-bar";
 import { PublicShareItemCard } from "@/components/share/public-share-item-card";
 import { ThemeSwitcher } from "@/components/theme/theme-switcher";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { getServerSession } from "@/lib/auth-session";
+import { computeSpanBannersByDayNumber } from "@/lib/itinerary-ops";
 import { buildDefaultCloneTitle } from "@/lib/validations/share";
 import { AppError } from "@/services/errors";
 import { getPublicSharedTripByToken } from "@/services/public-share";
@@ -80,14 +86,27 @@ export default async function PublicSharePage({ params }: PublicSharePageProps) 
   const { trip, days, items, cloneCount } = sharedData;
 
   const itemsByDayNumber = new Map<number, typeof items>();
+  const planBByDayNumber = new Map<number, typeof items>();
   for (const day of days) {
     itemsByDayNumber.set(day.dayNumber, []);
+    planBByDayNumber.set(day.dayNumber, []);
   }
   for (const item of items) {
-    const list = itemsByDayNumber.get(item.dayNumber) ?? [];
-    list.push(item);
-    itemsByDayNumber.set(item.dayNumber, list);
+    if (item.isPlanB) {
+      const list = planBByDayNumber.get(item.dayNumber) ?? [];
+      list.push(item);
+      planBByDayNumber.set(item.dayNumber, list);
+    } else if (!item.spanEndDayNumber) {
+      const list = itemsByDayNumber.get(item.dayNumber) ?? [];
+      list.push(item);
+      itemsByDayNumber.set(item.dayNumber, list);
+    }
   }
+
+  const spanBannersByDayNumber = computeSpanBannersByDayNumber(
+    days.map((d) => d.dayNumber),
+    items,
+  );
 
   return (
     <main className="tabi-page-enter mx-auto min-h-screen w-full max-w-4xl space-y-6 px-4 py-8">
@@ -187,6 +206,13 @@ export default async function PublicSharePage({ params }: PublicSharePageProps) 
       <div className="space-y-5">
         {days.map((day) => {
           const dayItems = itemsByDayNumber.get(day.dayNumber) ?? [];
+          const dayPlanBItems = planBByDayNumber.get(day.dayNumber) ?? [];
+          const rawSpanBanners = spanBannersByDayNumber.get(day.dayNumber) ?? [];
+          const daySpanBanners = rawSpanBanners.map((entry) => ({
+            ...entry,
+            item: entry.item as typeof entry.item & SpanBannerDisplayItem,
+          }));
+
           return (
             <section
               key={day.dayNumber}
@@ -210,6 +236,11 @@ export default async function PublicSharePage({ params }: PublicSharePageProps) 
                 ) : null}
               </Card>
 
+              <SpanBannerStrip
+                banners={daySpanBanners}
+                destination={trip.destination}
+              />
+
               {dayItems.length === 0 ? (
                 <div className="rounded-md border border-dashed border-border bg-card/70 px-4 py-5 text-center text-xs text-muted-foreground">
                   此日尚未公開已排程項目。
@@ -225,6 +256,13 @@ export default async function PublicSharePage({ params }: PublicSharePageProps) 
                   ))}
                 </div>
               )}
+
+              <PlanBDrawer
+                dayNumber={day.dayNumber}
+                destination={trip.destination}
+                planBItems={dayPlanBItems}
+                defaultOpen={false}
+              />
             </section>
           );
         })}

@@ -6,6 +6,7 @@ const UTF8_ENCODER = new TextEncoder();
 export interface IcsExportItem {
   uid: string;
   dayNumber: number;
+  spanEndDayNumber?: number | null;
   title: string;
   categoryLabel?: string | null;
   startTime: string | null;
@@ -170,7 +171,25 @@ export function buildTripIcsCalendar(params: {
     rawLines.push(`UID:${safeUid}@tabi.app`);
     rawLines.push(`DTSTAMP:${dtStamp}`);
 
-    if (item.startTime) {
+    if (
+      item.spanEndDayNumber &&
+      item.spanEndDayNumber > item.dayNumber
+    ) {
+      const spanEndDate = addDaysToIsoDate(
+        startDate,
+        Math.max(0, item.spanEndDayNumber - 1),
+      );
+      if (item.startTime && item.endTime) {
+        const startCompact = `${compactIsoDate(eventDate)}T${compactHhMm(item.startTime)}`;
+        const endCompact = `${compactIsoDate(spanEndDate)}T${compactHhMm(item.endTime)}`;
+        rawLines.push(`DTSTART;TZID=${safeTimezone}:${startCompact}`);
+        rawLines.push(`DTEND;TZID=${safeTimezone}:${endCompact}`);
+      } else {
+        const exclusiveEndDate = addDaysToIsoDate(spanEndDate, 1);
+        rawLines.push(`DTSTART;VALUE=DATE:${compactIsoDate(eventDate)}`);
+        rawLines.push(`DTEND;VALUE=DATE:${compactIsoDate(exclusiveEndDate)}`);
+      }
+    } else if (item.startTime) {
       const startCompact = `${compactIsoDate(eventDate)}T${compactHhMm(item.startTime)}`;
       const endPoint =
         item.endTime && item.endTime > item.startTime

@@ -51,13 +51,18 @@ function makeItem(
   return {
     tripId: "trip_1",
     tripDayId: "day_1",
+    spanEndDayId: null,
     status: "scheduled",
+    bookingStatus: "unbooked",
+    isPlanB: false,
     category: "attraction",
     startTime: null,
     endTime: null,
     locationName: null,
     address: null,
+    localName: null,
     localAddress: null,
+    localPhone: null,
     mapUrl: null,
     lat: null,
     lng: null,
@@ -190,6 +195,51 @@ describe("Today View timezone & state logic", () => {
       expect(state.daysSinceReturn).toBe(2);
       expect(state.scheduledCount).toBe(1);
       expect(state.wishlistCount).toBe(1);
+    }
+  });
+
+  it("partitions today's span banners and Plan B items separately from single-day main items", () => {
+    const items = [
+      makeItem({
+        id: "hotel_span",
+        tripDayId: "day_1",
+        spanEndDayId: "day_3",
+        category: "lodging",
+        title: "東京文華東方酒店",
+        sortOrder: 0,
+      }),
+      makeItem({
+        id: "main_day2",
+        tripDayId: "day_2",
+        title: "渋谷展望台",
+        startTime: "10:00",
+        sortOrder: 0,
+      }),
+      makeItem({
+        id: "planb_day2",
+        tripDayId: "day_2",
+        isPlanB: true,
+        title: "雨備美術館",
+        sortOrder: 0,
+      }),
+    ];
+
+    // 2026-04-03 09:00 JST -> Day 2
+    const state = computeTodayViewState({
+      trip: baseTrip,
+      days: baseDays,
+      items,
+      now: new Date("2026-04-03T00:00:00Z"),
+    });
+
+    expect(state.phase).toBe("during");
+    if (state.phase === "during") {
+      expect(state.todayItems.map((i) => i.id)).toEqual(["main_day2"]);
+      expect(state.todayPlanBItems.map((i) => i.id)).toEqual(["planb_day2"]);
+      expect(state.todaySpanBanners).toHaveLength(1);
+      expect(state.todaySpanBanners[0]?.item.id).toBe("hotel_span");
+      expect(state.todaySpanBanners[0]?.position).toBe("middle");
+      expect(state.nextUpItem?.id).toBe("main_day2");
     }
   });
 });

@@ -129,3 +129,24 @@ export const TICKET_TYPE_META: Record<TicketTypeValue, TicketTypeMeta> = {
   },
   other: { label: "其他憑證", color: "#5C574F", cssVar: "var(--stamp-other)" },
 };
+
+export const BOOKING_STATUSES = [
+  "unbooked",
+  "booked",
+  "waitlist",
+  "cancelled",
+] as const;
+
+export type BookingStatusValue = (typeof BOOKING_STATUSES)[number];
+
+export interface BookingStatusMeta {
+  readonly label: string;
+  readonly cssVar: string;
+}
+
+export const BOOKING_STATUS_META: Record<BookingStatusValue, BookingStatusMeta> = {
+  unbooked: { label: "未訂", cssVar: "var(--stamp-other)" },
+  booked: { label: "已預約", cssVar: "var(--stamp-lodging)" },
+  waitlist: { label: "候補", cssVar: "var(--stamp-attraction)" },
+  cancelled: { label: "已取消", cssVar: "var(--stamp-food)" },
+};

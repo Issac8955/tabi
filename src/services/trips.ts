@@ -1,4 +1,4 @@
-import { asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   itineraryItems,
@@ -332,12 +332,28 @@ export async function updateTrip(
         .map((day) => day.id);
 
       if (excessDayIds.length > 0) {
+        // Clear span_end_day_id referencing removed days before moving items or deleting trip_days.
+        await tx
+          .update(itineraryItems)
+          .set({
+            spanEndDayId: null,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(itineraryItems.tripId, tripId),
+              inArray(itineraryItems.spanEndDayId, excessDayIds),
+            ),
+          );
+
         // Move scheduled items on removed days to wishlist before deleting trip_days (ON DELETE restrict).
         const movedItems = await tx
           .update(itineraryItems)
           .set({
             tripDayId: null,
             status: "wishlist",
+            isPlanB: false,
+            spanEndDayId: null,
             updatedAt: new Date(),
           })
           .where(inArray(itineraryItems.tripDayId, excessDayIds))

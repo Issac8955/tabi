@@ -1,4 +1,5 @@
-import type { TripRole } from "@/db/schema";
+import { BOOKING_STATUS_VALUES, type BookingStatus, type TripRole } from "@/db/schema";
+import { isValidLocalPhone } from "@/lib/itinerary-ops";
 import { isSafeHttpUrl } from "@/lib/maps";
 import type { ItineraryItemRecord } from "@/services/itinerary";
 import type { TicketDetail } from "@/services/tickets";
@@ -90,18 +91,33 @@ export function sanitizeItineraryItemRecord(
 ): ItineraryItemRecord {
   const safeMapUrl =
     raw.mapUrl && isSafeHttpUrl(raw.mapUrl) ? raw.mapUrl : null;
+  const safeBookingStatus: BookingStatus = BOOKING_STATUS_VALUES.includes(
+    raw.bookingStatus as BookingStatus,
+  )
+    ? (raw.bookingStatus as BookingStatus)
+    : "unbooked";
+  const safeLocalPhone =
+    typeof raw.localPhone === "string" && isValidLocalPhone(raw.localPhone)
+      ? raw.localPhone.trim()
+      : null;
+
   return {
     id: String(raw.id),
     tripId: String(raw.tripId),
     tripDayId: raw.tripDayId ?? null,
+    spanEndDayId: raw.spanEndDayId ?? null,
     status: raw.status,
+    bookingStatus: safeBookingStatus,
+    isPlanB: Boolean(raw.isPlanB),
     category: raw.category,
     title: String(raw.title),
     startTime: raw.startTime ?? null,
     endTime: raw.endTime ?? null,
     locationName: raw.locationName ?? null,
     address: raw.address ?? null,
+    localName: raw.localName ?? null,
     localAddress: raw.localAddress ?? null,
+    localPhone: safeLocalPhone,
     mapUrl: safeMapUrl,
     lat: typeof raw.lat === "number" && Number.isFinite(raw.lat) ? raw.lat : null,
     lng: typeof raw.lng === "number" && Number.isFinite(raw.lng) ? raw.lng : null,

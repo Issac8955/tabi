@@ -5,6 +5,7 @@ import type { DraggableAttributes } from "@dnd-kit/core";
 import type { SyntheticListenerMap } from "@dnd-kit/core/dist/hooks/utilities";
 import {
   ArrowDown,
+  ArrowDownLeft,
   ArrowUp,
   BookmarkPlus,
   CalendarPlus,
@@ -16,6 +17,7 @@ import {
   ThumbsUp,
   Trash2,
 } from "lucide-react";
+import { BookingStatusStamp } from "@/components/itinerary/booking-status-stamp";
 import { CategoryStamp } from "@/components/itinerary/category-stamp";
 import { LocalAddressDialog } from "@/components/itinerary/local-address-dialog";
 import { Button } from "@/components/ui/button";
@@ -50,6 +52,7 @@ interface ItineraryStubCardProps {
   onDelete: (item: ItineraryItemWithVotes) => void;
   onReorder: (itemId: string, direction: "up" | "down") => void;
   onMoveToWishlist: (item: ItineraryItemWithVotes) => void;
+  onDemoteToPlanB?: (item: ItineraryItemWithVotes) => void;
   onScheduleToDay: (item: ItineraryItemWithVotes, tripDayId: string) => void;
   onToggleVote: (itemId: string) => void;
 }
@@ -72,6 +75,7 @@ export function ItineraryStubCard({
   onDelete,
   onReorder,
   onMoveToWishlist,
+  onDemoteToPlanB,
   onScheduleToDay,
   onToggleVote,
 }: ItineraryStubCardProps) {
@@ -88,13 +92,8 @@ export function ItineraryStubCard({
 
   const hasPinnedCoords = isValidCoordinates(item.lat, item.lng);
 
-  const hasAddressCard = Boolean(
-    item.localAddress?.trim() ||
-      item.address?.trim() ||
-      item.locationName?.trim(),
-  );
-
   const displayLocation =
+    item.localName?.trim() ||
     item.locationName?.trim() ||
     item.address?.trim() ||
     item.localAddress?.trim() ||
@@ -142,6 +141,7 @@ export function ItineraryStubCard({
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <CategoryStamp category={item.category} />
+                <BookingStatusStamp status={item.bookingStatus} />
                 {hasPinnedCoords ? (
                   <span
                     style={{
@@ -154,7 +154,13 @@ export function ItineraryStubCard({
                     已定位
                   </span>
                 ) : null}
-                <h3 className="break-words text-sm font-semibold text-foreground sm:text-base">
+                <h3
+                  className={cn(
+                    "break-words text-sm font-semibold text-foreground sm:text-base",
+                    item.bookingStatus === "cancelled" &&
+                      "line-through text-muted-foreground",
+                  )}
+                >
                   {item.title}
                 </h3>
               </div>
@@ -255,33 +261,47 @@ export function ItineraryStubCard({
               </Button>
             ) : null}
 
-            {hasAddressCard ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setShowLocalAddress(true)}
-                className="h-7 bg-card px-2.5 text-xs"
-              >
-                <Maximize2 className="h-3 w-3" aria-hidden="true" />
-                <span>出示當地地址</span>
-              </Button>
-            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setShowLocalAddress(true)}
+              className="h-7 bg-card px-2.5 text-xs"
+            >
+              <Maximize2 className="h-3 w-3" aria-hidden="true" />
+              <span>出示當地地址</span>
+            </Button>
 
             {canEdit ? (
               <>
                 {item.status === "scheduled" ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={isBusy}
-                    onClick={() => onMoveToWishlist(item)}
-                    className="h-7 px-2 text-xs text-muted-foreground"
-                  >
-                    <BookmarkPlus className="h-3 w-3" aria-hidden="true" />
-                    <span>移至靈感</span>
-                  </Button>
+                  <>
+                    {!item.isPlanB && !item.spanEndDayId && onDemoteToPlanB ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={isBusy}
+                        onClick={() => onDemoteToPlanB(item)}
+                        className="h-7 px-2 text-xs text-muted-foreground"
+                      >
+                        <ArrowDownLeft className="h-3 w-3" aria-hidden="true" />
+                        <span>移入 Plan B</span>
+                      </Button>
+                    ) : null}
+
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={isBusy}
+                      onClick={() => onMoveToWishlist(item)}
+                      className="h-7 px-2 text-xs text-muted-foreground"
+                    >
+                      <BookmarkPlus className="h-3 w-3" aria-hidden="true" />
+                      <span>移至靈感</span>
+                    </Button>
+                  </>
                 ) : days.length > 0 ? (
                   <Select
                     disabled={isBusy}
@@ -336,9 +356,13 @@ export function ItineraryStubCard({
         onOpenChange={setShowLocalAddress}
         title={item.title}
         destination={destination}
+        localName={item.localName}
         localAddress={item.localAddress}
+        localPhone={item.localPhone}
         address={item.address}
         locationName={item.locationName}
+        lat={item.lat}
+        lng={item.lng}
       />
     </>
   );

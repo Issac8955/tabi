@@ -57,6 +57,13 @@ export const ticketVisibilityEnum = pgEnum("ticket_visibility", [
 
 export type TripRole = (typeof tripRoleEnum.enumValues)[number];
 export type ItineraryStatus = (typeof itineraryStatusEnum.enumValues)[number];
+export const BOOKING_STATUS_VALUES = [
+  "unbooked",
+  "booked",
+  "waitlist",
+  "cancelled",
+] as const;
+export type BookingStatus = (typeof BOOKING_STATUS_VALUES)[number];
 export type ItineraryCategory =
   (typeof itineraryCategoryEnum.enumValues)[number];
 export type ExpenseSplitMode = (typeof expenseSplitModeEnum.enumValues)[number];
@@ -243,14 +250,24 @@ export const itineraryItems = pgTable(
     tripDayId: text("trip_day_id").references(() => tripDays.id, {
       onDelete: "restrict",
     }),
+    spanEndDayId: text("span_end_day_id").references(() => tripDays.id, {
+      onDelete: "set null",
+    }),
     status: itineraryStatusEnum("status").notNull(),
+    bookingStatus: text("booking_status")
+      .$type<BookingStatus>()
+      .default("unbooked")
+      .notNull(),
+    isPlanB: boolean("is_plan_b").default(false).notNull(),
     category: itineraryCategoryEnum("category").default("other").notNull(),
     title: text("title").notNull(),
     startTime: text("start_time"),
     endTime: text("end_time"),
     locationName: text("location_name"),
     address: text("address"),
+    localName: text("local_name"),
     localAddress: text("local_address"),
+    localPhone: text("local_phone"),
     mapUrl: text("map_url"),
     lat: doublePrecision("lat"),
     lng: doublePrecision("lng"),
@@ -265,6 +282,14 @@ export const itineraryItems = pgTable(
   (table) => [
     index("itinerary_items_trip_idx").on(table.tripId),
     index("itinerary_items_day_idx").on(table.tripDayId),
+    index("itinerary_items_day_planb_sort_idx").on(
+      table.tripDayId,
+      table.isPlanB,
+      table.sortOrder,
+    ),
+    index("itinerary_items_span_end_day_idx")
+      .on(table.spanEndDayId)
+      .where(sql`${table.spanEndDayId} IS NOT NULL`),
     check(
       "itinerary_items_status_day_consistency",
       sql`((${table.status} = 'scheduled' AND ${table.tripDayId} IS NOT NULL) OR (${table.status} = 'wishlist' AND ${table.tripDayId} IS NULL))`,
@@ -272,6 +297,18 @@ export const itineraryItems = pgTable(
     check(
       "itinerary_items_map_url_protocol",
       sql`(${table.mapUrl} IS NULL OR ${table.mapUrl} ~* '^https?://')`,
+    ),
+    check(
+      "itinerary_items_booking_status_check",
+      sql`${table.bookingStatus} IN ('unbooked', 'booked', 'waitlist', 'cancelled')`,
+    ),
+    check(
+      "itinerary_items_span_end_day_check",
+      sql`(${table.spanEndDayId} IS NULL OR (${table.tripDayId} IS NOT NULL AND ${table.spanEndDayId} <> ${table.tripDayId}))`,
+    ),
+    check(
+      "itinerary_items_plan_b_consistency",
+      sql`NOT (${table.isPlanB} = true AND (${table.tripDayId} IS NULL OR ${table.spanEndDayId} IS NOT NULL))`,
     ),
   ],
 );

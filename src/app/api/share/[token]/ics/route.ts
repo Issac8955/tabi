@@ -38,21 +38,24 @@ export async function GET(request: Request, context: RouteContext) {
       timezone: data.trip.timezone,
       startDate: effectiveStartDate,
       includeNotes: false,
-      items: data.items.map((item, idx) => ({
-        uid: `public-d${item.dayNumber}-s${item.sortOrder}-${idx}`,
-        dayNumber: item.dayNumber,
-        title: item.title,
-        categoryLabel: CATEGORY_META[item.category].label,
-        startTime: item.startTime,
-        endTime: item.endTime,
-        locationName: item.locationName,
-        address: item.address,
-        localAddress: item.localAddress,
-        mapUrl: item.mapUrl,
-        lat: item.lat,
-        lng: item.lng,
-        notes: null,
-      })),
+      items: data.items
+        .filter((item) => !item.isPlanB)
+        .map((item, idx) => ({
+          uid: `public-d${item.dayNumber}-s${item.sortOrder}-${idx}`,
+          dayNumber: item.dayNumber,
+          spanEndDayNumber: item.spanEndDayNumber,
+          title: item.title,
+          categoryLabel: CATEGORY_META[item.category].label,
+          startTime: item.startTime,
+          endTime: item.endTime,
+          locationName: item.locationName,
+          address: item.address,
+          localAddress: item.localAddress,
+          mapUrl: item.mapUrl,
+          lat: item.lat,
+          lng: item.lng,
+          notes: null,
+        })),
     });
 
     return new Response(icsContent, {

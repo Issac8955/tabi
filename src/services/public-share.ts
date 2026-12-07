@@ -6,6 +6,7 @@ import {
   tripMembers,
   tripPublicShares,
   trips,
+  type BookingStatus,
   type ItineraryCategory,
 } from "@/db/schema";
 import { addDaysToIsoDate, calculateTripDayCount } from "@/lib/date";
@@ -14,6 +15,7 @@ import {
   hashInviteToken,
   isValidRawInviteTokenFormat,
 } from "@/lib/invite-token";
+import { isValidLocalPhone } from "@/lib/itinerary-ops";
 import { isSafeHttpUrl } from "@/lib/maps";
 import {
   buildDefaultCloneTitle,
@@ -38,13 +40,18 @@ export interface PublicSharedDay {
 
 export interface PublicSharedItem {
   dayNumber: number;
+  spanEndDayNumber: number | null;
+  bookingStatus: BookingStatus;
+  isPlanB: boolean;
   category: ItineraryCategory;
   title: string;
   startTime: string | null;
   endTime: string | null;
   locationName: string | null;
   address: string | null;
+  localName: string | null;
   localAddress: string | null;
+  localPhone: string | null;
   mapUrl: string | null;
   lat: number | null;
   lng: number | null;
@@ -238,13 +245,18 @@ async function loadActiveShareAndTemplate(
     tx
       .select({
         tripDayId: itineraryItems.tripDayId,
+        spanEndDayId: itineraryItems.spanEndDayId,
+        bookingStatus: itineraryItems.bookingStatus,
+        isPlanB: itineraryItems.isPlanB,
         category: itineraryItems.category,
         title: itineraryItems.title,
         startTime: itineraryItems.startTime,
         endTime: itineraryItems.endTime,
         locationName: itineraryItems.locationName,
         address: itineraryItems.address,
+        localName: itineraryItems.localName,
         localAddress: itineraryItems.localAddress,
+        localPhone: itineraryItems.localPhone,
         mapUrl: itineraryItems.mapUrl,
         lat: itineraryItems.lat,
         lng: itineraryItems.lng,
@@ -285,16 +297,31 @@ export async function getPublicSharedTripByToken(
     if (!item.tripDayId) continue;
     const dayNumber = dayNumberById.get(item.tripDayId);
     if (dayNumber === undefined) continue;
+    const spanEndDayNumber = item.spanEndDayId
+      ? (dayNumberById.get(item.spanEndDayId) ?? null)
+      : null;
+    const validPhone =
+      item.localPhone && isValidLocalPhone(item.localPhone)
+        ? item.localPhone
+        : null;
 
     publicItems.push({
       dayNumber,
+      spanEndDayNumber:
+        spanEndDayNumber && spanEndDayNumber > dayNumber
+          ? spanEndDayNumber
+          : null,
+      bookingStatus: item.bookingStatus,
+      isPlanB: item.isPlanB,
       category: item.category,
       title: item.title,
       startTime: item.startTime,
       endTime: item.endTime,
       locationName: item.locationName,
       address: item.address,
+      localName: item.localName,
       localAddress: item.localAddress,
+      localPhone: validPhone,
       mapUrl: item.mapUrl && isSafeHttpUrl(item.mapUrl) ? item.mapUrl : null,
       lat: item.lat,
       lng: item.lng,
@@ -408,17 +435,35 @@ export async function clonePublicSharedTrip(
         const targetDayId = newDayIdByNumber.get(dayNumber);
         if (!targetDayId) return null;
 
+        let targetSpanEndDayId: string | null = null;
+        if (item.spanEndDayId) {
+          const endDayNumber = sourceDayNumberById.get(item.spanEndDayId);
+          if (endDayNumber !== undefined && endDayNumber > dayNumber) {
+            targetSpanEndDayId = newDayIdByNumber.get(endDayNumber) ?? null;
+          }
+        }
+
+        const isPlanB = targetSpanEndDayId ? false : Boolean(item.isPlanB);
+
         return {
           tripId: createdTrip.id,
           tripDayId: targetDayId,
+          spanEndDayId: targetSpanEndDayId,
           status: "scheduled" as const,
+          bookingStatus: item.bookingStatus,
+          isPlanB,
           category: item.category,
           title: item.title,
           startTime: item.startTime,
           endTime: item.endTime,
           locationName: item.locationName,
           address: item.address,
+          localName: item.localName,
           localAddress: item.localAddress,
+          localPhone:
+            item.localPhone && isValidLocalPhone(item.localPhone)
+              ? item.localPhone
+              : null,
           mapUrl:
             item.mapUrl && isSafeHttpUrl(item.mapUrl) ? item.mapUrl : null,
           lat: item.lat,

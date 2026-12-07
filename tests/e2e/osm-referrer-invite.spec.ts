@@ -18,7 +18,7 @@ async function interceptAndRecordOsmTiles(page: Page): Promise<{
   const tileRequests: CapturedTileRequest[] = [];
   const deprecatedSubdomainUrls: string[] = [];
 
-  await page.route("https://*.tile.openstreetmap.org/**", async (route) => {
+  await page.route("**/*.tile.openstreetmap.org/**", async (route) => {
     deprecatedSubdomainUrls.push(route.request().url());
     await route.fulfill({
       status: 200,
@@ -27,7 +27,7 @@ async function interceptAndRecordOsmTiles(page: Page): Promise<{
     });
   });
 
-  await page.route("https://tile.openstreetmap.org/**", async (route) => {
+  await page.route("**/tile.openstreetmap.org/**", async (route) => {
     const headers = route.request().headers();
     tileRequests.push({
       url: route.request().url(),
@@ -116,6 +116,7 @@ test.describe("OpenStreetMap tile Referrer-Policy regression after /invite and /
     await pageB.getByRole("button", { name: /路線地圖/ }).click();
     const mapCanvasB = pageB.getByTestId("leaflet-route-canvas");
     await expect(mapCanvasB).toBeVisible();
+    await pageB.waitForSelector(".leaflet-container");
 
     await expect
       .poll(() => captureB.tileRequests.length, { timeout: 10_000 })
@@ -183,6 +184,7 @@ test.describe("OpenStreetMap tile Referrer-Policy regression after /invite and /
 
     await pageC.getByRole("button", { name: /路線地圖/ }).click();
     await expect(pageC.getByTestId("leaflet-route-canvas")).toBeVisible();
+    await pageC.waitForSelector(".leaflet-container");
 
     await expect
       .poll(() => captureC.tileRequests.length, { timeout: 10_000 })

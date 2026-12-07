@@ -66,7 +66,7 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
               </h1>
             </div>
 
-            <div className="shrink-0 rounded-sm border border-border bg-white px-3 py-2 text-left sm:text-right">
+            <div className="shrink-0 rounded-sm border border-border bg-surface px-3 py-2 text-left sm:text-right">
               <p className="font-mono text-[11px] text-muted-foreground uppercase tracking-wider">
                 DURATION
               </p>
@@ -91,7 +91,7 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
 
         <div className="boarding-perforation" />
 
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-white px-6 py-3 font-mono text-xs text-muted-foreground tabular-nums">
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-surface px-6 py-3 font-mono text-xs text-muted-foreground tabular-nums">
           <span>
             已排程 {scheduledCount} 項 · 靈感清單 {wishlistCount} 項
           </span>

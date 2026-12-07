@@ -15,6 +15,43 @@ function attachErrorCollector(page: Page): string[] {
   return errors;
 }
 
+const WHITE_COLOR_VALUES = new Set(["rgb(255, 255, 255)", "oklch(1 0 0)"]);
+const SCANNER_INK_VALUES = new Set(["rgb(17, 17, 17)"]);
+
+async function assertNoPureWhiteSurfacesInMain(
+  page: Page,
+  route: string,
+): Promise<void> {
+  const whiteHits = await page.evaluate(() => {
+    const main = document.querySelector("main");
+    if (!main) {
+      return [];
+    }
+
+    const hits: string[] = [];
+    const nodes = main.querySelectorAll<HTMLElement>("*");
+    for (const el of nodes) {
+      if (el.closest(".scanner-safe")) {
+        continue;
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) {
+        continue;
+      }
+      const bg = window.getComputedStyle(el).backgroundColor;
+      if (bg === "rgb(255, 255, 255)" || bg === "oklch(1 0 0)") {
+        hits.push(`${el.tagName.toLowerCase()}.${el.className} -> ${bg}`);
+      }
+    }
+    return hits.slice(0, 5);
+  });
+
+  expect(
+    whiteHits,
+    `Unexpected pure white surfaces in dark mode on ${route}`,
+  ).toEqual([]);
+}
+
 test.describe("Night Flight dark mode, scanner-safe surface & print fallback", () => {
   test.beforeEach(async () => {
     await truncateAllE2eTables();
@@ -118,8 +155,8 @@ test.describe("Night Flight dark mode, scanner-safe surface & print fallback", (
       const cs = window.getComputedStyle(el);
       return { backgroundColor: cs.backgroundColor, color: cs.color };
     });
-    expect(localAddressStyle.backgroundColor).toBe("rgb(255, 255, 255)");
-    expect(localAddressStyle.color).toBe("rgb(17, 17, 17)");
+    expect(WHITE_COLOR_VALUES.has(localAddressStyle.backgroundColor)).toBe(true);
+    expect(SCANNER_INK_VALUES.has(localAddressStyle.color)).toBe(true);
     await page.getByRole("button", { name: "關閉當地地址卡" }).click();
     await expect(localAddressSafe).toBeHidden();
 
@@ -141,10 +178,23 @@ test.describe("Night Flight dark mode, scanner-safe surface & print fallback", (
       const cs = window.getComputedStyle(el);
       return { backgroundColor: cs.backgroundColor, color: cs.color };
     });
-    expect(ticketSafeStyle.backgroundColor).toBe("rgb(255, 255, 255)");
-    expect(ticketSafeStyle.color).toBe("rgb(17, 17, 17)");
+    expect(WHITE_COLOR_VALUES.has(ticketSafeStyle.backgroundColor)).toBe(true);
+    expect(SCANNER_INK_VALUES.has(ticketSafeStyle.color)).toBe(true);
     await page.getByRole("button", { name: "關閉票證出示卡" }).click();
     await expect(ticketSafe).toBeHidden();
+
+    // Verify all authenticated trip routes in dark mode have zero zebra white surfaces
+    for (const darkRoute of [
+      `/trips/${tripId}`,
+      `/trips/${tripId}/today`,
+      `/trips/${tripId}/expenses`,
+      `/trips/${tripId}/tickets`,
+      `/trips/${tripId}/settings`,
+    ]) {
+      await page.goto(darkRoute);
+      await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+      await assertNoPureWhiteSurfacesInMain(page, darkRoute);
+    }
 
     // 4. Print media override in dark mode forces light paper white background
     await page.goto(`/trips/${tripId}/print`);
@@ -153,7 +203,7 @@ test.describe("Night Flight dark mode, scanner-safe surface & print fallback", (
     const printBodyBg = await page.evaluate(
       () => window.getComputedStyle(document.body).backgroundColor,
     );
-    expect(printBodyBg).toBe("rgb(255, 255, 255)");
+    expect(WHITE_COLOR_VALUES.has(printBodyBg)).toBe(true);
     await page.emulateMedia({ media: "screen" });
 
     // Enable public sharing for /share/[token] test

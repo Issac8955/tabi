@@ -1,4 +1,8 @@
 import { calculateTripDayCount } from "@/lib/date";
+import {
+  computeSpanBannersByDayId,
+  type SpanBannerEntry,
+} from "@/lib/itinerary-ops";
 import type { ItineraryItemRecord } from "@/services/itinerary";
 import type { TripDayRecord, TripRecord } from "@/services/trips";
 
@@ -10,6 +14,8 @@ export type TodayViewState =
       daysUntilDeparture: number;
       dayOne: TripDayRecord | null;
       dayOneItems: ItineraryItemRecord[];
+      dayOnePlanBItems: ItineraryItemRecord[];
+      dayOneSpanBanners: Array<SpanBannerEntry<ItineraryItemRecord>>;
     }
   | {
       phase: "during";
@@ -18,6 +24,8 @@ export type TodayViewState =
       currentDayNumber: number;
       currentDay: TripDayRecord | null;
       todayItems: ItineraryItemRecord[];
+      todayPlanBItems: ItineraryItemRecord[];
+      todaySpanBanners: Array<SpanBannerEntry<ItineraryItemRecord>>;
       nextUpItem: ItineraryItemRecord | null;
     }
   | {
@@ -29,6 +37,8 @@ export type TodayViewState =
       wishlistCount: number;
       days: TripDayRecord[];
       itemsByDayId: Record<string, ItineraryItemRecord[]>;
+      planBByDayId: Record<string, ItineraryItemRecord[]>;
+      spanBannersByDayId: Record<string, Array<SpanBannerEntry<ItineraryItemRecord>>>;
     };
 
 export function getZonedDateAndTime(
@@ -109,24 +119,47 @@ export function computeTodayViewState(params: {
   );
 
   const itemsByDayId: Record<string, ItineraryItemRecord[]> = {};
+  const planBByDayId: Record<string, ItineraryItemRecord[]> = {};
   let scheduledCount = 0;
   let wishlistCount = 0;
 
   for (const item of items) {
     if (item.status === "scheduled" && item.tripDayId) {
-      scheduledCount += 1;
-      const bucket = itemsByDayId[item.tripDayId] ?? [];
-      bucket.push(item);
-      itemsByDayId[item.tripDayId] = bucket;
+      if (item.isPlanB) {
+        const planBBucket = planBByDayId[item.tripDayId] ?? [];
+        planBBucket.push(item);
+        planBByDayId[item.tripDayId] = planBBucket;
+      } else if (!item.spanEndDayId) {
+        scheduledCount += 1;
+        const bucket = itemsByDayId[item.tripDayId] ?? [];
+        bucket.push(item);
+        itemsByDayId[item.tripDayId] = bucket;
+      } else {
+        scheduledCount += 1;
+      }
     } else {
       wishlistCount += 1;
     }
   }
 
+  const spanBannerMap = computeSpanBannersByDayId(days, items);
+  const spanBannersByDayId: Record<
+    string,
+    Array<SpanBannerEntry<ItineraryItemRecord>>
+  > = {};
+  for (const [dayId, list] of spanBannerMap.entries()) {
+    spanBannersByDayId[dayId] = list;
+  }
+
   if (todayDate < trip.startDate) {
-    const daysUntilDeparture = calculateTripDayCount(todayDate, trip.startDate) - 1;
+    const daysUntilDeparture =
+      calculateTripDayCount(todayDate, trip.startDate) - 1;
     const dayOne = days.find((day) => day.dayNumber === 1) ?? null;
     const dayOneItems = dayOne ? (itemsByDayId[dayOne.id] ?? []) : [];
+    const dayOnePlanBItems = dayOne ? (planBByDayId[dayOne.id] ?? []) : [];
+    const dayOneSpanBanners = dayOne
+      ? (spanBannersByDayId[dayOne.id] ?? [])
+      : [];
 
     return {
       phase: "before",
@@ -135,6 +168,8 @@ export function computeTodayViewState(params: {
       daysUntilDeparture,
       dayOne,
       dayOneItems,
+      dayOnePlanBItems,
+      dayOneSpanBanners,
     };
   }
 
@@ -150,6 +185,8 @@ export function computeTodayViewState(params: {
       wishlistCount,
       days,
       itemsByDayId,
+      planBByDayId,
+      spanBannersByDayId,
     };
   }
 
@@ -157,6 +194,12 @@ export function computeTodayViewState(params: {
   const currentDay =
     days.find((day) => day.dayNumber === currentDayNumber) ?? null;
   const todayItems = currentDay ? (itemsByDayId[currentDay.id] ?? []) : [];
+  const todayPlanBItems = currentDay
+    ? (planBByDayId[currentDay.id] ?? [])
+    : [];
+  const todaySpanBanners = currentDay
+    ? (spanBannersByDayId[currentDay.id] ?? [])
+    : [];
 
   return {
     phase: "during",
@@ -165,6 +208,8 @@ export function computeTodayViewState(params: {
     currentDayNumber,
     currentDay,
     todayItems,
+    todayPlanBItems,
+    todaySpanBanners,
     nextUpItem: selectNextUpItem(todayItems, currentTime),
   };
 }

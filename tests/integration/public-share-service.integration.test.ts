@@ -182,13 +182,18 @@ describe("Public Share & Template Clone service invariants (integration)", () =>
     expect(publicTrip.items).toHaveLength(1);
     expect(publicTrip.items[0]).toEqual({
       dayNumber: 1,
+      spanEndDayNumber: null,
+      bookingStatus: "unbooked",
+      isPlanB: false,
       category: "attraction",
       title: "淺草寺雷門",
       startTime: "09:30",
       endTime: "11:00",
       locationName: "淺草寺",
       address: null,
+      localName: null,
       localAddress: "東京都台東区浅草2-3-1",
+      localPhone: null,
       mapUrl: "https://maps.google.com/?q=Senso-ji",
       lat: 35.714765,
       lng: 139.796655,

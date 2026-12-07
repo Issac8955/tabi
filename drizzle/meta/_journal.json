@@ -43,6 +43,13 @@
       "when": 1796447519851,
       "tag": "0005_abandoned_reaper",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796653916408,
+      "tag": "0006_m2_itinerary_ops_and_indexes",
+      "breakpoints": true
     }
   ]
 }

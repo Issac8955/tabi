@@ -9,13 +9,17 @@ import {
   Maximize2,
   PlaneTakeoff,
 } from "lucide-react";
+import { BookingStatusStamp } from "@/components/itinerary/booking-status-stamp";
 import { CategoryStamp } from "@/components/itinerary/category-stamp";
 import { LocalAddressDialog } from "@/components/itinerary/local-address-dialog";
+import { PlanBDrawer } from "@/components/itinerary/plan-b-drawer";
+import { SpanBannerStrip } from "@/components/itinerary/span-banner-strip";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { addDaysToIsoDate } from "@/lib/date";
 import { buildGoogleMapsUrl } from "@/lib/maps";
 import type { TodayViewState } from "@/lib/today-view";
+import { cn } from "@/lib/utils";
 import type { ItineraryItemRecord } from "@/services/itinerary";
 import type { TripRecord } from "@/services/trips";
 
@@ -38,15 +42,12 @@ function ReadOnlyStubRow({
     localAddress: item.localAddress,
     address: item.address,
     locationName: item.locationName,
+    lat: item.lat,
+    lng: item.lng,
   });
 
-  const hasAddress = Boolean(
-    item.localAddress?.trim() ||
-      item.address?.trim() ||
-      item.locationName?.trim(),
-  );
-
   const displayLocation =
+    item.localName?.trim() ||
     item.locationName?.trim() ||
     item.address?.trim() ||
     item.localAddress?.trim() ||
@@ -71,7 +72,14 @@ function ReadOnlyStubRow({
       <div className="min-w-0 flex-1 space-y-2 border-l border-dashed border-border p-3 sm:p-4">
         <div className="flex flex-wrap items-center gap-2">
           <CategoryStamp category={item.category} />
-          <h3 className="break-words text-sm font-semibold text-foreground">
+          <BookingStatusStamp status={item.bookingStatus} />
+          <h3
+            className={cn(
+              "break-words text-sm font-semibold text-foreground",
+              item.bookingStatus === "cancelled" &&
+                "line-through text-muted-foreground",
+            )}
+          >
             {item.title}
           </h3>
         </div>
@@ -89,36 +97,32 @@ function ReadOnlyStubRow({
           </p>
         ) : null}
 
-        {mapsHref || hasAddress ? (
-          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-            {mapsHref ? (
-              <Button
-                asChild
-                variant="outline"
-                size="sm"
-                className="h-7 bg-card px-2.5 text-xs"
-              >
-                <a href={mapsHref} target="_blank" rel="noopener noreferrer">
-                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                  <span>導航</span>
-                </a>
-              </Button>
-            ) : null}
+        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          {mapsHref ? (
+            <Button
+              asChild
+              variant="outline"
+              size="sm"
+              className="h-7 bg-card px-2.5 text-xs"
+            >
+              <a href={mapsHref} target="_blank" rel="noopener noreferrer">
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                <span>導航</span>
+              </a>
+            </Button>
+          ) : null}
 
-            {hasAddress ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => onShowAddress(item)}
-                className="h-7 bg-card px-2.5 text-xs"
-              >
-                <Maximize2 className="h-3 w-3" aria-hidden="true" />
-                <span>出示當地地址</span>
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => onShowAddress(item)}
+            className="h-7 bg-card px-2.5 text-xs"
+          >
+            <Maximize2 className="h-3 w-3" aria-hidden="true" />
+            <span>出示當地地址</span>
+          </Button>
+        </div>
       </div>
     </article>
   );
@@ -139,6 +143,14 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
   const selectedArchiveItems =
     state.phase === "after" && selectedArchiveDay
       ? (state.itemsByDayId[selectedArchiveDay.id] ?? [])
+      : [];
+  const selectedArchivePlanBItems =
+    state.phase === "after" && selectedArchiveDay
+      ? (state.planBByDayId[selectedArchiveDay.id] ?? [])
+      : [];
+  const selectedArchiveSpanBanners =
+    state.phase === "after" && selectedArchiveDay
+      ? (state.spanBannersByDayId[selectedArchiveDay.id] ?? [])
       : [];
 
   return (
@@ -190,6 +202,11 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
               ) : null}
             </div>
 
+            <SpanBannerStrip
+              banners={state.dayOneSpanBanners}
+              destination={trip.destination}
+            />
+
             {state.dayOneItems.length === 0 ? (
               <div className="rounded-md border border-dashed border-border bg-card px-4 py-6 text-center text-xs text-muted-foreground">
                 Day 1 尚未安排項目，返回行程本即可新增。
@@ -206,6 +223,13 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
                 ))}
               </div>
             )}
+
+            <PlanBDrawer
+              dayNumber={1}
+              destination={trip.destination}
+              planBItems={state.dayOnePlanBItems}
+              defaultOpen={false}
+            />
           </section>
         </div>
       ) : null}
@@ -231,6 +255,7 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <CategoryStamp category={state.nextUpItem.category} />
+                    <BookingStatusStamp status={state.nextUpItem.bookingStatus} />
                     {state.nextUpItem.startTime ? (
                       <span className="font-mono text-xs font-semibold text-foreground tabular-nums">
                         {state.nextUpItem.startTime}
@@ -261,6 +286,8 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
                       localAddress: state.nextUpItem.localAddress,
                       address: state.nextUpItem.address,
                       locationName: state.nextUpItem.locationName,
+                      lat: state.nextUpItem.lat,
+                      lng: state.nextUpItem.lng,
                     });
                     return nextMapHref ? (
                       <Button asChild size="sm">
@@ -276,20 +303,16 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
                     ) : null;
                   })()}
 
-                  {state.nextUpItem.localAddress ||
-                  state.nextUpItem.address ||
-                  state.nextUpItem.locationName ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setAddressTarget(state.nextUpItem)}
-                      className="bg-card"
-                    >
-                      <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>出示當地地址</span>
-                    </Button>
-                  ) : null}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setAddressTarget(state.nextUpItem)}
+                    className="bg-card"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>出示當地地址</span>
+                  </Button>
                 </div>
               </div>
             ) : (
@@ -313,6 +336,11 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
               ) : null}
             </div>
 
+            <SpanBannerStrip
+              banners={state.todaySpanBanners}
+              destination={trip.destination}
+            />
+
             {state.todayItems.length === 0 ? (
               <div className="rounded-md border border-dashed border-border bg-card px-4 py-6 text-center text-xs text-muted-foreground">
                 今日尚未安排行程項目。
@@ -329,6 +357,13 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
                 ))}
               </div>
             )}
+
+            <PlanBDrawer
+              dayNumber={state.currentDayNumber}
+              destination={trip.destination}
+              planBItems={state.todayPlanBItems}
+              defaultOpen={false}
+            />
           </section>
         </div>
       ) : null}
@@ -397,6 +432,11 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
                     : ""}
                 </p>
 
+                <SpanBannerStrip
+                  banners={selectedArchiveSpanBanners}
+                  destination={trip.destination}
+                />
+
                 {selectedArchiveItems.length === 0 ? (
                   <div className="rounded-md border border-dashed border-border bg-card px-4 py-5 text-center text-xs text-muted-foreground">
                     當日無行程紀錄。
@@ -411,6 +451,13 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
                     />
                   ))
                 )}
+
+                <PlanBDrawer
+                  dayNumber={selectedArchiveDay.dayNumber}
+                  destination={trip.destination}
+                  planBItems={selectedArchivePlanBItems}
+                  defaultOpen={false}
+                />
               </div>
             ) : null}
           </section>
@@ -426,9 +473,13 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
         }}
         title={addressTarget?.title ?? ""}
         destination={trip.destination}
+        localName={addressTarget?.localName ?? null}
         localAddress={addressTarget?.localAddress ?? null}
+        localPhone={addressTarget?.localPhone ?? null}
         address={addressTarget?.address ?? null}
         locationName={addressTarget?.locationName ?? null}
+        lat={addressTarget?.lat ?? null}
+        lng={addressTarget?.lng ?? null}
       />
     </>
   );

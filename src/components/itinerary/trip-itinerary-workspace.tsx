@@ -21,25 +21,43 @@ import {
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import { ArrowUpDown, Lightbulb, List, Map as MapIcon, Plus } from "lucide-react";
+import {
+  ArrowLeftRight,
+  ArrowUpDown,
+  Copy,
+  Lightbulb,
+  List,
+  Map as MapIcon,
+  Plus,
+} from "lucide-react";
 import { toast } from "sonner";
 import {
   deleteItineraryItemAction,
+  demoteToPlanBItemAction,
   moveItineraryItemAction,
+  promotePlanBItemAction,
   reorderItineraryItemAction,
+  swapWithPlanBItemAction,
   toggleWishlistVoteAction,
   updateItineraryItemAction,
 } from "@/actions/itinerary";
 import { CategoryStamp } from "@/components/itinerary/category-stamp";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { DayHeaderEditor } from "@/components/itinerary/day-header-editor";
+import {
+  DayOpsDialog,
+  type DayOpsMode,
+} from "@/components/itinerary/day-ops-dialog";
 import { DroppableContainer } from "@/components/itinerary/droppable-container";
 import { ItineraryItemDialog } from "@/components/itinerary/itinerary-item-dialog";
+import { PlanBDrawer } from "@/components/itinerary/plan-b-drawer";
 import { SortableStubCard } from "@/components/itinerary/sortable-stub-card";
+import { SpanBannerStrip } from "@/components/itinerary/span-banner-strip";
 import { TripRouteMapPanel } from "@/components/itinerary/trip-route-map-panel";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { addDaysToIsoDate } from "@/lib/date";
+import { computeSpanBannersByDayId } from "@/lib/itinerary-ops";
 import { isValidCoordinates } from "@/lib/maps";
 import { getInitialCenterForTimezone } from "@/lib/route-map";
 import { cn } from "@/lib/utils";
@@ -62,8 +80,13 @@ const WISHLIST_CONTAINER_ID = "wishlist";
 function getContainerId(item: {
   status: string;
   tripDayId: string | null;
+  isPlanB?: boolean;
+  spanEndDayId?: string | null;
 }): string {
-  return item.status === "scheduled" && item.tripDayId
+  return item.status === "scheduled" &&
+    item.tripDayId &&
+    !item.isPlanB &&
+    !item.spanEndDayId
     ? item.tripDayId
     : WISHLIST_CONTAINER_ID;
 }
@@ -87,9 +110,19 @@ export function TripItineraryWorkspace({
   const [defaultTripDayId, setDefaultTripDayId] = useState<string | null>(
     days[0]?.id ?? null,
   );
+  const [defaultIsPlanB, setDefaultIsPlanB] = useState(false);
   const [editingItem, setEditingItem] = useState<ItineraryItemWithVotes | null>(
     null,
   );
+  const [dayOpsState, setDayOpsState] = useState<{
+    open: boolean;
+    mode: DayOpsMode;
+    sourceDay: TripDayRecord | null;
+  }>({
+    open: false,
+    mode: "swap",
+    sourceDay: null,
+  });
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
 
@@ -111,25 +144,43 @@ export function TripItineraryWorkspace({
 
   const dayIdSet = useMemo(() => new Set(days.map((d) => d.id)), [days]);
 
-  const { scheduledByDayId, rawWishlistItems } = useMemo(() => {
+  const {
+    scheduledByDayId,
+    planBByDayId,
+    spanBannersByDayId,
+    rawWishlistItems,
+  } = useMemo(() => {
     const byDay = new Map<string, ItineraryItemWithVotes[]>();
+    const planB = new Map<string, ItineraryItemWithVotes[]>();
     const wishlist: ItineraryItemWithVotes[] = [];
 
     for (const day of days) {
       byDay.set(day.id, []);
+      planB.set(day.id, []);
     }
 
     for (const item of itemsState) {
       if (item.status === "scheduled" && item.tripDayId) {
-        const list = byDay.get(item.tripDayId) ?? [];
-        list.push(item);
-        byDay.set(item.tripDayId, list);
+        if (item.isPlanB) {
+          const list = planB.get(item.tripDayId) ?? [];
+          list.push(item);
+          planB.set(item.tripDayId, list);
+        } else if (!item.spanEndDayId) {
+          const list = byDay.get(item.tripDayId) ?? [];
+          list.push(item);
+          byDay.set(item.tripDayId, list);
+        }
       } else {
         wishlist.push(item);
       }
     }
 
-    return { scheduledByDayId: byDay, rawWishlistItems: wishlist };
+    return {
+      scheduledByDayId: byDay,
+      planBByDayId: planB,
+      spanBannersByDayId: computeSpanBannersByDayId(days, itemsState),
+      rawWishlistItems: wishlist,
+    };
   }, [days, itemsState]);
 
   const displayedWishlistItems = useMemo(
@@ -147,6 +198,7 @@ export function TripItineraryWorkspace({
       itemsState.filter(
         (item) =>
           item.status === "scheduled" &&
+          !item.isPlanB &&
           isValidCoordinates(item.lat, item.lng),
       ).length,
     [itemsState],
@@ -340,13 +392,14 @@ export function TripItineraryWorkspace({
     setItemsState(items);
   }
 
-  function openCreateForDay(tripDayId: string | null) {
+  function openCreateForDay(tripDayId: string | null, asPlanB: boolean = false) {
     if (!effectiveCanEdit) {
       toast.error("目前為離線模式，無法新增行程項目。");
       return;
     }
     setEditingItem(null);
     setDefaultTripDayId(tripDayId);
+    setDefaultIsPlanB(asPlanB);
     setDialogOpen(true);
   }
 
@@ -357,7 +410,85 @@ export function TripItineraryWorkspace({
     }
     setEditingItem(item);
     setDefaultTripDayId(item.tripDayId);
+    setDefaultIsPlanB(Boolean(item.isPlanB));
     setDialogOpen(true);
+  }
+
+  function openDayOps(mode: DayOpsMode, sourceDay: TripDayRecord) {
+    if (!effectiveCanEdit) {
+      toast.error("目前為離線模式，無法執行天數調整。");
+      return;
+    }
+    setDayOpsState({ open: true, mode, sourceDay });
+  }
+
+  async function handlePromotePlanB(item: ItineraryItemWithVotes) {
+    if (!effectiveCanEdit) {
+      return;
+    }
+    setBusyItemId(item.id);
+    try {
+      const result = await promotePlanBItemAction(trip.id, item.id);
+      if (!result.ok) {
+        toast.error(result.message);
+        return;
+      }
+      toast.success(`已將「${item.title}」轉正至主時間軸`);
+      router.refresh();
+    } catch {
+      toast.error("轉正備案時發生異常，請稍後再試。");
+    } finally {
+      setBusyItemId(null);
+    }
+  }
+
+  async function handleDemoteToPlanB(item: ItineraryItemWithVotes) {
+    if (!effectiveCanEdit) {
+      return;
+    }
+    setBusyItemId(item.id);
+    try {
+      const result = await demoteToPlanBItemAction(trip.id, item.id);
+      if (!result.ok) {
+        toast.error(result.message);
+        return;
+      }
+      toast.success(`已將「${item.title}」移入當日 Plan B 備案`);
+      router.refresh();
+    } catch {
+      toast.error("移入 Plan B 時發生異常，請稍後再試。");
+    } finally {
+      setBusyItemId(null);
+    }
+  }
+
+  async function handleSwapWithMain(
+    planBItem: ItineraryItemWithVotes,
+    mainItemId: string,
+  ) {
+    if (!effectiveCanEdit) {
+      return;
+    }
+    setBusyItemId(planBItem.id);
+    try {
+      const result = await swapWithPlanBItemAction(
+        trip.id,
+        planBItem.id,
+        mainItemId,
+      );
+      if (!result.ok) {
+        toast.error(result.message);
+        return;
+      }
+      toast.success(
+        `已互換：「${result.data.promotedItem.title}」轉正，「${result.data.demotedItem.title}」保留於 Plan B`,
+      );
+      router.refresh();
+    } catch {
+      toast.error("互換 Plan B 時發生異常，請稍後再試。");
+    } finally {
+      setBusyItemId(null);
+    }
   }
 
   async function handleReorder(itemId: string, direction: "up" | "down") {
@@ -410,14 +541,19 @@ export function TripItineraryWorkspace({
     try {
       const result = await updateItineraryItemAction(trip.id, item.id, {
         tripDayId: null,
+        spanEndDayId: null,
         status: "wishlist",
+        bookingStatus: item.bookingStatus,
+        isPlanB: false,
         category: item.category,
         title: item.title,
         startTime: item.startTime,
         endTime: item.endTime,
         locationName: item.locationName,
         address: item.address,
+        localName: item.localName,
         localAddress: item.localAddress,
+        localPhone: item.localPhone,
         mapUrl: item.mapUrl,
         lat: item.lat,
         lng: item.lng,
@@ -447,14 +583,19 @@ export function TripItineraryWorkspace({
     try {
       const result = await updateItineraryItemAction(trip.id, item.id, {
         tripDayId,
+        spanEndDayId: null,
         status: "scheduled",
+        bookingStatus: item.bookingStatus,
+        isPlanB: false,
         category: item.category,
         title: item.title,
         startTime: item.startTime,
         endTime: item.endTime,
         locationName: item.locationName,
         address: item.address,
+        localName: item.localName,
         localAddress: item.localAddress,
+        localPhone: item.localPhone,
         mapUrl: item.mapUrl,
         lat: item.lat,
         lng: item.lng,
@@ -668,6 +809,8 @@ export function TripItineraryWorkspace({
               <div className="space-y-5">
                 {days.map((day) => {
                   const dayItems = scheduledByDayId.get(day.id) ?? [];
+                  const dayPlanBItems = planBByDayId.get(day.id) ?? [];
+                  const daySpanBanners = spanBannersByDayId.get(day.id) ?? [];
                   const calendarDate = addDaysToIsoDate(
                     trip.startDate,
                     day.dayNumber - 1,
@@ -677,6 +820,7 @@ export function TripItineraryWorkspace({
                     <section
                       key={day.id}
                       id={`day-${day.dayNumber}`}
+                      data-testid={`day-section-${day.dayNumber}`}
                       className="space-y-2.5"
                     >
                       <Card className="overflow-hidden border-border bg-card">
@@ -691,17 +835,52 @@ export function TripItineraryWorkspace({
                           </div>
 
                           {canEdit ? (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              disabled={!isOnline}
-                              onClick={() => openCreateForDay(day.id)}
-                              className="h-7 bg-surface px-2.5 text-xs"
-                            >
-                              <Plus className="h-3 w-3" aria-hidden="true" />
-                              <span>加到此日</span>
-                            </Button>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {days.length > 1 ? (
+                                <>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={!isOnline}
+                                    onClick={() => openDayOps("swap", day)}
+                                    className="h-7 bg-surface px-2 text-xs"
+                                  >
+                                    <ArrowLeftRight
+                                      className="h-3 w-3"
+                                      aria-hidden="true"
+                                    />
+                                    <span>對調</span>
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={!isOnline}
+                                    onClick={() => openDayOps("copy", day)}
+                                    className="h-7 bg-surface px-2 text-xs"
+                                  >
+                                    <Copy
+                                      className="h-3 w-3"
+                                      aria-hidden="true"
+                                    />
+                                    <span>複製</span>
+                                  </Button>
+                                </>
+                              ) : null}
+
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={!isOnline}
+                                onClick={() => openCreateForDay(day.id)}
+                                className="h-7 bg-surface px-2.5 text-xs"
+                              >
+                                <Plus className="h-3 w-3" aria-hidden="true" />
+                                <span>加到此日</span>
+                              </Button>
+                            </div>
                           ) : null}
                         </div>
 
@@ -714,6 +893,15 @@ export function TripItineraryWorkspace({
                           />
                         </div>
                       </Card>
+
+                      <SpanBannerStrip
+                        banners={daySpanBanners}
+                        destination={trip.destination}
+                        canEdit={effectiveCanEdit}
+                        isBusy={Boolean(busyItemId)}
+                        onEdit={openEdit}
+                        onDelete={handleDelete}
+                      />
 
                       <DroppableContainer containerId={day.id}>
                         <SortableContext
@@ -745,6 +933,7 @@ export function TripItineraryWorkspace({
                                   onDelete={handleDelete}
                                   onReorder={handleReorder}
                                   onMoveToWishlist={handleMoveToWishlist}
+                                  onDemoteToPlanB={handleDemoteToPlanB}
                                   onScheduleToDay={handleScheduleToDay}
                                   onToggleVote={handleToggleVote}
                                 />
@@ -753,6 +942,25 @@ export function TripItineraryWorkspace({
                           )}
                         </SortableContext>
                       </DroppableContainer>
+
+                      <PlanBDrawer
+                        dayNumber={day.dayNumber}
+                        destination={trip.destination}
+                        planBItems={dayPlanBItems}
+                        mainSwapCandidates={dayItems.map((item) => ({
+                          id: item.id,
+                          title: item.title,
+                          startTime: item.startTime,
+                          category: item.category,
+                        }))}
+                        canEdit={effectiveCanEdit}
+                        busyItemId={busyItemId}
+                        onAddPlanB={() => openCreateForDay(day.id, true)}
+                        onPromote={handlePromotePlanB}
+                        onSwapWithMain={handleSwapWithMain}
+                        onEdit={openEdit}
+                        onDelete={handleDelete}
+                      />
                     </section>
                   );
                 })}
@@ -868,9 +1076,23 @@ export function TripItineraryWorkspace({
         tripStartDate={trip.startDate}
         days={days}
         defaultTripDayId={defaultTripDayId}
+        defaultIsPlanB={defaultIsPlanB}
         defaultMapCenter={defaultMapCenter}
         editingItem={editingItem}
         onSaved={() => router.refresh()}
+      />
+
+      <DayOpsDialog
+        open={dayOpsState.open}
+        mode={dayOpsState.mode}
+        onOpenChange={(open) =>
+          setDayOpsState((prev) => ({ ...prev, open }))
+        }
+        tripId={trip.id}
+        tripStartDate={trip.startDate}
+        days={days}
+        sourceDay={dayOpsState.sourceDay}
+        onCompleted={() => router.refresh()}
       />
     </>
   );

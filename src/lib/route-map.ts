@@ -123,7 +123,7 @@ export function buildDayRoutes(
   }
 
   for (const item of items) {
-    if (item.status === "scheduled" && item.tripDayId) {
+    if (item.status === "scheduled" && item.tripDayId && !item.isPlanB) {
       const list = scheduledByDayId.get(item.tripDayId);
       if (list) {
         list.push(item);

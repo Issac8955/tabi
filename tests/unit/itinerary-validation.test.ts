@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  copyTripDaySchema,
   createItineraryItemSchema,
   moveItineraryItemSchema,
+  planBSwapRequestSchema,
   reorderItineraryItemSchema,
   reorderOrMoveItineraryItemSchema,
+  swapTripDaysSchema,
   updateItineraryItemSchema,
   updateTripDaySchema,
 } from "@/lib/validations/itinerary";
@@ -277,5 +280,105 @@ describe("itinerary Zod validation schemas", () => {
         targetIndex: 0,
       }).success,
     ).toBe(true);
+  });
+
+  it("validates M2 bookingStatus, localName/localPhone anti-injection, span, and Plan B invariants", () => {
+    // Valid multi-day overnight hotel/sleeper train with endTime < startTime
+    const validOvernight = createItineraryItemSchema.safeParse({
+      tripDayId: "day_1",
+      spanEndDayId: "day_3",
+      status: "scheduled",
+      bookingStatus: "booked",
+      isPlanB: false,
+      category: "lodging",
+      title: "箱根溫泉旅館",
+      startTime: "15:00",
+      endTime: "11:00",
+      localName: "強羅花壇",
+      localPhone: "+81 (0)460-82-3331",
+    });
+    expect(validOvernight.success).toBe(true);
+
+    // Reject phone injection attempts
+    for (const badPhone of ["+81-3-1234;99", "tel:+81123", "03-1234-ext5", "abc"]) {
+      const badPhoneRes = createItineraryItemSchema.safeParse({
+        tripDayId: "day_1",
+        status: "scheduled",
+        category: "food",
+        title: "測試電話",
+        localPhone: badPhone,
+      });
+      expect(badPhoneRes.success).toBe(false);
+    }
+
+    // Reject Plan B on wishlist
+    expect(
+      createItineraryItemSchema.safeParse({
+        tripDayId: null,
+        status: "wishlist",
+        isPlanB: true,
+        category: "attraction",
+        title: "靈感不可為 Plan B",
+      }).success,
+    ).toBe(false);
+
+    // Reject spanEndDayId on wishlist
+    expect(
+      createItineraryItemSchema.safeParse({
+        tripDayId: null,
+        spanEndDayId: "day_2",
+        status: "wishlist",
+        category: "lodging",
+        title: "靈感不可跨日",
+      }).success,
+    ).toBe(false);
+
+    // Reject Plan B + span combination
+    expect(
+      createItineraryItemSchema.safeParse({
+        tripDayId: "day_1",
+        spanEndDayId: "day_2",
+        status: "scheduled",
+        isPlanB: true,
+        category: "lodging",
+        title: "跨日不可為 Plan B",
+      }).success,
+    ).toBe(false);
+
+    // Reject spanEndDayId === tripDayId
+    expect(
+      createItineraryItemSchema.safeParse({
+        tripDayId: "day_1",
+        spanEndDayId: "day_1",
+        status: "scheduled",
+        category: "lodging",
+        title: "同日不可跨日",
+      }).success,
+    ).toBe(false);
+
+    // Day swap & copy schemas
+    expect(
+      swapTripDaysSchema.safeParse({ sourceDayId: "day_1", targetDayId: "day_1" }).success,
+    ).toBe(false);
+    expect(
+      swapTripDaysSchema.safeParse({ sourceDayId: "day_1", targetDayId: "day_2" }).success,
+    ).toBe(true);
+    expect(
+      copyTripDaySchema.safeParse({ sourceDayId: "day_1", targetDayId: "day_1" }).success,
+    ).toBe(false);
+    expect(
+      copyTripDaySchema.safeParse({ sourceDayId: "day_1", targetDayId: "day_2" }).success,
+    ).toBe(true);
+
+    // Plan B swap request schema
+    expect(
+      planBSwapRequestSchema.safeParse({ action: "promote" }).success,
+    ).toBe(true);
+    expect(
+      planBSwapRequestSchema.safeParse({ action: "swap", targetMainItemId: "main_1" }).success,
+    ).toBe(true);
+    expect(
+      planBSwapRequestSchema.safeParse({ action: "swap" }).success,
+    ).toBe(false);
   });
 });

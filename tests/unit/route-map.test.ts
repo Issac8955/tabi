@@ -33,13 +33,18 @@ function makeItem(
   return {
     tripId: "trip_1",
     tripDayId: "day_1",
+    spanEndDayId: null,
     status: "scheduled",
+    bookingStatus: "unbooked",
+    isPlanB: false,
     category: "attraction",
     startTime: null,
     endTime: null,
     locationName: null,
     address: null,
+    localName: null,
     localAddress: null,
+    localPhone: null,
     mapUrl: null,
     lat: null,
     lng: null,
@@ -218,5 +223,32 @@ describe("route-map pure helpers", () => {
       "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
     );
     expect(OSM_TILE_REFERRER_POLICY).toBe("strict-origin");
+  });
+
+  it("excludes Plan B items from day map routes and coordinate counts", () => {
+    const days = [makeDay("day_1", 1)];
+    const items = [
+      makeItem({
+        id: "main_1",
+        tripDayId: "day_1",
+        title: "淺草寺",
+        lat: 35.7148,
+        lng: 139.7967,
+        isPlanB: false,
+      }),
+      makeItem({
+        id: "planb_1",
+        tripDayId: "day_1",
+        title: "晴空塔（雨天備案）",
+        lat: 35.7101,
+        lng: 139.8107,
+        isPlanB: true,
+      }),
+    ];
+
+    const routes = buildDayRoutes(days, items, "2026-04-01");
+    expect(routes).toHaveLength(1);
+    expect(routes[0]?.pinnedStops.map((stop) => stop.item.id)).toEqual(["main_1"]);
+    expect(routes[0]?.unpinnedItems).toEqual([]);
   });
 });

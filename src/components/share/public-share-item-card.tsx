@@ -2,10 +2,12 @@
 
 import { useState } from "react";
 import { ExternalLink, MapPin, Maximize2 } from "lucide-react";
+import { BookingStatusStamp } from "@/components/itinerary/booking-status-stamp";
 import { CategoryStamp } from "@/components/itinerary/category-stamp";
 import { LocalAddressDialog } from "@/components/itinerary/local-address-dialog";
 import { Button } from "@/components/ui/button";
 import { buildGoogleMapsUrl } from "@/lib/maps";
+import { cn } from "@/lib/utils";
 import type { PublicSharedItem } from "@/services/public-share";
 
 interface PublicShareItemCardProps {
@@ -28,13 +30,8 @@ export function PublicShareItemCard({
     lng: item.lng,
   });
 
-  const hasAddressCard = Boolean(
-    item.localAddress?.trim() ||
-      item.address?.trim() ||
-      item.locationName?.trim(),
-  );
-
   const displayLocation =
+    item.localName?.trim() ||
     item.locationName?.trim() ||
     item.address?.trim() ||
     item.localAddress?.trim() ||
@@ -60,7 +57,14 @@ export function PublicShareItemCard({
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <CategoryStamp category={item.category} />
-              <h3 className="break-words text-sm font-semibold text-foreground sm:text-base">
+              <BookingStatusStamp status={item.bookingStatus} />
+              <h3
+                className={cn(
+                  "break-words text-sm font-semibold text-foreground sm:text-base",
+                  item.bookingStatus === "cancelled" &&
+                    "line-through text-muted-foreground",
+                )}
+              >
                 {item.title}
               </h3>
             </div>
@@ -82,36 +86,32 @@ export function PublicShareItemCard({
             ) : null}
           </div>
 
-          {mapsHref || hasAddressCard ? (
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              {mapsHref ? (
-                <Button
-                  asChild
-                  variant="outline"
-                  size="sm"
-                  className="h-7 bg-card px-2.5 text-xs"
-                >
-                  <a href={mapsHref} target="_blank" rel="noopener noreferrer">
-                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                    <span>導航</span>
-                  </a>
-                </Button>
-              ) : null}
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            {mapsHref ? (
+              <Button
+                asChild
+                variant="outline"
+                size="sm"
+                className="h-7 bg-card px-2.5 text-xs"
+              >
+                <a href={mapsHref} target="_blank" rel="noopener noreferrer">
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  <span>導航</span>
+                </a>
+              </Button>
+            ) : null}
 
-              {hasAddressCard ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setShowLocalAddress(true)}
-                  className="h-7 bg-card px-2.5 text-xs"
-                >
-                  <Maximize2 className="h-3 w-3" aria-hidden="true" />
-                  <span>出示當地地址</span>
-                </Button>
-              ) : null}
-            </div>
-          ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setShowLocalAddress(true)}
+              className="h-7 bg-card px-2.5 text-xs"
+            >
+              <Maximize2 className="h-3 w-3" aria-hidden="true" />
+              <span>出示當地地址</span>
+            </Button>
+          </div>
         </div>
       </article>
 
@@ -120,9 +120,13 @@ export function PublicShareItemCard({
         onOpenChange={setShowLocalAddress}
         title={item.title}
         destination={destination}
+        localName={item.localName}
         localAddress={item.localAddress}
+        localPhone={item.localPhone}
         address={item.address}
         locationName={item.locationName}
+        lat={item.lat}
+        lng={item.lng}
       />
     </>
   );

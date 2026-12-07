@@ -65,14 +65,19 @@ const sampleItem: ItineraryItemRecord = {
   id: "item_1",
   tripId: "trip_tokyo_1",
   tripDayId: "day_1",
+  spanEndDayId: null,
   status: "scheduled",
+  bookingStatus: "unbooked",
+  isPlanB: false,
   category: "flight",
   title: "CX504 抵達 NRT",
   startTime: "14:20",
   endTime: null,
   locationName: "成田國際機場第一航廈",
   address: "Narita Terminal 1",
+  localName: null,
   localAddress: "千葉県成田市三里塚御料牧場1-1",
+  localPhone: null,
   mapUrl: "https://maps.google.com/?q=Narita+Airport",
   lat: 35.772,
   lng: 140.3929,
@@ -293,5 +298,45 @@ describe("offline snapshot cache and user isolation", () => {
     expect(formatOfflineSyncTime("2026-04-01T08:05:00.000Z")).toMatch(
       /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/,
     );
+  });
+
+  it("preserves M2 operational fields and strips unsafe localPhone values during snapshot restore", async () => {
+    const storage = createMemoryStorage();
+    const store = createLocalStorageSnapshotStore(storage);
+
+    const richItem: ItineraryItemRecord = {
+      ...sampleItem,
+      bookingStatus: "booked",
+      isPlanB: true,
+      spanEndDayId: null,
+      localName: "成田空港第1ターミナル",
+      localPhone: "+81-476-34-8000",
+    };
+
+    const unsafePhoneItem = {
+      ...sampleItem,
+      id: "item_unsafe",
+      localPhone: "tel:+81;ext=99",
+    } as ItineraryItemRecord;
+
+    await saveTripItinerarySnapshot(
+      {
+        userId: "user_a",
+        trip: sampleTrip,
+        role: "owner",
+        days: [sampleDay],
+        items: [richItem, unsafePhoneItem],
+        syncedAt: "2026-04-01T01:00:00.000Z",
+      },
+      store,
+    );
+
+    const merged = await listActiveUserSnapshots(store);
+    const restored = merged.snapshots[0]?.items ?? [];
+    expect(restored[0]?.bookingStatus).toBe("booked");
+    expect(restored[0]?.isPlanB).toBe(true);
+    expect(restored[0]?.localName).toBe("成田空港第1ターミナル");
+    expect(restored[0]?.localPhone).toBe("+81-476-34-8000");
+    expect(restored[1]?.localPhone).toBeNull();
   });
 });

@@ -1,4 +1,5 @@
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { createId } from "@paralleldrive/cuid2";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/db";
 import {
   itineraryItems,
@@ -8,15 +9,19 @@ import {
   type TripRole,
 } from "@/db/schema";
 import {
+  copyTripDaySchema,
   createItineraryItemSchema,
   moveItineraryItemSchema,
   reorderItineraryItemSchema,
+  swapTripDaysSchema,
   updateItineraryItemSchema,
   updateTripDaySchema,
+  type CopyTripDayInput,
   type CreateItineraryItemInput,
   type MoveItineraryItemInput,
   type ParsedItineraryItemInput,
   type ReorderItineraryItemInput,
+  type SwapTripDaysInput,
   type UpdateItineraryItemInput,
   type UpdateTripDayInput,
 } from "@/lib/validations/itinerary";
@@ -41,7 +46,11 @@ export interface TripItineraryData {
 type DbExecutor = Pick<Database, "select" | "insert" | "update" | "delete">;
 
 function parseWithSchema<T>(
-  schema: { safeParse: (raw: unknown) => { success: true; data: T } | { success: false; error: { issues: Array<{ message?: string }> } } },
+  schema: {
+    safeParse: (raw: unknown) =>
+      | { success: true; data: T }
+      | { success: false; error: { issues: Array<{ message?: string }> } };
+  },
   rawInput: unknown,
   fallbackMessage: string,
 ): T {
@@ -73,6 +82,28 @@ async function assertTripDayOwned(
   return day;
 }
 
+async function validateSpanEndDay(
+  tx: DbExecutor,
+  tripId: string,
+  startDay: TripDayRecord | null,
+  spanEndDayId: string | null,
+): Promise<TripDayRecord | null> {
+  if (!spanEndDayId) {
+    return null;
+  }
+
+  if (!startDay) {
+    throw new AppError("VALIDATION_ERROR", "靈感清單項目不可設為跨日行程");
+  }
+
+  const endDay = await assertTripDayOwned(tx, tripId, spanEndDayId);
+  if (endDay.dayNumber <= startDay.dayNumber) {
+    throw new AppError("VALIDATION_ERROR", "跨日結束天數必須晚於開始天數");
+  }
+
+  return endDay;
+}
+
 async function getOwnedItemOrThrow(
   tx: DbExecutor,
   tripId: string,
@@ -95,16 +126,27 @@ async function listContainerItems(
   tx: DbExecutor,
   tripId: string,
   tripDayId: string | null,
+  isPlanB: boolean = false,
 ): Promise<ItineraryItemRecord[]> {
-  const dayFilter =
-    tripDayId === null
-      ? isNull(itineraryItems.tripDayId)
-      : eq(itineraryItems.tripDayId, tripDayId);
+  if (tripDayId === null) {
+    return tx
+      .select()
+      .from(itineraryItems)
+      .where(and(eq(itineraryItems.tripId, tripId), isNull(itineraryItems.tripDayId)))
+      .orderBy(asc(itineraryItems.sortOrder), asc(itineraryItems.createdAt));
+  }
 
   return tx
     .select()
     .from(itineraryItems)
-    .where(and(eq(itineraryItems.tripId, tripId), dayFilter))
+    .where(
+      and(
+        eq(itineraryItems.tripId, tripId),
+        eq(itineraryItems.tripDayId, tripDayId),
+        eq(itineraryItems.isPlanB, isPlanB),
+        isNull(itineraryItems.spanEndDayId),
+      ),
+    )
     .orderBy(asc(itineraryItems.sortOrder), asc(itineraryItems.createdAt));
 }
 
@@ -256,26 +298,38 @@ export async function createItineraryItem(
   const db = getDb();
 
   return db.transaction(async (tx) => {
-    if (input.tripDayId) {
-      await assertTripDayOwned(tx, tripId, input.tripDayId);
-    }
+    const startDay = input.tripDayId
+      ? await assertTripDayOwned(tx, tripId, input.tripDayId)
+      : null;
 
-    const siblings = await listContainerItems(tx, tripId, input.tripDayId);
-    const insertIndex = findChronologicalInsertIndex(siblings, input.startTime);
+    await validateSpanEndDay(tx, tripId, startDay, input.spanEndDayId);
+
+    const isSpanItem = input.spanEndDayId !== null;
+    const siblings = isSpanItem
+      ? []
+      : await listContainerItems(tx, tripId, input.tripDayId, input.isPlanB);
+    const insertIndex = isSpanItem
+      ? 0
+      : findChronologicalInsertIndex(siblings, input.startTime);
 
     const [created] = await tx
       .insert(itineraryItems)
       .values({
         tripId,
         tripDayId: input.tripDayId,
+        spanEndDayId: input.spanEndDayId,
         status: input.status,
+        bookingStatus: input.bookingStatus,
+        isPlanB: input.isPlanB,
         category: input.category,
         title: input.title,
         startTime: input.startTime,
         endTime: input.endTime,
         locationName: input.locationName,
         address: input.address,
+        localName: input.localName,
         localAddress: input.localAddress,
+        localPhone: input.localPhone,
         mapUrl: input.mapUrl,
         lat: input.lat,
         lng: input.lng,
@@ -288,9 +342,12 @@ export async function createItineraryItem(
       throw new AppError("INTERNAL_ERROR", "建立行程項目失敗");
     }
 
-    const reordered = [...siblings];
-    reordered.splice(insertIndex, 0, created);
-    await persistContainerOrder(tx, reordered);
+    if (!isSpanItem) {
+      const reordered = [...siblings];
+      reordered.splice(insertIndex, 0, created);
+      await persistContainerOrder(tx, reordered);
+    }
+
     await touchTripUpdatedAt(tx, tripId);
 
     return {
@@ -317,19 +374,25 @@ export async function updateItineraryItem(
   return db.transaction(async (tx) => {
     const existing = await getOwnedItemOrThrow(tx, tripId, itemId);
 
-    if (input.tripDayId) {
-      await assertTripDayOwned(tx, tripId, input.tripDayId);
-    }
+    const startDay = input.tripDayId
+      ? await assertTripDayOwned(tx, tripId, input.tripDayId)
+      : null;
 
-    const isContainerChanged = existing.tripDayId !== input.tripDayId;
-    let nextSortOrder = existing.sortOrder;
+    await validateSpanEndDay(tx, tripId, startDay, input.spanEndDayId);
 
-    if (isContainerChanged) {
-      const targetSiblings = await listContainerItems(
-        tx,
-        tripId,
-        input.tripDayId,
-      );
+    const wasSpanItem = existing.spanEndDayId !== null;
+    const isNowSpanItem = input.spanEndDayId !== null;
+    const isPartitionChanged =
+      existing.tripDayId !== input.tripDayId ||
+      existing.isPlanB !== input.isPlanB ||
+      wasSpanItem !== isNowSpanItem;
+
+    let nextSortOrder = isNowSpanItem ? 0 : existing.sortOrder;
+
+    if (isPartitionChanged && !isNowSpanItem) {
+      const targetSiblings = (
+        await listContainerItems(tx, tripId, input.tripDayId, input.isPlanB)
+      ).filter((item) => item.id !== existing.id);
       nextSortOrder = findChronologicalInsertIndex(
         targetSiblings,
         input.startTime,
@@ -340,14 +403,19 @@ export async function updateItineraryItem(
       .update(itineraryItems)
       .set({
         tripDayId: input.tripDayId,
+        spanEndDayId: input.spanEndDayId,
         status: input.status,
+        bookingStatus: input.bookingStatus,
+        isPlanB: input.isPlanB,
         category: input.category,
         title: input.title,
         startTime: input.startTime,
         endTime: input.endTime,
         locationName: input.locationName,
         address: input.address,
+        localName: input.localName,
         localAddress: input.localAddress,
+        localPhone: input.localPhone,
         mapUrl: input.mapUrl,
         lat: input.lat,
         lng: input.lng,
@@ -362,19 +430,24 @@ export async function updateItineraryItem(
       throw new AppError("NOT_FOUND", "找不到指定的行程項目");
     }
 
-    if (isContainerChanged) {
-      const oldSiblings = await listContainerItems(
-        tx,
-        tripId,
-        existing.tripDayId,
-      );
-      await persistContainerOrder(tx, oldSiblings);
+    if (isPartitionChanged) {
+      if (!wasSpanItem) {
+        const oldSiblings = await listContainerItems(
+          tx,
+          tripId,
+          existing.tripDayId,
+          existing.isPlanB,
+        );
+        await persistContainerOrder(tx, oldSiblings);
+      }
 
-      const newSiblings = (
-        await listContainerItems(tx, tripId, input.tripDayId)
-      ).filter((item) => item.id !== updated.id);
-      newSiblings.splice(nextSortOrder, 0, updated);
-      await persistContainerOrder(tx, newSiblings);
+      if (!isNowSpanItem) {
+        const newSiblings = (
+          await listContainerItems(tx, tripId, input.tripDayId, input.isPlanB)
+        ).filter((item) => item.id !== updated.id);
+        newSiblings.splice(nextSortOrder, 0, updated);
+        await persistContainerOrder(tx, newSiblings);
+      }
     }
 
     await touchTripUpdatedAt(tx, tripId);
@@ -403,8 +476,15 @@ export async function deleteItineraryItem(
         and(eq(itineraryItems.id, itemId), eq(itineraryItems.tripId, tripId)),
       );
 
-    const remaining = await listContainerItems(tx, tripId, existing.tripDayId);
-    await persistContainerOrder(tx, remaining);
+    if (existing.spanEndDayId === null) {
+      const remaining = await listContainerItems(
+        tx,
+        tripId,
+        existing.tripDayId,
+        existing.isPlanB,
+      );
+      await persistContainerOrder(tx, remaining);
+    }
     await touchTripUpdatedAt(tx, tripId);
 
     return { deletedItemId: itemId };
@@ -426,7 +506,16 @@ export async function reorderItineraryItem(
 
   return db.transaction(async (tx) => {
     const target = await getOwnedItemOrThrow(tx, tripId, input.itemId);
-    const siblings = await listContainerItems(tx, tripId, target.tripDayId);
+    if (target.spanEndDayId !== null) {
+      throw new AppError("VALIDATION_ERROR", "跨日項目不可調整單日排序");
+    }
+
+    const siblings = await listContainerItems(
+      tx,
+      tripId,
+      target.tripDayId,
+      target.isPlanB,
+    );
 
     const currentIndex = siblings.findIndex((item) => item.id === target.id);
     if (currentIndex === -1) {
@@ -470,6 +559,20 @@ export async function moveAndReorderItineraryItem(
   return db.transaction(async (tx) => {
     const existing = await getOwnedItemOrThrow(tx, tripId, input.itemId);
 
+    if (existing.spanEndDayId !== null) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        "跨日住宿／航班項目不可透過拖拉移動天數或移入靈感清單",
+      );
+    }
+
+    if (existing.isPlanB) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        "Plan B 備案請使用「轉正」或「與主行程互換」功能調整",
+      );
+    }
+
     if (input.targetTripDayId !== null) {
       await assertTripDayOwned(tx, tripId, input.targetTripDayId);
     }
@@ -479,7 +582,7 @@ export async function moveAndReorderItineraryItem(
     const targetStatus = targetDayId === null ? "wishlist" : "scheduled";
 
     if (sourceDayId === targetDayId) {
-      const siblings = await listContainerItems(tx, tripId, sourceDayId);
+      const siblings = await listContainerItems(tx, tripId, sourceDayId, false);
       const remaining = siblings.filter((item) => item.id !== existing.id);
       const insertIndex = Math.max(
         0,
@@ -493,6 +596,7 @@ export async function moveAndReorderItineraryItem(
         .set({
           tripDayId: targetDayId,
           status: targetStatus,
+          isPlanB: false,
           updatedAt: new Date(),
         })
         .where(
@@ -504,11 +608,16 @@ export async function moveAndReorderItineraryItem(
         throw new AppError("NOT_FOUND", "找不到指定的行程項目");
       }
 
-      const sourceSiblings = await listContainerItems(tx, tripId, sourceDayId);
+      const sourceSiblings = await listContainerItems(
+        tx,
+        tripId,
+        sourceDayId,
+        false,
+      );
       await persistContainerOrder(tx, sourceSiblings);
 
       const targetSiblings = (
-        await listContainerItems(tx, tripId, targetDayId)
+        await listContainerItems(tx, tripId, targetDayId, false)
       ).filter((item) => item.id !== moved.id);
       const insertIndex = Math.max(
         0,
@@ -525,6 +634,337 @@ export async function moveAndReorderItineraryItem(
       .from(itineraryItems)
       .where(eq(itineraryItems.tripId, tripId))
       .orderBy(asc(itineraryItems.sortOrder), asc(itineraryItems.createdAt));
+  });
+}
+
+export async function promotePlanBItem(
+  userId: string,
+  tripId: string,
+  itemId: string,
+): Promise<{ item: ItineraryItemRecord }> {
+  await requireTripRole(userId, tripId, ["owner", "editor"]);
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const existing = await getOwnedItemOrThrow(tx, tripId, itemId);
+    if (
+      existing.status !== "scheduled" ||
+      !existing.tripDayId ||
+      !existing.isPlanB ||
+      existing.spanEndDayId !== null
+    ) {
+      throw new AppError("VALIDATION_ERROR", "僅可將當日 Plan B 備案轉正為主行程");
+    }
+
+    const mainSiblings = await listContainerItems(
+      tx,
+      tripId,
+      existing.tripDayId,
+      false,
+    );
+    const nextSortOrder = mainSiblings.length;
+
+    const [promoted] = await tx
+      .update(itineraryItems)
+      .set({
+        isPlanB: false,
+        sortOrder: nextSortOrder,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(itineraryItems.id, existing.id), eq(itineraryItems.tripId, tripId)))
+      .returning();
+
+    if (!promoted) {
+      throw new AppError("NOT_FOUND", "找不到指定的行程項目");
+    }
+
+    const remainingPlanB = await listContainerItems(
+      tx,
+      tripId,
+      existing.tripDayId,
+      true,
+    );
+    await persistContainerOrder(tx, remainingPlanB);
+    await touchTripUpdatedAt(tx, tripId);
+
+    return { item: promoted };
+  });
+}
+
+export async function demoteToPlanBItem(
+  userId: string,
+  tripId: string,
+  itemId: string,
+): Promise<{ item: ItineraryItemRecord }> {
+  await requireTripRole(userId, tripId, ["owner", "editor"]);
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const existing = await getOwnedItemOrThrow(tx, tripId, itemId);
+    if (
+      existing.status !== "scheduled" ||
+      !existing.tripDayId ||
+      existing.isPlanB ||
+      existing.spanEndDayId !== null
+    ) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        "僅可將單日主行程項目移入當日 Plan B 備案池",
+      );
+    }
+
+    const planBSiblings = await listContainerItems(
+      tx,
+      tripId,
+      existing.tripDayId,
+      true,
+    );
+    const nextSortOrder = planBSiblings.length;
+
+    const [demoted] = await tx
+      .update(itineraryItems)
+      .set({
+        isPlanB: true,
+        sortOrder: nextSortOrder,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(itineraryItems.id, existing.id), eq(itineraryItems.tripId, tripId)))
+      .returning();
+
+    if (!demoted) {
+      throw new AppError("NOT_FOUND", "找不到指定的行程項目");
+    }
+
+    const remainingMain = await listContainerItems(
+      tx,
+      tripId,
+      existing.tripDayId,
+      false,
+    );
+    await persistContainerOrder(tx, remainingMain);
+    await touchTripUpdatedAt(tx, tripId);
+
+    return { item: demoted };
+  });
+}
+
+export async function swapWithPlanBItem(
+  userId: string,
+  tripId: string,
+  planBItemId: string,
+  mainItemId: string,
+): Promise<{
+  promotedItem: ItineraryItemRecord;
+  demotedItem: ItineraryItemRecord;
+}> {
+  await requireTripRole(userId, tripId, ["owner", "editor"]);
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const planBItem = await getOwnedItemOrThrow(tx, tripId, planBItemId);
+    const mainItem = await getOwnedItemOrThrow(tx, tripId, mainItemId);
+
+    if (planBItem.id === mainItem.id) {
+      throw new AppError("VALIDATION_ERROR", "不可與同一個行程項目互換");
+    }
+
+    if (
+      planBItem.status !== "scheduled" ||
+      !planBItem.tripDayId ||
+      !planBItem.isPlanB ||
+      planBItem.spanEndDayId !== null
+    ) {
+      throw new AppError("VALIDATION_ERROR", "來源項目必須為當日 Plan B 備案");
+    }
+
+    if (
+      mainItem.status !== "scheduled" ||
+      !mainItem.tripDayId ||
+      mainItem.isPlanB ||
+      mainItem.spanEndDayId !== null
+    ) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        "目標項目必須為同日主時間軸上的單日行程（跨日項目不可互換）",
+      );
+    }
+
+    if (planBItem.tripDayId !== mainItem.tripDayId) {
+      throw new AppError("VALIDATION_ERROR", "僅可與同一天的行程項目進行互換");
+    }
+
+    const now = new Date();
+
+    const [promotedItem] = await tx
+      .update(itineraryItems)
+      .set({
+        isPlanB: false,
+        sortOrder: mainItem.sortOrder,
+        updatedAt: now,
+      })
+      .where(and(eq(itineraryItems.id, planBItem.id), eq(itineraryItems.tripId, tripId)))
+      .returning();
+
+    const [demotedItem] = await tx
+      .update(itineraryItems)
+      .set({
+        isPlanB: true,
+        sortOrder: planBItem.sortOrder,
+        updatedAt: now,
+      })
+      .where(and(eq(itineraryItems.id, mainItem.id), eq(itineraryItems.tripId, tripId)))
+      .returning();
+
+    if (!promotedItem || !demotedItem) {
+      throw new AppError("INTERNAL_ERROR", "互換 Plan B 項目失敗");
+    }
+
+    await touchTripUpdatedAt(tx, tripId);
+
+    return { promotedItem, demotedItem };
+  });
+}
+
+export async function swapTripDays(
+  userId: string,
+  tripId: string,
+  rawInput: SwapTripDaysInput,
+): Promise<{ sourceDayId: string; targetDayId: string; movedCount: number }> {
+  await requireTripRole(userId, tripId, ["owner", "editor"]);
+  const input = parseWithSchema(
+    swapTripDaysSchema,
+    rawInput,
+    "整日對調參數無效",
+  );
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    await assertTripDayOwned(tx, tripId, input.sourceDayId);
+    await assertTripDayOwned(tx, tripId, input.targetDayId);
+
+    const now = new Date();
+    const swapped = await tx
+      .update(itineraryItems)
+      .set({
+        tripDayId: sql`CASE WHEN ${itineraryItems.tripDayId} = ${input.sourceDayId} THEN ${input.targetDayId} ELSE ${input.sourceDayId} END`,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(itineraryItems.tripId, tripId),
+          eq(itineraryItems.status, "scheduled"),
+          isNull(itineraryItems.spanEndDayId),
+          inArray(itineraryItems.tripDayId, [
+            input.sourceDayId,
+            input.targetDayId,
+          ]),
+        ),
+      )
+      .returning({ id: itineraryItems.id });
+
+    await touchTripUpdatedAt(tx, tripId);
+
+    return {
+      sourceDayId: input.sourceDayId,
+      targetDayId: input.targetDayId,
+      movedCount: swapped.length,
+    };
+  });
+}
+
+export async function copyTripDay(
+  userId: string,
+  tripId: string,
+  rawInput: CopyTripDayInput,
+): Promise<{
+  sourceDayId: string;
+  targetDayId: string;
+  copiedItems: ItineraryItemRecord[];
+}> {
+  await requireTripRole(userId, tripId, ["owner", "editor"]);
+  const input = parseWithSchema(
+    copyTripDaySchema,
+    rawInput,
+    "單日複製參數無效",
+  );
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    await assertTripDayOwned(tx, tripId, input.sourceDayId);
+    await assertTripDayOwned(tx, tripId, input.targetDayId);
+
+    const sourceSingleDayItems = await tx
+      .select()
+      .from(itineraryItems)
+      .where(
+        and(
+          eq(itineraryItems.tripId, tripId),
+          eq(itineraryItems.status, "scheduled"),
+          eq(itineraryItems.tripDayId, input.sourceDayId),
+          isNull(itineraryItems.spanEndDayId),
+        ),
+      )
+      .orderBy(
+        asc(itineraryItems.isPlanB),
+        asc(itineraryItems.sortOrder),
+        asc(itineraryItems.createdAt),
+      );
+
+    if (sourceSingleDayItems.length === 0) {
+      return {
+        sourceDayId: input.sourceDayId,
+        targetDayId: input.targetDayId,
+        copiedItems: [],
+      };
+    }
+
+    const [targetMainItems, targetPlanBItems] = await Promise.all([
+      listContainerItems(tx, tripId, input.targetDayId, false),
+      listContainerItems(tx, tripId, input.targetDayId, true),
+    ]);
+
+    let nextMainSortOrder = targetMainItems.length;
+    let nextPlanBSortOrder = targetPlanBItems.length;
+
+    const valuesToInsert = sourceSingleDayItems.map((item) => {
+      const sortOrder = item.isPlanB ? nextPlanBSortOrder++ : nextMainSortOrder++;
+      return {
+        id: createId(),
+        tripId,
+        tripDayId: input.targetDayId,
+        spanEndDayId: null,
+        status: "scheduled" as const,
+        bookingStatus: item.bookingStatus,
+        isPlanB: item.isPlanB,
+        category: item.category,
+        title: item.title,
+        startTime: item.startTime,
+        endTime: item.endTime,
+        locationName: item.locationName,
+        address: item.address,
+        localName: item.localName,
+        localAddress: item.localAddress,
+        localPhone: item.localPhone,
+        mapUrl: item.mapUrl,
+        lat: item.lat,
+        lng: item.lng,
+        sortOrder,
+        notes: item.notes,
+      };
+    });
+
+    const copiedItems = await tx
+      .insert(itineraryItems)
+      .values(valuesToInsert)
+      .returning();
+
+    await touchTripUpdatedAt(tx, tripId);
+
+    return {
+      sourceDayId: input.sourceDayId,
+      targetDayId: input.targetDayId,
+      copiedItems,
+    };
   });
 }
 

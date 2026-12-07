@@ -28,11 +28,15 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  BOOKING_STATUS_META,
+  BOOKING_STATUSES,
   CATEGORY_META,
   ITINERARY_CATEGORIES,
+  type BookingStatusValue,
   type ItineraryCategory,
 } from "@/lib/constants";
 import { addDaysToIsoDate } from "@/lib/date";
+import { isValidLocalPhone } from "@/lib/itinerary-ops";
 import {
   isValidCoordinates,
   parseCoordinatesFromGoogleMapsUrl,
@@ -63,6 +67,7 @@ interface ItineraryItemDialogProps {
   tripStartDate: string;
   days: TripDayRecord[];
   defaultTripDayId: string | null;
+  defaultIsPlanB?: boolean;
   defaultMapCenter?: { lat: number; lng: number; zoom: number };
   editingItem?: ItineraryItemRecord | null;
   onSaved: () => void;
@@ -70,13 +75,18 @@ interface ItineraryItemDialogProps {
 
 interface ItemFormState {
   assignment: string; // "wishlist" or tripDayId
+  spanEndDayId: string; // "single" or tripDayId
+  bookingStatus: BookingStatusValue;
+  isPlanB: boolean;
   category: ItineraryCategory;
   title: string;
   startTime: string;
   endTime: string;
   locationName: string;
   address: string;
+  localName: string;
   localAddress: string;
+  localPhone: string;
   mapUrl: string;
   lat: string;
   lng: string;
@@ -85,6 +95,7 @@ interface ItemFormState {
 
 function buildInitialState(
   defaultTripDayId: string | null,
+  defaultIsPlanB: boolean,
   editingItem?: ItineraryItemRecord | null,
 ): ItemFormState {
   if (editingItem) {
@@ -93,13 +104,18 @@ function buildInitialState(
         editingItem.status === "wishlist" || !editingItem.tripDayId
           ? "wishlist"
           : editingItem.tripDayId,
+      spanEndDayId: editingItem.spanEndDayId ?? "single",
+      bookingStatus: editingItem.bookingStatus ?? "unbooked",
+      isPlanB: Boolean(editingItem.isPlanB),
       category: editingItem.category,
       title: editingItem.title,
       startTime: editingItem.startTime ?? "",
       endTime: editingItem.endTime ?? "",
       locationName: editingItem.locationName ?? "",
       address: editingItem.address ?? "",
+      localName: editingItem.localName ?? "",
       localAddress: editingItem.localAddress ?? "",
+      localPhone: editingItem.localPhone ?? "",
       mapUrl: editingItem.mapUrl ?? "",
       lat: editingItem.lat !== null ? String(editingItem.lat) : "",
       lng: editingItem.lng !== null ? String(editingItem.lng) : "",
@@ -109,13 +125,18 @@ function buildInitialState(
 
   return {
     assignment: defaultTripDayId ?? "wishlist",
+    spanEndDayId: "single",
+    bookingStatus: "unbooked",
+    isPlanB: Boolean(defaultTripDayId && defaultIsPlanB),
     category: "attraction",
     title: "",
     startTime: "",
     endTime: "",
     locationName: "",
     address: "",
+    localName: "",
     localAddress: "",
+    localPhone: "",
     mapUrl: "",
     lat: "",
     lng: "",
@@ -130,12 +151,13 @@ export function ItineraryItemDialog({
   tripStartDate,
   days,
   defaultTripDayId,
+  defaultIsPlanB = false,
   defaultMapCenter = DEFAULT_MAP_CENTER,
   editingItem = null,
   onSaved,
 }: ItineraryItemDialogProps) {
   const [form, setForm] = useState<ItemFormState>(() =>
-    buildInitialState(defaultTripDayId, editingItem),
+    buildInitialState(defaultTripDayId, defaultIsPlanB, editingItem),
   );
   const [showMapPicker, setShowMapPicker] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -145,11 +167,25 @@ export function ItineraryItemDialog({
     if (open) {
       setErrorMessage(null);
       setShowMapPicker(false);
-      setForm(buildInitialState(defaultTripDayId, editingItem));
+      setForm(buildInitialState(defaultTripDayId, defaultIsPlanB, editingItem));
     }
-  }, [open, defaultTripDayId, editingItem]);
+  }, [open, defaultTripDayId, defaultIsPlanB, editingItem]);
 
   const isEdit = Boolean(editingItem);
+  const isWishlist = form.assignment === "wishlist";
+  const selectedStartDay = isWishlist
+    ? null
+    : (days.find((d) => d.id === form.assignment) ?? null);
+  const validSpanEndDays = selectedStartDay
+    ? days.filter((d) => d.dayNumber > selectedStartDay.dayNumber)
+    : [];
+  const effectiveSpanEndDayId =
+    !isWishlist &&
+    !form.isPlanB &&
+    form.spanEndDayId !== "single" &&
+    validSpanEndDays.some((d) => d.id === form.spanEndDayId)
+      ? form.spanEndDayId
+      : null;
 
   const trimmedLat = form.lat.trim();
   const trimmedLng = form.lng.trim();
@@ -203,19 +239,31 @@ export function ItineraryItemDialog({
       return;
     }
 
+    const trimmedPhone = form.localPhone.trim();
+    if (trimmedPhone.length > 0 && !isValidLocalPhone(trimmedPhone)) {
+      const msg = "當地電話僅允許數字、+、-、空白與括號（須含至少 3 位數字）";
+      setErrorMessage(msg);
+      toast.error(msg);
+      return;
+    }
+
     setIsSubmitting(true);
 
-    const isWishlist = form.assignment === "wishlist";
     const payload = {
       tripDayId: isWishlist ? null : form.assignment,
+      spanEndDayId: effectiveSpanEndDayId,
       status: isWishlist ? ("wishlist" as const) : ("scheduled" as const),
+      bookingStatus: form.bookingStatus,
+      isPlanB: !isWishlist && effectiveSpanEndDayId === null ? form.isPlanB : false,
       category: form.category,
       title: form.title,
       startTime: form.startTime || null,
       endTime: form.endTime || null,
       locationName: form.locationName || null,
       address: form.address || null,
+      localName: form.localName || null,
       localAddress: form.localAddress || null,
+      localPhone: trimmedPhone.length > 0 ? trimmedPhone : null,
       mapUrl: form.mapUrl || null,
       lat: trimmedLat.length > 0 ? Number(trimmedLat) : null,
       lng: trimmedLng.length > 0 ? Number(trimmedLng) : null,
@@ -293,7 +341,29 @@ export function ItineraryItemDialog({
               <Select
                 disabled={isSubmitting}
                 value={form.assignment}
-                onValueChange={(assignment) => setForm({ ...form, assignment })}
+                onValueChange={(assignment) => {
+                  const nextIsWishlist = assignment === "wishlist";
+                  const nextStartDay = nextIsWishlist
+                    ? null
+                    : (days.find((d) => d.id === assignment) ?? null);
+                  const nextSpanStillValid =
+                    !nextIsWishlist &&
+                    nextStartDay &&
+                    form.spanEndDayId !== "single" &&
+                    days.some(
+                      (d) =>
+                        d.id === form.spanEndDayId &&
+                        d.dayNumber > nextStartDay.dayNumber,
+                    );
+                  setForm({
+                    ...form,
+                    assignment,
+                    isPlanB: nextIsWishlist ? false : form.isPlanB,
+                    spanEndDayId: nextSpanStillValid
+                      ? form.spanEndDayId
+                      : "single",
+                  });
+                }}
               >
                 <SelectTrigger id="item-assignment">
                   <SelectValue />
@@ -315,6 +385,89 @@ export function ItineraryItemDialog({
               </Select>
             </div>
           </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="item-booking-status">預訂狀態印章</Label>
+              <Select
+                disabled={isSubmitting}
+                value={form.bookingStatus}
+                onValueChange={(value) =>
+                  setForm({
+                    ...form,
+                    bookingStatus: value as BookingStatusValue,
+                  })
+                }
+              >
+                <SelectTrigger id="item-booking-status">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {BOOKING_STATUSES.map((status) => (
+                    <SelectItem key={status} value={status}>
+                      {BOOKING_STATUS_META[status].label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {!isWishlist && validSpanEndDays.length > 0 ? (
+              <div className="space-y-1.5">
+                <Label htmlFor="item-span-end-day">跨日住宿／過夜航班</Label>
+                <Select
+                  disabled={isSubmitting || form.isPlanB}
+                  value={effectiveSpanEndDayId ?? "single"}
+                  onValueChange={(value) =>
+                    setForm({
+                      ...form,
+                      spanEndDayId: value,
+                      isPlanB: value !== "single" ? false : form.isPlanB,
+                    })
+                  }
+                >
+                  <SelectTrigger id="item-span-end-day">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="single">僅當日（單日行程）</SelectItem>
+                    {validSpanEndDays.map((day) => {
+                      const calDate = addDaysToIsoDate(
+                        tripStartDate,
+                        day.dayNumber - 1,
+                      );
+                      return (
+                        <SelectItem key={day.id} value={day.id}>
+                          跨日至 DAY {String(day.dayNumber).padStart(2, "0")}（
+                          {calDate}）
+                        </SelectItem>
+                      );
+                    })}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
+          </div>
+
+          {!isWishlist && effectiveSpanEndDayId === null ? (
+            <label className="flex items-center gap-2 rounded-sm border border-border bg-card px-3 py-2 text-xs text-foreground">
+              <input
+                id="item-is-plan-b"
+                type="checkbox"
+                checked={form.isPlanB}
+                disabled={isSubmitting}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    isPlanB: e.target.checked,
+                    spanEndDayId: e.target.checked ? "single" : form.spanEndDayId,
+                  })
+                }
+                className="h-3.5 w-3.5 rounded border-border accent-foreground"
+              />
+              <span>放入當日 Plan B 備案抽屜（不計入主路線與時間重疊）</span>
+            </label>
+          ) : null}
 
           <div className="space-y-1.5">
             <Label htmlFor="item-title">項目名稱</Label>
@@ -384,6 +537,44 @@ export function ItineraryItemDialog({
               value={form.address}
               onChange={(e) => setForm({ ...form, address: e.target.value })}
             />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="item-local-name">
+                當地語言名稱（問路全屏卡主標）
+              </Label>
+              <Input
+                id="item-local-name"
+                type="text"
+                placeholder="例如：浅草寺 雷門／ホテル名"
+                maxLength={120}
+                disabled={isSubmitting}
+                value={form.localName}
+                onChange={(e) =>
+                  setForm({ ...form, localName: e.target.value })
+                }
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="item-local-phone">
+                當地聯絡電話（可一鍵撥號）
+              </Label>
+              <Input
+                id="item-local-phone"
+                type="tel"
+                inputMode="tel"
+                placeholder="例如：+81-3-1234-5678"
+                maxLength={32}
+                disabled={isSubmitting}
+                className="font-mono tabular-nums"
+                value={form.localPhone}
+                onChange={(e) =>
+                  setForm({ ...form, localPhone: e.target.value })
+                }
+              />
+            </div>
           </div>
 
           <div className="space-y-1.5">

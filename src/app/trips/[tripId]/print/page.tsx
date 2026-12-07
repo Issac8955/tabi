@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, Calendar, Download, MapPin, Ticket } from "lucide-react";
+import { BookingStatusStamp } from "@/components/itinerary/booking-status-stamp";
 import { CategoryStamp } from "@/components/itinerary/category-stamp";
 import { PrintToolbarButton } from "@/components/itinerary/print-toolbar-button";
 import { ThemeSwitcher } from "@/components/theme/theme-switcher";
@@ -8,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { getServerSession } from "@/lib/auth-session";
 import { addDaysToIsoDate } from "@/lib/date";
+import { computeSpanBannersByDayId } from "@/lib/itinerary-ops";
 import { resolveSafeNextPath } from "@/lib/safe-redirect";
 import { AppError } from "@/services/errors";
 import { getTripItinerary, type ItineraryItemWithVotes } from "@/services/itinerary";
@@ -38,22 +40,31 @@ export default async function TripPrintPage({ params }: TripPrintPageProps) {
 
   const { trip, days, items } = data;
   const itemsByDayId = new Map<string, ItineraryItemWithVotes[]>();
+  const planBByDayId = new Map<string, ItineraryItemWithVotes[]>();
   for (const day of days) {
     itemsByDayId.set(day.id, []);
+    planBByDayId.set(day.id, []);
   }
   for (const item of items) {
     if (item.status === "scheduled" && item.tripDayId) {
-      const list = itemsByDayId.get(item.tripDayId);
-      if (list) {
-        list.push(item);
+      if (item.isPlanB) {
+        const list = planBByDayId.get(item.tripDayId);
+        if (list) {
+          list.push(item);
+        }
+      } else if (!item.spanEndDayId) {
+        const list = itemsByDayId.get(item.tripDayId);
+        if (list) {
+          list.push(item);
+        }
       }
     }
   }
 
-  const scheduledCount = Array.from(itemsByDayId.values()).reduce(
-    (sum, list) => sum + list.length,
-    0,
-  );
+  const spanBannersByDayId = computeSpanBannersByDayId(days, items);
+  const scheduledCount = items.filter(
+    (item) => item.status === "scheduled" && !item.isPlanB,
+  ).length;
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-4xl space-y-6 px-4 py-8 print:max-w-none print:px-0 print:py-0">
@@ -115,6 +126,8 @@ export default async function TripPrintPage({ params }: TripPrintPageProps) {
       <div className="space-y-5">
         {days.map((day) => {
           const dayItems = itemsByDayId.get(day.id) ?? [];
+          const dayPlanBItems = planBByDayId.get(day.id) ?? [];
+          const daySpanBanners = spanBannersByDayId.get(day.id) ?? [];
           const calendarDate = addDaysToIsoDate(
             trip.startDate,
             day.dayNumber - 1,
@@ -146,6 +159,33 @@ export default async function TripPrintPage({ params }: TripPrintPageProps) {
                   </p>
                 ) : null}
 
+                {daySpanBanners.length > 0 ? (
+                  <div className="space-y-1 border-b border-dashed border-border bg-card/50 px-4 py-2 print:bg-white">
+                    {daySpanBanners.map((banner) => (
+                      <div
+                        key={`${banner.item.id}-${banner.position}`}
+                        className="flex flex-wrap items-center gap-2 text-xs"
+                      >
+                        <span className="rounded-sm border border-border px-1.5 py-0.5 font-mono text-[10px] font-semibold">
+                          {banner.positionLabel} · D
+                          {String(banner.startDayNumber).padStart(2, "0")}→D
+                          {String(banner.endDayNumber).padStart(2, "0")}
+                        </span>
+                        <CategoryStamp category={banner.item.category} />
+                        <BookingStatusStamp status={banner.item.bookingStatus} />
+                        <span className="font-semibold text-foreground">
+                          {banner.item.title}
+                        </span>
+                        {banner.item.localAddress ? (
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            （{banner.item.localAddress}）
+                          </span>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
                 {dayItems.length === 0 ? (
                   <p className="px-4 py-3 text-xs text-muted-foreground">
                     此日尚未安排行程項目。
@@ -154,6 +194,7 @@ export default async function TripPrintPage({ params }: TripPrintPageProps) {
                   <div className="divide-y divide-dashed divide-border">
                     {dayItems.map((item) => {
                       const displayLocation =
+                        item.localName?.trim() ||
                         item.locationName?.trim() ||
                         item.address?.trim() ||
                         null;
@@ -177,6 +218,7 @@ export default async function TripPrintPage({ params }: TripPrintPageProps) {
                           <div className="min-w-0 flex-1 space-y-1 border-l border-dashed border-border pl-3">
                             <div className="flex flex-wrap items-center gap-2">
                               <CategoryStamp category={item.category} />
+                              <BookingStatusStamp status={item.bookingStatus} />
                               <span className="text-sm font-semibold text-foreground">
                                 {item.title}
                               </span>
@@ -194,6 +236,12 @@ export default async function TripPrintPage({ params }: TripPrintPageProps) {
                               </p>
                             ) : null}
 
+                            {item.localPhone ? (
+                              <p className="font-mono text-xs text-muted-foreground tabular-nums">
+                                電話：{item.localPhone}
+                              </p>
+                            ) : null}
+
                             {item.notes ? (
                               <p className="text-xs leading-relaxed text-muted-foreground">
                                 備註：{item.notes}
@@ -205,6 +253,33 @@ export default async function TripPrintPage({ params }: TripPrintPageProps) {
                     })}
                   </div>
                 )}
+
+                {dayPlanBItems.length > 0 ? (
+                  <div className="border-t border-dashed border-border bg-card/40 px-4 py-2.5 print:bg-white">
+                    <p className="mb-1.5 font-mono text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+                      PLAN B 備案（{dayPlanBItems.length}）
+                    </p>
+                    <div className="space-y-1">
+                      {dayPlanBItems.map((planB) => (
+                        <div
+                          key={planB.id}
+                          className="flex flex-wrap items-center gap-2 text-xs"
+                        >
+                          <CategoryStamp category={planB.category} />
+                          <BookingStatusStamp status={planB.bookingStatus} />
+                          <span className="font-medium text-foreground">
+                            {planB.title}
+                          </span>
+                          {planB.localAddress ? (
+                            <span className="font-mono text-[11px] text-muted-foreground">
+                              · {planB.localAddress}
+                            </span>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
               </div>
             </section>
           );

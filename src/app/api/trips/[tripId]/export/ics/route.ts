@@ -30,12 +30,22 @@ export async function GET(request: Request, context: RouteContext) {
     );
 
     const scheduledItems = data.items
-      .filter((item) => item.status === "scheduled" && item.tripDayId)
+      .filter(
+        (item) =>
+          item.status === "scheduled" && item.tripDayId && !item.isPlanB,
+      )
       .map((item) => {
         const dayNumber = dayNumberById.get(item.tripDayId!) ?? 1;
+        const spanEndDayNumber = item.spanEndDayId
+          ? (dayNumberById.get(item.spanEndDayId) ?? null)
+          : null;
         return {
           uid: `trip-${item.id}`,
           dayNumber,
+          spanEndDayNumber:
+            spanEndDayNumber && spanEndDayNumber > dayNumber
+              ? spanEndDayNumber
+              : null,
           title: item.title,
           categoryLabel: CATEGORY_META[item.category].label,
           startTime: item.startTime,

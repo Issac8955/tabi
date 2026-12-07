@@ -139,4 +139,53 @@ describe("RFC 5545 ICS calendar generator & injection defenses", () => {
     expect(unfolded).toContain("DTEND;VALUE=DATE:20260403\r\n");
     expect(unfolded).toContain("END:VCALENDAR\r\n");
   });
+
+  it("exports multi-day span items with accurate end dates for both timed and all-day VEVENTs", () => {
+    const ics = buildTripIcsCalendar({
+      calendarName: "京都跨日住宿",
+      startDate: "2026-04-01",
+      timezone: "Asia/Tokyo",
+      items: [
+        {
+          uid: "span-timed",
+          dayNumber: 1,
+          spanEndDayNumber: 3,
+          title: "虹夕諾雅京都（Timed）",
+          categoryLabel: "住宿",
+          startTime: "15:00",
+          endTime: "11:00",
+          locationName: "嵐山",
+          address: null,
+          localAddress: "京都府京都市西京区嵐山元録山町11-2",
+          mapUrl: null,
+          lat: null,
+          lng: null,
+          notes: null,
+        },
+        {
+          uid: "span-allday",
+          dayNumber: 2,
+          spanEndDayNumber: 4,
+          title: "大阪周遊卡三日券",
+          categoryLabel: "票務",
+          startTime: null,
+          endTime: null,
+          locationName: null,
+          address: null,
+          localAddress: null,
+          mapUrl: null,
+          lat: null,
+          lng: null,
+          notes: null,
+        },
+      ],
+    });
+
+    const unfolded = ics.replace(/\r\n /g, "");
+    expect(unfolded).toContain("DTSTART;TZID=Asia/Tokyo:20260401T150000\r\n");
+    expect(unfolded).toContain("DTEND;TZID=Asia/Tokyo:20260403T110000\r\n");
+    // All-day span Day 2 (Apr 2) -> Day 4 (Apr 4): exclusive DTEND must be Apr 5
+    expect(unfolded).toContain("DTSTART;VALUE=DATE:20260402\r\n");
+    expect(unfolded).toContain("DTEND;VALUE=DATE:20260405\r\n");
+  });
 });

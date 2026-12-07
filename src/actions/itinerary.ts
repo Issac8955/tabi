@@ -5,23 +5,32 @@ import { ZodError } from "zod";
 import type { ActionResult } from "@/lib/action-result";
 import { getServerSession } from "@/lib/auth-session";
 import {
+  copyTripDaySchema,
   createItineraryItemSchema,
   moveItineraryItemSchema,
   reorderItineraryItemSchema,
+  swapTripDaysSchema,
   updateItineraryItemSchema,
   updateTripDaySchema,
+  type CopyTripDayInput,
   type CreateItineraryItemInput,
   type MoveItineraryItemInput,
   type ReorderItineraryItemInput,
+  type SwapTripDaysInput,
   type UpdateItineraryItemInput,
   type UpdateTripDayInput,
 } from "@/lib/validations/itinerary";
 import { AppError } from "@/services/errors";
 import {
+  copyTripDay,
   createItineraryItem,
   deleteItineraryItem,
+  demoteToPlanBItem,
   moveAndReorderItineraryItem,
+  promotePlanBItem,
   reorderItineraryItem,
+  swapTripDays,
+  swapWithPlanBItem,
   toggleWishlistVote,
   updateItineraryItem,
   updateTripDay,
@@ -57,6 +66,7 @@ function revalidateTripRoutes(tripId: string) {
   revalidatePath("/trips");
   revalidatePath(`/trips/${tripId}`);
   revalidatePath(`/trips/${tripId}/today`);
+  revalidatePath(`/trips/${tripId}/print`);
 }
 
 export async function createItineraryItemAction(
@@ -222,6 +232,137 @@ export async function toggleWishlistVoteAction(
     }
 
     const result = await toggleWishlistVote(session.user.id, tripId, itemId);
+    revalidateTripRoutes(tripId);
+    return { ok: true, data: result };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function promotePlanBItemAction(
+  tripId: string,
+  itemId: string,
+): Promise<ActionResult<{ item: ItineraryItemRecord }>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再調整 Plan B 備案",
+      };
+    }
+
+    const result = await promotePlanBItem(session.user.id, tripId, itemId);
+    revalidateTripRoutes(tripId);
+    return { ok: true, data: result };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function demoteToPlanBItemAction(
+  tripId: string,
+  itemId: string,
+): Promise<ActionResult<{ item: ItineraryItemRecord }>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再將項目移入 Plan B 備案",
+      };
+    }
+
+    const result = await demoteToPlanBItem(session.user.id, tripId, itemId);
+    revalidateTripRoutes(tripId);
+    return { ok: true, data: result };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function swapWithPlanBItemAction(
+  tripId: string,
+  planBItemId: string,
+  targetMainItemId: string,
+): Promise<
+  ActionResult<{
+    promotedItem: ItineraryItemRecord;
+    demotedItem: ItineraryItemRecord;
+  }>
+> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再互換 Plan B 備案",
+      };
+    }
+
+    const result = await swapWithPlanBItem(
+      session.user.id,
+      tripId,
+      planBItemId,
+      targetMainItemId,
+    );
+    revalidateTripRoutes(tripId);
+    return { ok: true, data: result };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function swapTripDaysAction(
+  tripId: string,
+  rawInput: SwapTripDaysInput,
+): Promise<
+  ActionResult<{ sourceDayId: string; targetDayId: string; movedCount: number }>
+> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再執行整日對調",
+      };
+    }
+
+    const input = swapTripDaysSchema.parse(rawInput);
+    const result = await swapTripDays(session.user.id, tripId, input);
+    revalidateTripRoutes(tripId);
+    return { ok: true, data: result };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function copyTripDayAction(
+  tripId: string,
+  rawInput: CopyTripDayInput,
+): Promise<
+  ActionResult<{
+    sourceDayId: string;
+    targetDayId: string;
+    copiedItems: ItineraryItemRecord[];
+  }>
+> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再執行單日複製",
+      };
+    }
+
+    const input = copyTripDaySchema.parse(rawInput);
+    const result = await copyTripDay(session.user.id, tripId, input);
     revalidateTripRoutes(tripId);
     return { ok: true, data: result };
   } catch (error) {

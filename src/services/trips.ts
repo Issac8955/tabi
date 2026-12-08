@@ -7,11 +7,16 @@ import {
   tripExpenses,
   tripMembers,
   trips,
+  type EmergencyInfo,
+  type QuickLinkItem,
   type TripRole,
 } from "@/db/schema";
 import { calculateTripDayCount } from "@/lib/date";
 import {
   createTripSchema,
+  sanitizeEmergencyInfo,
+  sanitizeQuickLinks,
+  updateTripEmergencyAndLinksSchema,
   updateTripSchema,
   type CreateTripInput,
   type ParsedTripInput,
@@ -33,6 +38,8 @@ export interface TripSummary {
   baseCurrency: string;
   centerLat: number | null;
   centerLng: number | null;
+  emergencyInfo: EmergencyInfo | null;
+  quickLinks: QuickLinkItem[] | null;
   createdAt: Date;
   updatedAt: Date;
   role: TripRole;
@@ -197,6 +204,84 @@ export async function getTripWithDays(
   };
 }
 
+export interface TripHeaderQuickInfo {
+  tripId: string;
+  tripTitle: string;
+  destination: string;
+  role: TripRole;
+  emergencyInfo: EmergencyInfo | null;
+  quickLinks: QuickLinkItem[];
+}
+
+export async function getTripHeaderQuickInfo(
+  userId: string,
+  tripId: string,
+): Promise<TripHeaderQuickInfo> {
+  const membership = await requireTripRole(userId, tripId, [
+    "owner",
+    "editor",
+    "viewer",
+  ]);
+  const db = getDb();
+
+  const [trip] = await db
+    .select({
+      id: trips.id,
+      title: trips.title,
+      destination: trips.destination,
+      emergencyInfo: trips.emergencyInfo,
+      quickLinks: trips.quickLinks,
+    })
+    .from(trips)
+    .where(eq(trips.id, tripId))
+    .limit(1);
+
+  if (!trip) {
+    throw new AppError("NOT_FOUND", "找不到旅程");
+  }
+
+  return {
+    tripId: trip.id,
+    tripTitle: trip.title,
+    destination: trip.destination,
+    role: membership.role,
+    emergencyInfo: sanitizeEmergencyInfo(trip.emergencyInfo),
+    quickLinks: sanitizeQuickLinks(trip.quickLinks),
+  };
+}
+
+export async function updateTripEmergencyAndLinks(
+  userId: string,
+  tripId: string,
+  rawInput: unknown,
+): Promise<TripRecord> {
+  await requireTripRole(userId, tripId, ["owner", "editor"]);
+  const parsed = updateTripEmergencyAndLinksSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      parsed.error.issues[0]?.message ?? "緊急資訊或常用連結格式無效",
+    );
+  }
+
+  const db = getDb();
+  const [updated] = await db
+    .update(trips)
+    .set({
+      emergencyInfo: parsed.data.emergencyInfo,
+      quickLinks: parsed.data.quickLinks,
+      updatedAt: new Date(),
+    })
+    .where(eq(trips.id, tripId))
+    .returning();
+
+  if (!updated) {
+    throw new AppError("NOT_FOUND", "找不到旅程");
+  }
+
+  return updated;
+}
+
 export async function createTrip(
   userId: string,
   rawInput: CreateTripInput,
@@ -307,6 +392,12 @@ export async function updateTrip(
         baseCurrency: input.baseCurrency,
         centerLat: input.centerLat,
         centerLng: input.centerLng,
+        ...(input.emergencyInfo !== undefined
+          ? { emergencyInfo: input.emergencyInfo }
+          : {}),
+        ...(input.quickLinks !== undefined
+          ? { quickLinks: input.quickLinks }
+          : {}),
         updatedAt: new Date(),
       })
       .where(eq(trips.id, tripId))

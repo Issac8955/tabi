@@ -1,14 +1,26 @@
 import {
+  BARCODE_FORMATS,
   BOOKING_STATUS_VALUES,
+  PACKING_CATEGORIES,
+  PACKING_SCOPES,
   TRANSIT_MODES,
+  type BarcodeFormat,
   type BookingStatus,
+  type PackingCategory,
+  type PackingScope,
   type TransitMeta,
   type TransitMode,
   type TripRole,
 } from "@/db/schema";
 import { isValidLocalPhone } from "@/lib/itinerary-ops";
 import { isSafeHttpUrl, isValidCoordinates } from "@/lib/maps";
+import { sanitizeStructuredMeta } from "@/lib/validations/ticket";
+import {
+  sanitizeEmergencyInfo,
+  sanitizeQuickLinks,
+} from "@/lib/validations/trip";
 import type { ItineraryItemRecord } from "@/services/itinerary";
+import type { PackingItemDetail } from "@/services/packing";
 import type { TicketDetail } from "@/services/tickets";
 import type { TripDayRecord, TripRecord } from "@/services/trips";
 
@@ -33,8 +45,10 @@ export interface OfflineTripSnapshot {
   days: TripDayRecord[];
   items: ItineraryItemRecord[];
   tickets: TicketDetail[];
+  packingItems: PackingItemDetail[];
   hasItinerary: boolean;
   hasTickets: boolean;
+  hasPacking: boolean;
   syncedAt: string;
 }
 
@@ -120,6 +134,8 @@ export function sanitizeTripRecord(raw: TripRecord): TripRecord {
     baseCurrency: String(raw.baseCurrency),
     centerLat: hasValidCenter ? (raw.centerLat as number) : null,
     centerLng: hasValidCenter ? (raw.centerLng as number) : null,
+    emergencyInfo: sanitizeEmergencyInfo(raw.emergencyInfo),
+    quickLinks: sanitizeQuickLinks(raw.quickLinks),
     createdAt: toValidDate(raw.createdAt),
     updatedAt: toValidDate(raw.updatedAt),
   };
@@ -199,9 +215,45 @@ export function sanitizeTicketDetail(raw: TicketDetail): TicketDetail {
     seatOrRefDetail: raw.seatOrRefDetail ?? null,
     voucherUrl: safeVoucherUrl,
     qrPayload: raw.qrPayload ?? null,
+    barcodeFormat: BARCODE_FORMATS.includes(raw.barcodeFormat as BarcodeFormat)
+      ? (raw.barcodeFormat as BarcodeFormat)
+      : "qr",
+    structuredMeta: sanitizeStructuredMeta(raw.structuredMeta),
     notes: raw.notes ?? null,
     itineraryItemTitle: raw.itineraryItemTitle ?? null,
     createdByName: String(raw.createdByName ?? ""),
+    createdAt: toValidDate(raw.createdAt),
+    updatedAt: toValidDate(raw.updatedAt),
+  };
+}
+
+export function sanitizePackingItem(raw: PackingItemDetail): PackingItemDetail {
+  const scope: PackingScope = PACKING_SCOPES.includes(raw.scope as PackingScope)
+    ? (raw.scope as PackingScope)
+    : "shared";
+  const category: PackingCategory = PACKING_CATEGORIES.includes(
+    raw.category as PackingCategory,
+  )
+    ? (raw.category as PackingCategory)
+    : "general";
+  const qty =
+    typeof raw.quantity === "number" && Number.isInteger(raw.quantity) && raw.quantity >= 1
+      ? raw.quantity
+      : 1;
+
+  return {
+    id: String(raw.id),
+    tripId: String(raw.tripId),
+    scope,
+    ownerUserId: String(raw.ownerUserId),
+    assigneeUserId: raw.assigneeUserId ?? null,
+    assigneeName: raw.assigneeName ?? null,
+    category,
+    title: String(raw.title),
+    quantity: qty,
+    isChecked: Boolean(raw.isChecked),
+    isTodo: scope === "shared" ? Boolean(raw.isTodo) : false,
+    sortOrder: Number.isFinite(raw.sortOrder) ? Number(raw.sortOrder) : 0,
     createdAt: toValidDate(raw.createdAt),
     updatedAt: toValidDate(raw.updatedAt),
   };
@@ -221,8 +273,12 @@ function hydrateSnapshot(raw: OfflineTripSnapshot): OfflineTripSnapshot {
     tickets: Array.isArray(raw.tickets)
       ? raw.tickets.map(sanitizeTicketDetail)
       : [],
+    packingItems: Array.isArray(raw.packingItems)
+      ? raw.packingItems.map(sanitizePackingItem)
+      : [],
     hasItinerary: Boolean(raw.hasItinerary),
     hasTickets: Boolean(raw.hasTickets),
+    hasPacking: Boolean(raw.hasPacking),
     syncedAt: String(raw.syncedAt),
   };
 }
@@ -560,8 +616,10 @@ export async function saveTripItinerarySnapshot(
     days: params.days.map(sanitizeTripDayRecord),
     items: params.items.map(sanitizeItineraryItemRecord),
     tickets: existing?.tickets ?? [],
+    packingItems: existing?.packingItems ?? [],
     hasItinerary: true,
     hasTickets: existing?.hasTickets ?? false,
+    hasPacking: existing?.hasPacking ?? false,
     syncedAt: params.syncedAt ?? new Date().toISOString(),
   };
 
@@ -592,8 +650,44 @@ export async function saveTripTicketsSnapshot(
     days: existing?.days ?? [],
     items: existing?.items ?? [],
     tickets: params.tickets.map(sanitizeTicketDetail),
+    packingItems: existing?.packingItems ?? [],
     hasItinerary: existing?.hasItinerary ?? false,
     hasTickets: true,
+    hasPacking: existing?.hasPacking ?? false,
+    syncedAt: params.syncedAt ?? new Date().toISOString(),
+  };
+
+  await activeStore.putSnapshot(snapshot);
+  return snapshot;
+}
+
+export async function saveTripPackingSnapshot(
+  params: {
+    userId: string;
+    trip: TripRecord;
+    role: TripRole;
+    packingItems: PackingItemDetail[];
+    syncedAt?: string;
+  },
+  store?: OfflineSnapshotStore,
+): Promise<OfflineTripSnapshot> {
+  const activeStore = getDefaultStore(store);
+  await ensureActiveOfflineUser(params.userId, activeStore);
+
+  const existing = await activeStore.getSnapshot(params.userId, params.trip.id);
+  const snapshot: OfflineTripSnapshot = {
+    version: OFFLINE_CACHE_VERSION,
+    userId: params.userId,
+    tripId: params.trip.id,
+    trip: sanitizeTripRecord(params.trip),
+    role: params.role,
+    days: existing?.days ?? [],
+    items: existing?.items ?? [],
+    tickets: existing?.tickets ?? [],
+    packingItems: params.packingItems.map(sanitizePackingItem),
+    hasItinerary: existing?.hasItinerary ?? false,
+    hasTickets: existing?.hasTickets ?? false,
+    hasPacking: true,
     syncedAt: params.syncedAt ?? new Date().toISOString(),
   };
 

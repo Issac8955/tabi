@@ -12,9 +12,11 @@ import {
   formatOfflineSyncTime,
   getTripSnapshot,
   saveTripItinerarySnapshot,
+  saveTripPackingSnapshot,
   saveTripTicketsSnapshot,
 } from "@/lib/offline-cache";
 import type { ItineraryItemRecord, TripItineraryData } from "@/services/itinerary";
+import type { PackingItemDetail, TripPackingOverview } from "@/services/packing";
 import type { TicketDetail, TripTicketsOverview } from "@/services/tickets";
 import type { TripDayRecord, TripRecord } from "@/services/trips";
 
@@ -27,6 +29,7 @@ interface TripOfflineSyncBarProps {
     items: ItineraryItemRecord[];
   };
   tickets?: TicketDetail[];
+  packingItems?: PackingItemDetail[];
 }
 
 export function TripOfflineSyncBar({
@@ -35,6 +38,7 @@ export function TripOfflineSyncBar({
   role,
   itinerary,
   tickets,
+  packingItems,
 }: TripOfflineSyncBarProps) {
   const isOnline = useOnlineStatus();
   const [syncedAt, setSyncedAt] = useState<string | null>(null);
@@ -72,6 +76,19 @@ export function TripOfflineSyncBar({
           return;
         }
 
+        if (packingItems) {
+          const saved = await saveTripPackingSnapshot({
+            userId,
+            trip,
+            role,
+            packingItems,
+          });
+          if (!cancelled) {
+            setSyncedAt(saved.syncedAt);
+          }
+          return;
+        }
+
         const existing = await getTripSnapshot(userId, trip.id);
         if (!cancelled && existing) {
           setSyncedAt(existing.syncedAt);
@@ -85,7 +102,7 @@ export function TripOfflineSyncBar({
     return () => {
       cancelled = true;
     };
-  }, [userId, trip, role, itinerary, tickets]);
+  }, [userId, trip, role, itinerary, tickets, packingItems]);
 
   async function handleRefreshSnapshot() {
     if (!isOnline) {
@@ -95,12 +112,17 @@ export function TripOfflineSyncBar({
 
     setIsSyncing(true);
     try {
-      const [itemsRes, ticketsRes] = await Promise.all([
+      const [itemsRes, ticketsRes, packingRes] = await Promise.all([
         fetch(`/api/trips/${trip.id}/items`, { cache: "no-store" }),
         fetch(`/api/trips/${trip.id}/tickets`, { cache: "no-store" }),
+        fetch(`/api/trips/${trip.id}/packing`, { cache: "no-store" }),
       ]);
 
-      if (itemsRes.status === 401 || ticketsRes.status === 401) {
+      if (
+        itemsRes.status === 401 ||
+        ticketsRes.status === 401 ||
+        packingRes.status === 401
+      ) {
         await clearClientOfflineState();
         toast.error("登入狀態已逾時，請重新登入。");
         const currentPath =
@@ -151,8 +173,26 @@ export function TripOfflineSyncBar({
         }
       }
 
+      if (packingRes.ok) {
+        const payload = (await packingRes.json()) as {
+          ok?: boolean;
+          data?: TripPackingOverview;
+        };
+        if (payload.ok && payload.data) {
+          const saved = await saveTripPackingSnapshot({
+            userId,
+            trip: payload.data.trip,
+            role: payload.data.role,
+            packingItems: payload.data.items,
+            syncedAt: nowIso,
+          });
+          setSyncedAt(saved.syncedAt);
+          updated = true;
+        }
+      }
+
       if (updated) {
-        toast.success("已更新行程與票證離線快照");
+        toast.success("已更新行程、票證與準備清單離線快照");
       } else {
         toast.error("更新離線快照失敗，請稍後再試。");
       }

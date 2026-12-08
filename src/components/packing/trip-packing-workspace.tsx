@@ -1,0 +1,705 @@
+"use client";
+
+import { useMemo, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import {
+  CheckSquare,
+  Copy,
+  Loader2,
+  Lock,
+  Luggage,
+  Plus,
+  Square,
+  Trash2,
+  Users,
+} from "lucide-react";
+import { toast } from "sonner";
+import {
+  copyPackingTemplateAction,
+  createPackingItemAction,
+  deletePackingItemAction,
+  togglePackingItemAction,
+} from "@/actions/packing";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import type { PackingCategory, PackingScope } from "@/db/schema";
+import { useOnlineStatus } from "@/hooks/use-online-status";
+import {
+  PACKING_CATEGORIES,
+  PACKING_CATEGORY_META,
+  type PackingCategoryValue,
+} from "@/lib/constants";
+import { cn } from "@/lib/utils";
+import type { PackingItemDetail, TripPackingOverview } from "@/services/packing";
+
+interface TripPackingWorkspaceProps {
+  overview: TripPackingOverview;
+}
+
+const NO_ASSIGNEE = "__unassigned__";
+
+export function TripPackingWorkspace({ overview }: TripPackingWorkspaceProps) {
+  const router = useRouter();
+  const isOnline = useOnlineStatus();
+  const [activeScope, setActiveScope] = useState<PackingScope>("personal");
+  const [categoryFilter, setCategoryFilter] = useState<"all" | PackingCategory>(
+    "all",
+  );
+  const [sharedKindFilter, setSharedKindFilter] = useState<
+    "all" | "gear" | "todo"
+  >("all");
+
+  // Add item form state
+  const [title, setTitle] = useState("");
+  const [category, setCategory] = useState<PackingCategoryValue>("gear");
+  const [quantity, setQuantity] = useState("1");
+  const [isTodo, setIsTodo] = useState(false);
+  const [assigneeUserId, setAssigneeUserId] = useState(NO_ASSIGNEE);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [busyItemId, setBusyItemId] = useState<string | null>(null);
+
+  // Copy template modal state
+  const [copyOpen, setCopyOpen] = useState(false);
+  const [selectedSourceTripId, setSelectedSourceTripId] = useState(
+    overview.copyableTrips[0]?.id ?? "",
+  );
+  const [isCopying, setIsCopying] = useState(false);
+
+  const canManageShared = overview.role === "owner" || overview.role === "editor";
+  const canAddInCurrentScope =
+    activeScope === "personal" || canManageShared;
+
+  const personalItems = useMemo(
+    () => overview.items.filter((item) => item.scope === "personal"),
+    [overview.items],
+  );
+  const sharedItems = useMemo(
+    () => overview.items.filter((item) => item.scope === "shared"),
+    [overview.items],
+  );
+
+  const scopeItems = activeScope === "personal" ? personalItems : sharedItems;
+
+  const filteredItems = useMemo(() => {
+    return scopeItems.filter((item) => {
+      if (categoryFilter !== "all" && item.category !== categoryFilter) {
+        return false;
+      }
+      if (activeScope === "shared") {
+        if (sharedKindFilter === "todo" && !item.isTodo) return false;
+        if (sharedKindFilter === "gear" && item.isTodo) return false;
+      }
+      return true;
+    });
+  }, [scopeItems, categoryFilter, activeScope, sharedKindFilter]);
+
+  const checkedCount = useMemo(
+    () => scopeItems.filter((item) => item.isChecked).length,
+    [scopeItems],
+  );
+
+  async function handleAddItem(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!isOnline) {
+      toast.error("目前為離線模式，無法新增項目。");
+      return;
+    }
+    const trimmedTitle = title.trim();
+    if (!trimmedTitle) {
+      toast.error("請輸入裝備或待辦名稱");
+      return;
+    }
+
+    const qty = Math.max(1, Math.min(999, Number.parseInt(quantity, 10) || 1));
+
+    setIsSubmitting(true);
+    try {
+      const result = await createPackingItemAction(overview.trip.id, {
+        scope: activeScope,
+        category,
+        title: trimmedTitle,
+        quantity: qty,
+        isTodo: activeScope === "shared" ? isTodo : false,
+        assigneeUserId:
+          activeScope === "shared" && assigneeUserId !== NO_ASSIGNEE
+            ? assigneeUserId
+            : null,
+      });
+
+      if (!result.ok) {
+        toast.error(result.message);
+        return;
+      }
+
+      setTitle("");
+      setQuantity("1");
+      setIsTodo(false);
+      setAssigneeUserId(NO_ASSIGNEE);
+      toast.success(
+        activeScope === "personal"
+          ? "已加入個人裝備清單"
+          : isTodo
+            ? "已加入團隊行前待辦"
+            : "已加入團隊共用裝備",
+      );
+      router.refresh();
+    } catch {
+      toast.error("新增打包項目時發生異常，請稍後再試。");
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  function canToggleItem(item: PackingItemDetail): boolean {
+    if (!isOnline) return false;
+    if (item.scope === "personal") {
+      return item.ownerUserId === overview.currentUserId;
+    }
+    return canManageShared || item.assigneeUserId === overview.currentUserId;
+  }
+
+  function canDeleteItem(item: PackingItemDetail): boolean {
+    if (!isOnline) return false;
+    if (item.scope === "personal") {
+      return item.ownerUserId === overview.currentUserId;
+    }
+    return canManageShared;
+  }
+
+  async function handleToggleItem(item: PackingItemDetail) {
+    if (!canToggleItem(item)) {
+      toast.error("目前身份無法變更此項目的完成狀態");
+      return;
+    }
+
+    setBusyItemId(item.id);
+    try {
+      const result = await togglePackingItemAction(
+        overview.trip.id,
+        item.id,
+        !item.isChecked,
+      );
+      if (!result.ok) {
+        toast.error(result.message);
+        return;
+      }
+      router.refresh();
+    } catch {
+      toast.error("更新勾選狀態失敗，請稍後再試。");
+    } finally {
+      setBusyItemId(null);
+    }
+  }
+
+  async function handleDeleteItem(item: PackingItemDetail) {
+    if (!canDeleteItem(item)) {
+      toast.error("目前身份無法刪除此項目");
+      return;
+    }
+
+    setBusyItemId(item.id);
+    try {
+      const result = await deletePackingItemAction(overview.trip.id, item.id);
+      if (!result.ok) {
+        toast.error(result.message);
+        return;
+      }
+      toast.success(`已移除「${item.title}」`);
+      router.refresh();
+    } catch {
+      toast.error("刪除打包項目失敗，請稍後再試。");
+    } finally {
+      setBusyItemId(null);
+    }
+  }
+
+  async function handleCopyTemplate() {
+    if (!isOnline) {
+      toast.error("目前為離線模式，無法複製既有旅程打包結構。");
+      return;
+    }
+    if (!selectedSourceTripId) {
+      toast.error("請選擇要匯入的來源旅程");
+      return;
+    }
+
+    setIsCopying(true);
+    try {
+      const result = await copyPackingTemplateAction(overview.trip.id, {
+        sourceTripId: selectedSourceTripId,
+      });
+      if (!result.ok) {
+        toast.error(result.message);
+        return;
+      }
+      if (result.data.copiedCount === 0) {
+        toast.info("所選旅程目前沒有可複製的個人或團隊項目。");
+      } else {
+        toast.success(`已複製 ${result.data.copiedCount} 筆打包項目到此旅程`);
+      }
+      setCopyOpen(false);
+      router.refresh();
+    } catch {
+      toast.error("複製打包結構時發生異常，請稍後再試。");
+    } finally {
+      setIsCopying(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="space-y-5">
+        {/* Top Scope Switcher & Copy Template Action */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1 rounded-md border border-border bg-card p-1">
+            <Button
+              type="button"
+              size="sm"
+              variant={activeScope === "personal" ? "default" : "ghost"}
+              onClick={() => {
+                setActiveScope("personal");
+                setCategoryFilter("all");
+              }}
+              className="h-8 gap-1.5 px-3 text-xs"
+            >
+              <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>個人裝備（僅自己可見 · {personalItems.length}）</span>
+            </Button>
+
+            <Button
+              type="button"
+              size="sm"
+              variant={activeScope === "shared" ? "default" : "ghost"}
+              onClick={() => {
+                setActiveScope("shared");
+                setCategoryFilter("all");
+              }}
+              className="h-8 gap-1.5 px-3 text-xs"
+            >
+              <Users className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>團隊共用＋行前待辦（{sharedItems.length}）</span>
+            </Button>
+          </div>
+
+          {canManageShared && overview.copyableTrips.length > 0 ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!isOnline}
+              onClick={() => {
+                setSelectedSourceTripId(overview.copyableTrips[0]?.id ?? "");
+                setCopyOpen(true);
+              }}
+              className="h-8 gap-1.5 bg-surface px-3 text-xs"
+            >
+              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>從既有旅程複製打包結構</span>
+            </Button>
+          ) : null}
+        </div>
+
+        {/* Scope Banner & Progress */}
+        <Card className="overflow-hidden border-border bg-card">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/45 px-4 py-2.5 text-xs">
+            <span className="font-mono font-semibold text-foreground">
+              {activeScope === "personal"
+                ? "PERSONAL LUGGAGE TAG · 私人裝備（同團成員不可見）"
+                : "TEAM GEAR & PRE-TRIP TODO · 團隊共用與行前準備"}
+            </span>
+            <span className="font-mono text-muted-foreground tabular-nums">
+              已完成 {checkedCount} / {scopeItems.length}
+            </span>
+          </div>
+
+          <div className="space-y-3 bg-surface p-4">
+            {/* Shared Sub-filter + Category Filters */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {activeScope === "shared" ? (
+                <>
+                  {(
+                    [
+                      { key: "all", label: "全部共用" },
+                      { key: "gear", label: "共用裝備" },
+                      { key: "todo", label: "行前待辦" },
+                    ] as const
+                  ).map((sub) => (
+                    <Button
+                      key={sub.key}
+                      type="button"
+                      size="sm"
+                      variant={
+                        sharedKindFilter === sub.key ? "default" : "outline"
+                      }
+                      onClick={() => setSharedKindFilter(sub.key)}
+                      className={cn(
+                        "h-7 px-2.5 text-xs",
+                        sharedKindFilter !== sub.key && "bg-card",
+                      )}
+                    >
+                      {sub.label}
+                    </Button>
+                  ))}
+                  <span className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
+                </>
+              ) : null}
+
+              <Button
+                type="button"
+                size="sm"
+                variant={categoryFilter === "all" ? "secondary" : "outline"}
+                onClick={() => setCategoryFilter("all")}
+                className="h-7 px-2.5 text-xs"
+              >
+                全部分類
+              </Button>
+              {PACKING_CATEGORIES.map((cat) => {
+                const count = scopeItems.filter((i) => i.category === cat).length;
+                if (count === 0) return null;
+                return (
+                  <Button
+                    key={cat}
+                    type="button"
+                    size="sm"
+                    variant={categoryFilter === cat ? "secondary" : "outline"}
+                    onClick={() => setCategoryFilter(cat)}
+                    className="h-7 px-2.5 text-xs tabular-nums"
+                  >
+                    {PACKING_CATEGORY_META[cat].label}（{count}）
+                  </Button>
+                );
+              })}
+            </div>
+
+            {/* Quick Add Form */}
+            {canAddInCurrentScope ? (
+              <form
+                onSubmit={handleAddItem}
+                className="space-y-2.5 rounded-md border border-dashed border-border bg-card p-3"
+              >
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                  <div className="sm:col-span-6">
+                    <Label htmlFor="packing-title" className="sr-only">
+                      項目名稱
+                    </Label>
+                    <Input
+                      id="packing-title"
+                      type="text"
+                      placeholder={
+                        activeScope === "personal"
+                          ? "例如：防雪靴、護照正本、備用相機電池"
+                          : "例如：Wifi 蛋租借領取、日本電壓轉接頭 x2"
+                      }
+                      maxLength={120}
+                      disabled={isSubmitting || !isOnline}
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="sm:col-span-3">
+                    <Label htmlFor="packing-category" className="sr-only">
+                      分類
+                    </Label>
+                    <Select
+                      disabled={isSubmitting || !isOnline}
+                      value={category}
+                      onValueChange={(v) =>
+                        setCategory(v as PackingCategoryValue)
+                      }
+                    >
+                      <SelectTrigger id="packing-category">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {PACKING_CATEGORIES.map((cat) => (
+                          <SelectItem key={cat} value={cat}>
+                            {PACKING_CATEGORY_META[cat].label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="sm:col-span-3">
+                    <Label htmlFor="packing-qty" className="sr-only">
+                      數量
+                    </Label>
+                    <Input
+                      id="packing-qty"
+                      type="number"
+                      min={1}
+                      max={999}
+                      disabled={isSubmitting || !isOnline}
+                      value={quantity}
+                      onChange={(e) => setQuantity(e.target.value)}
+                      className="font-mono tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {activeScope === "shared" ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={isTodo ? "default" : "outline"}
+                        disabled={isSubmitting || !isOnline}
+                        onClick={() => setIsTodo((prev) => !prev)}
+                        className="h-8 gap-1.5 text-xs"
+                      >
+                        {isTodo ? (
+                          <CheckSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                        ) : (
+                          <Square className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        <span>標記為行前待辦</span>
+                      </Button>
+
+                      <Select
+                        disabled={isSubmitting || !isOnline}
+                        value={assigneeUserId}
+                        onValueChange={setAssigneeUserId}
+                      >
+                        <SelectTrigger
+                          aria-label="指派負責人"
+                          className="h-8 w-40 text-xs"
+                        >
+                          <SelectValue placeholder="未指派負責人" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value={NO_ASSIGNEE}>未指派負責人</SelectItem>
+                          {overview.members.map((member) => (
+                            <SelectItem key={member.userId} value={member.userId}>
+                              負責：{member.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-muted-foreground">
+                      私人裝備僅您本人可見與勾選，團隊其他成員無法存取。
+                    </p>
+                  )}
+
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={isSubmitting || !isOnline}
+                    className="h-8 gap-1.5 px-3 text-xs"
+                  >
+                    {isSubmitting ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span>
+                      {activeScope === "personal" ? "加入個人裝備" : "加入團隊項目"}
+                    </span>
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <p className="rounded-sm border border-border bg-card px-3 py-2 text-xs text-muted-foreground">
+                檢視者可切換至「個人裝備」管理自己的裝備，或打勾自己被指派的團隊待辦。
+              </p>
+            )}
+          </div>
+        </Card>
+
+        {/* Packing Items List */}
+        {filteredItems.length === 0 ? (
+          <Card className="border-dashed border-border bg-card p-8 text-center">
+            <Luggage
+              className="mx-auto mb-2 h-6 w-6 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <p className="text-sm font-medium text-foreground">
+              {scopeItems.length === 0
+                ? activeScope === "personal"
+                  ? "個人裝備清單目前為空"
+                  : "團隊共用與行前待辦清單目前為空"
+                : "此篩選條件目前沒有項目"}
+            </p>
+          </Card>
+        ) : (
+          <Card className="divide-y divide-dashed divide-border overflow-hidden border-border bg-surface">
+            {filteredItems.map((item) => {
+              const catMeta = PACKING_CATEGORY_META[item.category];
+              const isBusy = busyItemId === item.id;
+              const toggleAllowed = canToggleItem(item);
+              const deleteAllowed = canDeleteItem(item);
+
+              return (
+                <div
+                  key={item.id}
+                  data-testid={`packing-item-${item.id}`}
+                  className="flex flex-wrap items-center justify-between gap-2 px-4 py-3"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={isBusy || !toggleAllowed}
+                      aria-label={`${item.isChecked ? "取消勾選" : "勾選"} ${item.title}`}
+                      onClick={() => handleToggleItem(item)}
+                      className={cn(
+                        "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm border transition-colors",
+                        item.isChecked
+                          ? "border-[color:var(--stamp-lodging)] bg-[color:var(--stamp-lodging)]/15 text-[color:var(--stamp-lodging)]"
+                          : "border-border bg-card text-muted-foreground hover:border-foreground",
+                        !toggleAllowed && "cursor-not-allowed opacity-50",
+                      )}
+                    >
+                      {item.isChecked ? (
+                        <CheckSquare className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <Square className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </button>
+
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={cn(
+                            "break-words text-sm font-medium",
+                            item.isChecked
+                              ? "text-muted-foreground line-through"
+                              : "text-foreground",
+                          )}
+                        >
+                          {item.title}
+                        </span>
+                        <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                          x{item.quantity}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span
+                          style={{
+                            color: catMeta.cssVar,
+                            borderColor: catMeta.cssVar,
+                            backgroundColor: `color-mix(in srgb, ${catMeta.cssVar} 12%, transparent)`,
+                          }}
+                          className="rounded-sm border px-1.5 py-0.5 font-medium"
+                        >
+                          {catMeta.label}
+                        </span>
+
+                        {item.isTodo ? (
+                          <span
+                            style={{
+                              color: "var(--stamp-food)",
+                              borderColor: "var(--stamp-food)",
+                            }}
+                            className="rounded-sm border px-1.5 py-0.5 font-mono text-[10px]"
+                          >
+                            行前待辦
+                          </span>
+                        ) : null}
+
+                        {item.assigneeName ? (
+                          <span className="rounded-sm border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                            負責：{item.assigneeName}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+
+                  {deleteAllowed ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      disabled={isBusy}
+                      aria-label={`刪除 ${item.title}`}
+                      onClick={() => handleDeleteItem(item)}
+                      className="h-8 w-8 shrink-0 text-destructive hover:text-destructive"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </Button>
+                  ) : null}
+                </div>
+              );
+            })}
+          </Card>
+        )}
+      </div>
+
+      {/* Copy Packing Template Modal */}
+      <Dialog open={copyOpen} onOpenChange={setCopyOpen}>
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-md">
+          <DialogHeader>
+            <DialogTitle>從既有旅程複製打包結構</DialogTitle>
+            <DialogDescription>
+              僅會複製「您自己」在來源旅程的個人裝備，以及該旅程的團隊共用裝備／待辦，並重設勾選狀態與舊負責人；其他團員的私人清單絕不會外洩。
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="copy-source-trip">選擇來源旅程</Label>
+              <Select
+                disabled={isCopying}
+                value={selectedSourceTripId}
+                onValueChange={setSelectedSourceTripId}
+              >
+                <SelectTrigger id="copy-source-trip">
+                  <SelectValue placeholder="請選擇旅程" />
+                </SelectTrigger>
+                <SelectContent>
+                  {overview.copyableTrips.map((tripOption) => (
+                    <SelectItem key={tripOption.id} value={tripOption.id}>
+                      {tripOption.title}（{tripOption.destination}）
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isCopying}
+              onClick={() => setCopyOpen(false)}
+            >
+              取消
+            </Button>
+            <Button
+              type="button"
+              disabled={isCopying || !selectedSourceTripId}
+              onClick={handleCopyTemplate}
+            >
+              {isCopying ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : null}
+              <span>匯入打包結構</span>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

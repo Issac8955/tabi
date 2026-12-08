@@ -1,7 +1,13 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
-import { Loader2, Lock, Users } from "lucide-react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
+import { Barcode, Camera, Loader2, Lock, Users } from "lucide-react";
 import { toast } from "sonner";
 import { createTicketAction, updateTicketAction } from "@/actions/tickets";
 import { Button } from "@/components/ui/button";
@@ -23,7 +29,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import type { BarcodeFormat } from "@/db/schema";
+import { decodeBarcodeFromImageFile } from "@/lib/barcode-decoder";
 import {
+  BARCODE_FORMAT_META,
+  BARCODE_FORMATS,
   CATEGORY_META,
   TICKET_TYPE_META,
   TICKET_TYPES,
@@ -58,13 +68,28 @@ interface TicketFormState {
   seatOrRefDetail: string;
   voucherUrl: string;
   qrPayload: string;
+  barcodeFormat: BarcodeFormat;
   notes: string;
+  // Structured flight fields
+  terminal: string;
+  gate: string;
+  seatNumber: string;
+  baggageAllowance: string;
+  pnrNumber: string;
+  flightStatusUrl: string;
+  // Structured hotel fields
+  hotelBookingReference: string;
+  selfCheckInCode: string;
+  checkInTime: string;
+  checkOutTime: string;
+  luggageRule: string;
 }
 
 const NO_ITINERARY_ITEM = "__none__";
 
 function buildInitialState(editingTicket?: TicketDetail | null): TicketFormState {
   if (editingTicket) {
+    const meta = editingTicket.structuredMeta;
     return {
       ticketType: editingTicket.ticketType,
       visibility: editingTicket.visibility,
@@ -78,7 +103,19 @@ function buildInitialState(editingTicket?: TicketDetail | null): TicketFormState
       seatOrRefDetail: editingTicket.seatOrRefDetail ?? "",
       voucherUrl: editingTicket.voucherUrl ?? "",
       qrPayload: editingTicket.qrPayload ?? "",
+      barcodeFormat: editingTicket.barcodeFormat ?? "qr",
       notes: editingTicket.notes ?? "",
+      terminal: meta?.terminal ?? "",
+      gate: meta?.gate ?? "",
+      seatNumber: meta?.seatNumber ?? "",
+      baggageAllowance: meta?.baggageAllowance ?? "",
+      pnrNumber: meta?.pnrNumber ?? "",
+      flightStatusUrl: meta?.flightStatusUrl ?? "",
+      hotelBookingReference: meta?.bookingReference ?? "",
+      selfCheckInCode: meta?.selfCheckInCode ?? "",
+      checkInTime: meta?.checkInTime ?? "",
+      checkOutTime: meta?.checkOutTime ?? "",
+      luggageRule: meta?.luggageRule ?? "",
     };
   }
 
@@ -95,7 +132,19 @@ function buildInitialState(editingTicket?: TicketDetail | null): TicketFormState
     seatOrRefDetail: "",
     voucherUrl: "",
     qrPayload: "",
+    barcodeFormat: "qr",
     notes: "",
+    terminal: "",
+    gate: "",
+    seatNumber: "",
+    baggageAllowance: "",
+    pnrNumber: "",
+    flightStatusUrl: "",
+    hotelBookingReference: "",
+    selfCheckInCode: "",
+    checkInTime: "",
+    checkOutTime: "",
+    luggageRule: "",
   };
 }
 
@@ -112,7 +161,9 @@ export function TicketDialog({
     buildInitialState(editingTicket),
   );
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isDecodingImage, setIsDecodingImage] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -124,10 +175,67 @@ export function TicketDialog({
   const canMakePrivate =
     !editingTicket || editingTicket.createdByUserId === currentUserId;
 
+  async function handleLocalBarcodeFileChange(
+    event: ChangeEvent<HTMLInputElement>,
+  ) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) {
+      return;
+    }
+
+    setIsDecodingImage(true);
+    setErrorMessage(null);
+    try {
+      const decoded = await decodeBarcodeFromImageFile(file);
+      if (!decoded) {
+        toast.error("未能從圖片辨識出 QR、Code 128、Aztec 或 PDF417 條碼。");
+        return;
+      }
+
+      setForm((prev) => ({
+        ...prev,
+        qrPayload: decoded.text,
+        barcodeFormat: decoded.format,
+      }));
+      toast.success(
+        `本機掃碼成功（${BARCODE_FORMAT_META[decoded.format].label}），已自動填入條碼內容`,
+      );
+    } catch (error) {
+      const msg =
+        error instanceof Error
+          ? error.message
+          : "本機解碼失敗，請換張清晰截圖或手動貼上條碼字串。";
+      toast.error(msg);
+    } finally {
+      setIsDecodingImage(false);
+    }
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setErrorMessage(null);
     setIsSubmitting(true);
+
+    const structuredMetaPayload =
+      form.ticketType === "flight"
+        ? {
+            terminal: form.terminal || null,
+            gate: form.gate || null,
+            seatNumber: form.seatNumber || null,
+            baggageAllowance: form.baggageAllowance || null,
+            pnrNumber: form.pnrNumber || null,
+            flightStatusUrl: form.flightStatusUrl || null,
+          }
+        : form.ticketType === "lodging"
+          ? {
+              bookingReference: form.hotelBookingReference || null,
+              selfCheckInCode: form.selfCheckInCode || null,
+              checkInTime: form.checkInTime || null,
+              checkOutTime: form.checkOutTime || null,
+              luggageRule: form.luggageRule || null,
+            }
+          : null;
 
     const payload = {
       ticketType: form.ticketType,
@@ -143,6 +251,8 @@ export function TicketDialog({
       seatOrRefDetail: form.seatOrRefDetail || null,
       voucherUrl: form.voucherUrl || null,
       qrPayload: form.qrPayload || null,
+      barcodeFormat: form.barcodeFormat,
+      structuredMeta: structuredMetaPayload,
       notes: form.notes || null,
     };
 
@@ -177,7 +287,7 @@ export function TicketDialog({
             {editingTicket ? "編輯票證憑證" : "新增票證憑證"}
           </DialogTitle>
           <DialogDescription>
-            集中存放機票、車票、訂房或門票資訊，可於現場一鍵放大出示訂位代號與 QR 碼。
+            集中存放機票、車票、訂房或門票資訊，支援多格式條碼向量出示與純本機截圖解碼。
           </DialogDescription>
         </DialogHeader>
 
@@ -325,6 +435,208 @@ export function TicketDialog({
             </div>
           </div>
 
+          {/* Structured Flight Details */}
+          {form.ticketType === "flight" ? (
+            <div className="space-y-2.5 rounded-md border border-border bg-card p-3">
+              <p className="font-mono text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+                航班登機證結構欄位（可選）
+              </p>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                <div className="space-y-1">
+                  <Label htmlFor="ticket-flight-terminal" className="text-xs">
+                    航廈
+                  </Label>
+                  <Input
+                    id="ticket-flight-terminal"
+                    type="text"
+                    placeholder="T1"
+                    maxLength={40}
+                    disabled={isSubmitting}
+                    value={form.terminal}
+                    onChange={(e) =>
+                      setForm({ ...form, terminal: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="ticket-flight-gate" className="text-xs">
+                    登機門／閘口
+                  </Label>
+                  <Input
+                    id="ticket-flight-gate"
+                    type="text"
+                    placeholder="G23"
+                    maxLength={40}
+                    disabled={isSubmitting}
+                    value={form.gate}
+                    onChange={(e) => setForm({ ...form, gate: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="ticket-flight-seat" className="text-xs">
+                    座位
+                  </Label>
+                  <Input
+                    id="ticket-flight-seat"
+                    type="text"
+                    placeholder="14A"
+                    maxLength={40}
+                    disabled={isSubmitting}
+                    value={form.seatNumber}
+                    onChange={(e) =>
+                      setForm({ ...form, seatNumber: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="ticket-flight-baggage" className="text-xs">
+                    行李額度
+                  </Label>
+                  <Input
+                    id="ticket-flight-baggage"
+                    type="text"
+                    placeholder="23kg x 2"
+                    maxLength={80}
+                    disabled={isSubmitting}
+                    value={form.baggageAllowance}
+                    onChange={(e) =>
+                      setForm({ ...form, baggageAllowance: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="ticket-flight-pnr" className="text-xs">
+                    航空 PNR
+                  </Label>
+                  <Input
+                    id="ticket-flight-pnr"
+                    type="text"
+                    placeholder="XYZ789"
+                    maxLength={40}
+                    disabled={isSubmitting}
+                    className="font-mono uppercase"
+                    value={form.pnrNumber}
+                    onChange={(e) =>
+                      setForm({ ...form, pnrNumber: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="col-span-2 space-y-1 sm:col-span-3">
+                  <Label htmlFor="ticket-flight-status-url" className="text-xs">
+                    即時航班狀態連結（僅限 http / https）
+                  </Label>
+                  <Input
+                    id="ticket-flight-status-url"
+                    type="url"
+                    placeholder="https://www.flightradar24.com/..."
+                    maxLength={2048}
+                    disabled={isSubmitting}
+                    value={form.flightStatusUrl}
+                    onChange={(e) =>
+                      setForm({ ...form, flightStatusUrl: e.target.value })
+                    }
+                  />
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {/* Structured Hotel Check-In Details */}
+          {form.ticketType === "lodging" ? (
+            <div className="space-y-2.5 rounded-md border border-border bg-card p-3">
+              <p className="font-mono text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+                酒店房卡與自助入住結構欄位（可選）
+              </p>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <Label htmlFor="ticket-hotel-ref" className="text-xs">
+                    訂房編號
+                  </Label>
+                  <Input
+                    id="ticket-hotel-ref"
+                    type="text"
+                    placeholder="HTL-90881"
+                    maxLength={80}
+                    disabled={isSubmitting}
+                    className="font-mono"
+                    value={form.hotelBookingReference}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        hotelBookingReference: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="ticket-hotel-pin" className="text-xs">
+                    大門／自助入住密碼
+                  </Label>
+                  <Input
+                    id="ticket-hotel-pin"
+                    type="text"
+                    placeholder="#4829*"
+                    maxLength={120}
+                    disabled={isSubmitting}
+                    className="font-mono"
+                    value={form.selfCheckInCode}
+                    onChange={(e) =>
+                      setForm({ ...form, selfCheckInCode: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="ticket-hotel-checkin" className="text-xs">
+                    入住時限
+                  </Label>
+                  <Input
+                    id="ticket-hotel-checkin"
+                    type="text"
+                    placeholder="15:00 起"
+                    maxLength={40}
+                    disabled={isSubmitting}
+                    value={form.checkInTime}
+                    onChange={(e) =>
+                      setForm({ ...form, checkInTime: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="ticket-hotel-checkout" className="text-xs">
+                    退房時限
+                  </Label>
+                  <Input
+                    id="ticket-hotel-checkout"
+                    type="text"
+                    placeholder="11:00 前"
+                    maxLength={40}
+                    disabled={isSubmitting}
+                    value={form.checkOutTime}
+                    onChange={(e) =>
+                      setForm({ ...form, checkOutTime: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="col-span-2 space-y-1">
+                  <Label htmlFor="ticket-hotel-luggage" className="text-xs">
+                    行李寄存指引
+                  </Label>
+                  <Input
+                    id="ticket-hotel-luggage"
+                    type="text"
+                    placeholder="入住當日 08:00 後可於 1F 櫃檯免費寄放"
+                    maxLength={240}
+                    disabled={isSubmitting}
+                    value={form.luggageRule}
+                    onChange={(e) =>
+                      setForm({ ...form, luggageRule: e.target.value })
+                    }
+                  />
+                </div>
+              </div>
+            </div>
+          ) : null}
+
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="ticket-date">使用／出發日期</Label>
@@ -397,27 +709,81 @@ export function TicketDialog({
             />
           </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="ticket-qr-payload">
-              QR 碼報到字串（可選，未填時自動以訂位代號產生 QR 碼）
-            </Label>
-            <Input
-              id="ticket-qr-payload"
-              type="text"
-              placeholder="電子票條碼／核銷序號文字"
-              maxLength={1000}
-              disabled={isSubmitting}
-              className="font-mono text-xs"
-              value={form.qrPayload}
-              onChange={(e) => setForm({ ...form, qrPayload: e.target.value })}
-            />
+          {/* Multi-format Barcode + Client-only Photo Decoder */}
+          <div className="space-y-2.5 rounded-md border border-border bg-card p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Label className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                <Barcode className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>條碼格式與核銷字串</span>
+              </Label>
+
+              <div className="flex items-center gap-1.5">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={handleLocalBarcodeFileChange}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isSubmitting || isDecodingImage}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="h-7 gap-1.5 bg-surface px-2.5 text-xs"
+                >
+                  {isDecodingImage ? (
+                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Camera className="h-3 w-3" aria-hidden="true" />
+                  )}
+                  <span>相片／截圖本地掃碼填入</span>
+                </Button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+              {BARCODE_FORMATS.map((fmt) => (
+                <Button
+                  key={fmt}
+                  type="button"
+                  size="sm"
+                  variant={form.barcodeFormat === fmt ? "default" : "outline"}
+                  disabled={isSubmitting}
+                  onClick={() => setForm({ ...form, barcodeFormat: fmt })}
+                  className="h-7 font-mono text-xs"
+                >
+                  {BARCODE_FORMAT_META[fmt].label}
+                </Button>
+              ))}
+            </div>
+
+            <div className="space-y-1">
+              <Label htmlFor="ticket-qr-payload" className="text-xs">
+                條碼報到字串（未填時自動以訂位代號產生向量條碼）
+              </Label>
+              <Input
+                id="ticket-qr-payload"
+                type="text"
+                placeholder="電子票條碼／核銷序號文字"
+                maxLength={1000}
+                disabled={isSubmitting}
+                className="font-mono text-xs"
+                value={form.qrPayload}
+                onChange={(e) => setForm({ ...form, qrPayload: e.target.value })}
+              />
+              <p className="text-[11px] text-muted-foreground">
+                相片解碼全程於您的瀏覽器本機運算，絕不上傳圖片檔案至伺服器。
+              </p>
+            </div>
           </div>
 
           <div className="space-y-1.5">
             <Label htmlFor="ticket-notes">備註（可選）</Label>
             <Textarea
               id="ticket-notes"
-              placeholder="行李額度、退改規定、領票櫃檯位置"
+              placeholder="退改規定、領票櫃檯位置等補充說明"
               maxLength={2000}
               disabled={isSubmitting}
               value={form.notes}

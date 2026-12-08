@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { TripTabsNav } from "@/components/trips/trip-tabs-nav";
 import { getServerSession } from "@/lib/auth-session";
 import { AppError } from "@/services/errors";
-import { requireTripRole } from "@/services/permissions";
+import { getTripHeaderQuickInfo } from "@/services/trips";
 
 export const dynamic = "force-dynamic";
 
@@ -23,13 +23,9 @@ export default async function TripDetailLayout({
     return <>{children}</>;
   }
 
-  let membership;
+  let quickInfo;
   try {
-    membership = await requireTripRole(session.user.id, tripId, [
-      "owner",
-      "editor",
-      "viewer",
-    ]);
+    quickInfo = await getTripHeaderQuickInfo(session.user.id, tripId);
   } catch (error) {
     if (error instanceof AppError && error.code === "NOT_FOUND") {
       notFound();
@@ -37,11 +33,18 @@ export default async function TripDetailLayout({
     throw error;
   }
 
-  const canEdit = membership.role === "owner" || membership.role === "editor";
+  const canEdit = quickInfo.role === "owner" || quickInfo.role === "editor";
 
   return (
     <>
-      <TripTabsNav tripId={tripId} canEdit={canEdit} />
+      <TripTabsNav
+        tripId={tripId}
+        tripTitle={quickInfo.tripTitle}
+        destination={quickInfo.destination}
+        canEdit={canEdit}
+        emergencyInfo={quickInfo.emergencyInfo}
+        quickLinks={quickInfo.quickLinks}
+      />
       {children}
     </>
   );

@@ -57,6 +57,13 @@
       "when": 1796737660591,
       "tag": "0007_m2_weather_transit_pins",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796742100291,
+      "tag": "0008_m2_tickets_emergency_packing",
+      "breakpoints": true
     }
   ]
 }

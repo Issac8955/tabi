@@ -8,10 +8,12 @@ import {
   listActiveUserSnapshots,
   listUserTripSnapshots,
   saveTripItinerarySnapshot,
+  saveTripPackingSnapshot,
   saveTripTicketsSnapshot,
 } from "@/lib/offline-cache";
 import { performSignOut } from "@/lib/sign-out";
 import type { ItineraryItemRecord } from "@/services/itinerary";
+import type { PackingItemDetail } from "@/services/packing";
 import type { TicketDetail } from "@/services/tickets";
 import type { TripDayRecord, TripRecord } from "@/services/trips";
 
@@ -49,6 +51,8 @@ const sampleTrip: TripRecord = {
   baseCurrency: "HKD",
   centerLat: null,
   centerLng: null,
+  emergencyInfo: null,
+  quickLinks: null,
   createdAt: new Date("2026-03-01T00:00:00Z"),
   updatedAt: new Date("2026-03-02T00:00:00Z"),
 };
@@ -106,6 +110,8 @@ const sampleTicket: TicketDetail = {
   seatOrRefDetail: "Seat 14A · Gate 23",
   voucherUrl: "https://example.com/pass",
   qrPayload: "M1CHAN/TAIMAN PNR888 HKGNRT",
+  barcodeFormat: "qr",
+  structuredMeta: null,
   notes: null,
   itineraryItemTitle: "CX504 抵達 NRT",
   createdByName: "Traveler A",
@@ -341,5 +347,92 @@ describe("offline snapshot cache and user isolation", () => {
     expect(restored[0]?.localName).toBe("成田空港第1ターミナル");
     expect(restored[0]?.localPhone).toBe("+81-476-34-8000");
     expect(restored[1]?.localPhone).toBeNull();
+  });
+
+  it("preserves sanitized emergencyInfo, quickLinks, structured tickets, and packingItems across offline snapshots", async () => {
+    const storage = createMemoryStorage();
+    const store = createLocalStorageSnapshotStore(storage);
+
+    const tripWithEmergency: TripRecord = {
+      ...sampleTrip,
+      emergencyInfo: {
+        insurancePolicyNumber: "TRV-999",
+        insurance24hHotline: "+852-2123-4567",
+        localPolicePhone: "tel:110;evil",
+        dietaryRestrictionsNote: "不吃花生",
+      },
+      quickLinks: [
+        {
+          id: "link_safe",
+          title: "Visit Japan Web",
+          url: "https://vjw-lp.digital.go.jp/",
+          note: "入境手續",
+        },
+        {
+          id: "link_xss",
+          title: "XSS",
+          url: "javascript:alert(1)",
+        },
+      ],
+    };
+
+    const structuredTicket: TicketDetail = {
+      ...sampleTicket,
+      barcodeFormat: "code128",
+      structuredMeta: {
+        terminal: "T1",
+        gate: "G23",
+        seatNumber: "14A",
+        baggageAllowance: "23kg",
+        flightStatusUrl: "https://example.com/status",
+      },
+    };
+
+    const samplePacking: PackingItemDetail = {
+      id: "pack_1",
+      tripId: sampleTrip.id,
+      scope: "personal",
+      ownerUserId: "user_a",
+      assigneeUserId: null,
+      assigneeName: null,
+      category: "documents",
+      title: "護照正本",
+      quantity: 1,
+      isChecked: true,
+      isTodo: false,
+      sortOrder: 0,
+      createdAt: new Date("2026-03-01T00:00:00Z"),
+      updatedAt: new Date("2026-03-01T00:00:00Z"),
+    };
+
+    await saveTripTicketsSnapshot(
+      {
+        userId: "user_a",
+        trip: tripWithEmergency,
+        role: "owner",
+        tickets: [structuredTicket],
+      },
+      store,
+    );
+
+    const saved = await saveTripPackingSnapshot(
+      {
+        userId: "user_a",
+        trip: tripWithEmergency,
+        role: "owner",
+        packingItems: [samplePacking],
+      },
+      store,
+    );
+
+    expect(saved.trip.emergencyInfo?.insurance24hHotline).toBe("+852-2123-4567");
+    expect(saved.trip.emergencyInfo?.localPolicePhone).toBeUndefined();
+    expect(saved.trip.quickLinks).toHaveLength(1);
+    expect(saved.trip.quickLinks?.[0]?.title).toBe("Visit Japan Web");
+    expect(saved.tickets[0]?.barcodeFormat).toBe("code128");
+    expect(saved.tickets[0]?.structuredMeta?.terminal).toBe("T1");
+    expect(saved.hasPacking).toBe(true);
+    expect(saved.packingItems).toHaveLength(1);
+    expect(saved.packingItems[0]?.title).toBe("護照正本");
   });
 });

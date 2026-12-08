@@ -2,31 +2,20 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-  Copy,
-  ExternalLink,
-  Link2,
-  Lock,
-  Pencil,
-  Plus,
-  QrCode,
-  Ticket,
-  Trash2,
-} from "lucide-react";
+import { Lock, Plus, Ticket } from "lucide-react";
 import { toast } from "sonner";
 import { deleteTicketAction } from "@/actions/tickets";
 import { TicketCheckinDialog } from "@/components/tickets/ticket-checkin-dialog";
 import { TicketDialog } from "@/components/tickets/ticket-dialog";
+import { TicketPassCard } from "@/components/tickets/ticket-pass-card";
 import { Button } from "@/components/ui/button";
-import { useOnlineStatus } from "@/hooks/use-online-status";
 import { Card } from "@/components/ui/card";
+import { useOnlineStatus } from "@/hooks/use-online-status";
 import {
   TICKET_TYPE_META,
   TICKET_TYPES,
   type TicketTypeValue,
 } from "@/lib/constants";
-import { isSafeHttpUrl } from "@/lib/maps";
-import { resolveTicketCheckinCode } from "@/lib/qr-matrix";
 import { cn } from "@/lib/utils";
 import type { TicketDetail, TripTicketsOverview } from "@/services/tickets";
 
@@ -79,15 +68,6 @@ export function TripTicketsWorkspace({ overview }: TripTicketsWorkspaceProps) {
     }
     setEditingTicket(ticket);
     setDialogOpen(true);
-  }
-
-  async function handleCopyPnr(pnr: string) {
-    try {
-      await navigator.clipboard.writeText(pnr);
-      toast.success(`已複製訂位代號 ${pnr}`);
-    } catch {
-      toast.error("無法存取剪貼簿，請手動複製。");
-    }
   }
 
   async function handleDeleteTicket(ticket: TicketDetail) {
@@ -204,209 +184,18 @@ export function TripTicketsWorkspace({ overview }: TripTicketsWorkspaceProps) {
           </Card>
         ) : (
           <div className="space-y-3">
-            {filteredTickets.map((ticket) => {
-              const typeMeta = TICKET_TYPE_META[ticket.ticketType];
-              const isBusy = busyTicketId === ticket.id;
-              const checkinCode = resolveTicketCheckinCode({
-                qrPayload: ticket.qrPayload,
-                bookingReference: ticket.bookingReference,
-              });
-              const safeVoucherUrl =
-                ticket.voucherUrl && isSafeHttpUrl(ticket.voucherUrl)
-                  ? ticket.voucherUrl
-                  : null;
-
-              return (
-                <article
-                  key={ticket.id}
-                  className="flex overflow-hidden rounded-md border border-border bg-surface"
-                >
-                  {/* Left Monospace Date/Time Stub */}
-                  <div className="flex w-[84px] shrink-0 flex-col justify-between bg-card px-2 py-3 text-center sm:w-24">
-                    <div>
-                      <span className="block font-mono text-xs font-semibold text-foreground tabular-nums">
-                        {ticket.eventDate ? ticket.eventDate.slice(5) : "備用"}
-                      </span>
-                      <span className="mt-0.5 block font-mono text-[11px] text-muted-foreground tabular-nums">
-                        {ticket.eventTime || (ticket.eventDate ? ticket.eventDate.slice(0, 4) : "無時間")}
-                      </span>
-                    </div>
-
-                    <div className="border-t border-dashed border-border pt-2">
-                      <span className="block font-mono text-[10px] font-medium text-muted-foreground">
-                        {ticket.visibility === "private" ? "僅自己" : "共享"}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Right Boarding Stub Details */}
-                  <div className="min-w-0 flex-1 space-y-3 border-l border-dashed border-border p-3.5 sm:p-4">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span
-                            style={{
-                              color: typeMeta.cssVar,
-                              borderColor: typeMeta.cssVar,
-                              backgroundColor: `color-mix(in srgb, ${typeMeta.cssVar} 14%, transparent)`,
-                            }}
-                            className="inline-flex shrink-0 items-center rounded-sm border px-2 py-0.5 text-xs font-medium"
-                          >
-                            {typeMeta.label}
-                          </span>
-
-                          {ticket.visibility === "private" ? (
-                            <span
-                              style={{
-                                color: "var(--stamp-shopping)",
-                                borderColor:
-                                  "color-mix(in srgb, var(--stamp-shopping) 50%, transparent)",
-                                backgroundColor:
-                                  "color-mix(in srgb, var(--stamp-shopping) 12%, transparent)",
-                              }}
-                              className="inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-medium"
-                            >
-                              <Lock className="h-2.5 w-2.5" aria-hidden="true" />
-                              私人
-                            </span>
-                          ) : null}
-
-                          <h3 className="break-words text-sm font-semibold text-foreground sm:text-base">
-                            {ticket.title}
-                          </h3>
-                        </div>
-
-                        {ticket.provider ? (
-                          <p className="text-xs text-muted-foreground">
-                            供應商：{ticket.provider}
-                          </p>
-                        ) : null}
-
-                        {ticket.itineraryItemTitle ? (
-                          <p className="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground">
-                            <Link2
-                              className="h-3 w-3 shrink-0"
-                              aria-hidden="true"
-                            />
-                            <span className="truncate">
-                              連動行程：{ticket.itineraryItemTitle}
-                            </span>
-                          </p>
-                        ) : null}
-                      </div>
-
-                      {ticket.bookingReference ? (
-                        <div className="flex shrink-0 items-center gap-1.5 rounded-sm border border-border bg-card px-2.5 py-1.5">
-                          <span className="font-mono text-xs font-bold tracking-wider text-foreground">
-                            {ticket.bookingReference}
-                          </span>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            aria-label={`複製 ${ticket.title} 訂位代號`}
-                            onClick={() =>
-                              handleCopyPnr(ticket.bookingReference!)
-                            }
-                            className="h-6 w-6"
-                          >
-                            <Copy className="h-3 w-3" aria-hidden="true" />
-                          </Button>
-                        </div>
-                      ) : null}
-                    </div>
-
-                    {ticket.holderName || ticket.seatOrRefDetail ? (
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                        {ticket.holderName ? (
-                          <span>
-                            持有人：
-                            <strong className="font-medium text-foreground">
-                              {ticket.holderName}
-                            </strong>
-                          </span>
-                        ) : null}
-                        {ticket.seatOrRefDetail ? (
-                          <span className="font-mono text-[11px]">
-                            明細：{ticket.seatOrRefDetail}
-                          </span>
-                        ) : null}
-                      </div>
-                    ) : null}
-
-                    {ticket.notes ? (
-                      <p className="break-words rounded-sm border border-border/70 bg-card px-2.5 py-1.5 text-xs leading-relaxed text-muted-foreground">
-                        {ticket.notes}
-                      </p>
-                    ) : null}
-
-                    {/* Action Bar */}
-                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                      {checkinCode ? (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setCheckinTicket(ticket)}
-                          className="h-7 gap-1.5 bg-card px-2.5 text-xs"
-                        >
-                          <QrCode className="h-3 w-3" aria-hidden="true" />
-                          <span>出示票證／QR</span>
-                        </Button>
-                      ) : null}
-
-                      {safeVoucherUrl ? (
-                        <Button
-                          asChild
-                          variant="outline"
-                          size="sm"
-                          className="h-7 bg-card px-2.5 text-xs"
-                        >
-                          <a
-                            href={safeVoucherUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            <ExternalLink
-                              className="h-3 w-3"
-                              aria-hidden="true"
-                            />
-                            <span>開啟外部憑證</span>
-                          </a>
-                        </Button>
-                      ) : null}
-
-                      {canEdit ? (
-                        <>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            disabled={isBusy || !isOnline}
-                            onClick={() => openEditDialog(ticket)}
-                            className="h-7 px-2 text-xs text-muted-foreground"
-                          >
-                            <Pencil className="h-3 w-3" aria-hidden="true" />
-                            <span>編輯</span>
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            disabled={isBusy || !isOnline}
-                            onClick={() => handleDeleteTicket(ticket)}
-                            className="h-7 px-2 text-xs text-destructive hover:text-destructive"
-                          >
-                            <Trash2 className="h-3 w-3" aria-hidden="true" />
-                            <span>刪除</span>
-                          </Button>
-                        </>
-                      ) : null}
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
+            {filteredTickets.map((ticket) => (
+              <TicketPassCard
+                key={ticket.id}
+                ticket={ticket}
+                canEdit={canEdit}
+                isBusy={busyTicketId === ticket.id}
+                isOnline={isOnline}
+                onShowCheckin={() => setCheckinTicket(ticket)}
+                onEdit={() => openEditDialog(ticket)}
+                onDelete={() => handleDeleteTicket(ticket)}
+              />
+            ))}
           </div>
         )}
       </div>

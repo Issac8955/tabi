@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/db";
 import {
   itineraryItems,
@@ -6,12 +6,19 @@ import {
   tripMembers,
   tripPins,
   tripPublicShares,
+  tripTickets,
   trips,
+  type BarcodeFormat,
   type BookingStatus,
+  type EmergencyInfo,
   type ItineraryCategory,
+  type QuickLinkItem,
+  type TicketStructuredMeta,
+  type TicketType,
   type TransitMeta,
   type TripPinCategory,
 } from "@/db/schema";
+import { BARCODE_FORMATS } from "@/lib/constants";
 import { addDaysToIsoDate, calculateTripDayCount } from "@/lib/date";
 import {
   generateRawInviteToken,
@@ -25,6 +32,11 @@ import {
   cloneSharedTripSchema,
   type CloneSharedTripInput,
 } from "@/lib/validations/share";
+import { sanitizeStructuredMeta } from "@/lib/validations/ticket";
+import {
+  sanitizeEmergencyInfo,
+  sanitizeQuickLinks,
+} from "@/lib/validations/trip";
 import { AppError } from "./errors";
 import { requireTripRole } from "./permissions";
 import type { TripRecord } from "./trips";
@@ -71,6 +83,22 @@ export interface PublicSharedPin {
   note: string | null;
 }
 
+export interface PublicSharedTicket {
+  id: string;
+  ticketType: TicketType;
+  title: string;
+  provider: string | null;
+  bookingReference: string | null;
+  holderName: string | null;
+  eventDate: string | null;
+  eventTime: string | null;
+  seatOrRefDetail: string | null;
+  voucherUrl: string | null;
+  qrPayload: string | null;
+  barcodeFormat: BarcodeFormat;
+  structuredMeta: TicketStructuredMeta | null;
+}
+
 export interface PublicSharedTripData {
   trip: {
     title: string;
@@ -80,10 +108,13 @@ export interface PublicSharedTripData {
     baseCurrency: string;
     centerLat: number | null;
     centerLng: number | null;
+    emergencyInfo: EmergencyInfo | null;
+    quickLinks: QuickLinkItem[];
   };
   days: PublicSharedDay[];
   items: PublicSharedItem[];
   pins: PublicSharedPin[];
+  sharedTickets: PublicSharedTicket[];
   cloneCount: number;
 }
 
@@ -236,85 +267,116 @@ async function loadActiveShareAndTemplate(
     throw new AppError("NOT_FOUND", "此公開分享連結無效或已停用");
   }
 
-  const [[trip], days, scheduledItems, pins] = await Promise.all([
-    tx
-      .select({
-        title: trips.title,
-        destination: trips.destination,
-        startDate: trips.startDate,
-        endDate: trips.endDate,
-        timezone: trips.timezone,
-        baseCurrency: trips.baseCurrency,
-        centerLat: trips.centerLat,
-        centerLng: trips.centerLng,
-      })
-      .from(trips)
-      .where(eq(trips.id, share.tripId))
-      .limit(1),
-    tx
-      .select({
-        id: tripDays.id,
-        dayNumber: tripDays.dayNumber,
-        title: tripDays.title,
-      })
-      .from(tripDays)
-      .where(eq(tripDays.tripId, share.tripId))
-      .orderBy(asc(tripDays.dayNumber)),
-    tx
-      .select({
-        tripDayId: itineraryItems.tripDayId,
-        spanEndDayId: itineraryItems.spanEndDayId,
-        bookingStatus: itineraryItems.bookingStatus,
-        isPlanB: itineraryItems.isPlanB,
-        category: itineraryItems.category,
-        title: itineraryItems.title,
-        startTime: itineraryItems.startTime,
-        endTime: itineraryItems.endTime,
-        locationName: itineraryItems.locationName,
-        address: itineraryItems.address,
-        localName: itineraryItems.localName,
-        localAddress: itineraryItems.localAddress,
-        localPhone: itineraryItems.localPhone,
-        mapUrl: itineraryItems.mapUrl,
-        lat: itineraryItems.lat,
-        lng: itineraryItems.lng,
-        transitMeta: itineraryItems.transitMeta,
-        sortOrder: itineraryItems.sortOrder,
-      })
-      .from(itineraryItems)
-      .where(
-        and(
-          eq(itineraryItems.tripId, share.tripId),
-          eq(itineraryItems.status, "scheduled"),
+  const [[trip], days, scheduledItems, pins, sharedTicketRows] =
+    await Promise.all([
+      tx
+        .select({
+          title: trips.title,
+          destination: trips.destination,
+          startDate: trips.startDate,
+          endDate: trips.endDate,
+          timezone: trips.timezone,
+          baseCurrency: trips.baseCurrency,
+          centerLat: trips.centerLat,
+          centerLng: trips.centerLng,
+          emergencyInfo: trips.emergencyInfo,
+          quickLinks: trips.quickLinks,
+        })
+        .from(trips)
+        .where(eq(trips.id, share.tripId))
+        .limit(1),
+      tx
+        .select({
+          id: tripDays.id,
+          dayNumber: tripDays.dayNumber,
+          title: tripDays.title,
+        })
+        .from(tripDays)
+        .where(eq(tripDays.tripId, share.tripId))
+        .orderBy(asc(tripDays.dayNumber)),
+      tx
+        .select({
+          tripDayId: itineraryItems.tripDayId,
+          spanEndDayId: itineraryItems.spanEndDayId,
+          bookingStatus: itineraryItems.bookingStatus,
+          isPlanB: itineraryItems.isPlanB,
+          category: itineraryItems.category,
+          title: itineraryItems.title,
+          startTime: itineraryItems.startTime,
+          endTime: itineraryItems.endTime,
+          locationName: itineraryItems.locationName,
+          address: itineraryItems.address,
+          localName: itineraryItems.localName,
+          localAddress: itineraryItems.localAddress,
+          localPhone: itineraryItems.localPhone,
+          mapUrl: itineraryItems.mapUrl,
+          lat: itineraryItems.lat,
+          lng: itineraryItems.lng,
+          transitMeta: itineraryItems.transitMeta,
+          sortOrder: itineraryItems.sortOrder,
+        })
+        .from(itineraryItems)
+        .where(
+          and(
+            eq(itineraryItems.tripId, share.tripId),
+            eq(itineraryItems.status, "scheduled"),
+          ),
+        )
+        .orderBy(asc(itineraryItems.sortOrder), asc(itineraryItems.createdAt)),
+      tx
+        .select({
+          id: tripPins.id,
+          label: tripPins.label,
+          category: tripPins.category,
+          lat: tripPins.lat,
+          lng: tripPins.lng,
+          note: tripPins.note,
+        })
+        .from(tripPins)
+        .where(eq(tripPins.tripId, share.tripId))
+        .orderBy(asc(tripPins.createdAt), asc(tripPins.label)),
+      tx
+        .select({
+          id: tripTickets.id,
+          ticketType: tripTickets.ticketType,
+          title: tripTickets.title,
+          provider: tripTickets.provider,
+          bookingReference: tripTickets.bookingReference,
+          holderName: tripTickets.holderName,
+          eventDate: tripTickets.eventDate,
+          eventTime: tripTickets.eventTime,
+          seatOrRefDetail: tripTickets.seatOrRefDetail,
+          voucherUrl: tripTickets.voucherUrl,
+          qrPayload: tripTickets.qrPayload,
+          barcodeFormat: tripTickets.barcodeFormat,
+          structuredMeta: tripTickets.structuredMeta,
+        })
+        .from(tripTickets)
+        .where(
+          and(
+            eq(tripTickets.tripId, share.tripId),
+            eq(tripTickets.visibility, "shared"),
+          ),
+        )
+        .orderBy(
+          sql`${tripTickets.eventDate} ASC NULLS LAST`,
+          sql`${tripTickets.eventTime} ASC NULLS LAST`,
+          desc(tripTickets.createdAt),
         ),
-      )
-      .orderBy(asc(itineraryItems.sortOrder), asc(itineraryItems.createdAt)),
-    tx
-      .select({
-        id: tripPins.id,
-        label: tripPins.label,
-        category: tripPins.category,
-        lat: tripPins.lat,
-        lng: tripPins.lng,
-        note: tripPins.note,
-      })
-      .from(tripPins)
-      .where(eq(tripPins.tripId, share.tripId))
-      .orderBy(asc(tripPins.createdAt), asc(tripPins.label)),
-  ]);
+    ]);
 
   if (!trip) {
     throw new AppError("NOT_FOUND", "此公開分享連結無效或已停用");
   }
 
-  return { share, trip, days, scheduledItems, pins };
+  return { share, trip, days, scheduledItems, pins, sharedTicketRows };
 }
 
 export async function getPublicSharedTripByToken(
   rawToken: string,
 ): Promise<PublicSharedTripData> {
   const db = getDb();
-  const { share, trip, days, scheduledItems, pins } =
+  const { share, trip, days, scheduledItems, pins, sharedTicketRows } =
     await loadActiveShareAndTemplate(db, rawToken);
 
   const dayNumberById = new Map(days.map((d) => [d.id, d.dayNumber]));
@@ -361,6 +423,29 @@ export async function getPublicSharedTripByToken(
     });
   }
 
+  const publicSharedTickets: PublicSharedTicket[] = sharedTicketRows.map(
+    (ticket) => ({
+      id: ticket.id,
+      ticketType: ticket.ticketType,
+      title: ticket.title,
+      provider: ticket.provider,
+      bookingReference: ticket.bookingReference,
+      holderName: ticket.holderName,
+      eventDate: ticket.eventDate,
+      eventTime: ticket.eventTime,
+      seatOrRefDetail: ticket.seatOrRefDetail,
+      voucherUrl:
+        ticket.voucherUrl && isSafeHttpUrl(ticket.voucherUrl)
+          ? ticket.voucherUrl
+          : null,
+      qrPayload: ticket.qrPayload,
+      barcodeFormat: BARCODE_FORMATS.includes(ticket.barcodeFormat)
+        ? ticket.barcodeFormat
+        : "qr",
+      structuredMeta: sanitizeStructuredMeta(ticket.structuredMeta),
+    }),
+  );
+
   return {
     trip: {
       title: trip.title,
@@ -370,6 +455,8 @@ export async function getPublicSharedTripByToken(
       baseCurrency: trip.baseCurrency,
       centerLat: trip.centerLat,
       centerLng: trip.centerLng,
+      emergencyInfo: sanitizeEmergencyInfo(trip.emergencyInfo),
+      quickLinks: sanitizeQuickLinks(trip.quickLinks),
     },
     days: days.map((d) => ({
       dayNumber: d.dayNumber,
@@ -377,6 +464,7 @@ export async function getPublicSharedTripByToken(
     })),
     items: publicItems,
     pins,
+    sharedTickets: publicSharedTickets,
     cloneCount: share.cloneCount,
   };
 }

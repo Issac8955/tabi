@@ -39,6 +39,8 @@ describe("PWA manifest and service worker rules", () => {
     expect(fs.existsSync(swPath)).toBe(true);
 
     const swCode = fs.readFileSync(swPath, "utf8");
+    expect(swCode).toContain("tabi-cache-v1.3.0");
+    expect(swCode).toContain("tabi-shell-v1.3.0");
     expect(swCode).toContain('request.method !== "GET"');
     expect(swCode).toContain("url.origin !== self.location.origin");
     expect(swCode).toContain('"/api/"');

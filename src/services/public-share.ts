@@ -4,10 +4,13 @@ import {
   itineraryItems,
   tripDays,
   tripMembers,
+  tripPins,
   tripPublicShares,
   trips,
   type BookingStatus,
   type ItineraryCategory,
+  type TransitMeta,
+  type TripPinCategory,
 } from "@/db/schema";
 import { addDaysToIsoDate, calculateTripDayCount } from "@/lib/date";
 import {
@@ -55,7 +58,17 @@ export interface PublicSharedItem {
   mapUrl: string | null;
   lat: number | null;
   lng: number | null;
+  transitMeta: TransitMeta | null;
   sortOrder: number;
+}
+
+export interface PublicSharedPin {
+  id: string;
+  label: string;
+  category: TripPinCategory;
+  lat: number;
+  lng: number;
+  note: string | null;
 }
 
 export interface PublicSharedTripData {
@@ -65,9 +78,12 @@ export interface PublicSharedTripData {
     dayCount: number;
     timezone: string;
     baseCurrency: string;
+    centerLat: number | null;
+    centerLng: number | null;
   };
   days: PublicSharedDay[];
   items: PublicSharedItem[];
+  pins: PublicSharedPin[];
   cloneCount: number;
 }
 
@@ -220,7 +236,7 @@ async function loadActiveShareAndTemplate(
     throw new AppError("NOT_FOUND", "此公開分享連結無效或已停用");
   }
 
-  const [[trip], days, scheduledItems] = await Promise.all([
+  const [[trip], days, scheduledItems, pins] = await Promise.all([
     tx
       .select({
         title: trips.title,
@@ -229,6 +245,8 @@ async function loadActiveShareAndTemplate(
         endDate: trips.endDate,
         timezone: trips.timezone,
         baseCurrency: trips.baseCurrency,
+        centerLat: trips.centerLat,
+        centerLng: trips.centerLng,
       })
       .from(trips)
       .where(eq(trips.id, share.tripId))
@@ -260,6 +278,7 @@ async function loadActiveShareAndTemplate(
         mapUrl: itineraryItems.mapUrl,
         lat: itineraryItems.lat,
         lng: itineraryItems.lng,
+        transitMeta: itineraryItems.transitMeta,
         sortOrder: itineraryItems.sortOrder,
       })
       .from(itineraryItems)
@@ -270,20 +289,32 @@ async function loadActiveShareAndTemplate(
         ),
       )
       .orderBy(asc(itineraryItems.sortOrder), asc(itineraryItems.createdAt)),
+    tx
+      .select({
+        id: tripPins.id,
+        label: tripPins.label,
+        category: tripPins.category,
+        lat: tripPins.lat,
+        lng: tripPins.lng,
+        note: tripPins.note,
+      })
+      .from(tripPins)
+      .where(eq(tripPins.tripId, share.tripId))
+      .orderBy(asc(tripPins.createdAt), asc(tripPins.label)),
   ]);
 
   if (!trip) {
     throw new AppError("NOT_FOUND", "此公開分享連結無效或已停用");
   }
 
-  return { share, trip, days, scheduledItems };
+  return { share, trip, days, scheduledItems, pins };
 }
 
 export async function getPublicSharedTripByToken(
   rawToken: string,
 ): Promise<PublicSharedTripData> {
   const db = getDb();
-  const { share, trip, days, scheduledItems } =
+  const { share, trip, days, scheduledItems, pins } =
     await loadActiveShareAndTemplate(db, rawToken);
 
   const dayNumberById = new Map(days.map((d) => [d.id, d.dayNumber]));
@@ -325,6 +356,7 @@ export async function getPublicSharedTripByToken(
       mapUrl: item.mapUrl && isSafeHttpUrl(item.mapUrl) ? item.mapUrl : null,
       lat: item.lat,
       lng: item.lng,
+      transitMeta: item.transitMeta,
       sortOrder: item.sortOrder,
     });
   }
@@ -336,12 +368,15 @@ export async function getPublicSharedTripByToken(
       dayCount,
       timezone: trip.timezone,
       baseCurrency: trip.baseCurrency,
+      centerLat: trip.centerLat,
+      centerLng: trip.centerLng,
     },
     days: days.map((d) => ({
       dayNumber: d.dayNumber,
       title: d.title,
     })),
     items: publicItems,
+    pins,
     cloneCount: share.cloneCount,
   };
 }
@@ -362,7 +397,7 @@ export async function clonePublicSharedTrip(
   const db = getDb();
 
   return db.transaction(async (tx) => {
-    const { share, trip: sourceTrip, days, scheduledItems } =
+    const { share, trip: sourceTrip, days, scheduledItems, pins } =
       await loadActiveShareAndTemplate(tx, rawToken);
 
     const dayCount =
@@ -385,6 +420,8 @@ export async function clonePublicSharedTrip(
         endDate: newEndDate,
         timezone: sourceTrip.timezone,
         baseCurrency: sourceTrip.baseCurrency,
+        centerLat: sourceTrip.centerLat,
+        centerLng: sourceTrip.centerLng,
       })
       .returning();
 
@@ -468,6 +505,7 @@ export async function clonePublicSharedTrip(
             item.mapUrl && isSafeHttpUrl(item.mapUrl) ? item.mapUrl : null,
           lat: item.lat,
           lng: item.lng,
+          transitMeta: item.transitMeta,
           sortOrder: item.sortOrder,
           notes: null,
         };
@@ -476,6 +514,19 @@ export async function clonePublicSharedTrip(
 
     if (itemsToInsert.length > 0) {
       await tx.insert(itineraryItems).values(itemsToInsert);
+    }
+
+    if (pins.length > 0) {
+      await tx.insert(tripPins).values(
+        pins.map((pin) => ({
+          tripId: createdTrip.id,
+          label: pin.label,
+          category: pin.category,
+          lat: pin.lat,
+          lng: pin.lng,
+          note: pin.note,
+        })),
+      );
     }
 
     const [updatedShare] = await tx

@@ -18,6 +18,7 @@ import {
 import { DEFAULT_BASE_CURRENCY } from "@/lib/constants";
 import { addDaysToIsoDate } from "@/lib/date";
 import {
+  buildTripCenterPayload,
   TripFormFields,
   type TripFormValues,
 } from "@/components/trips/trip-form-fields";
@@ -31,6 +32,8 @@ function getInitialValues(): TripFormValues {
     endDate: addDaysToIsoDate(today, 4),
     timezone: "Asia/Tokyo",
     baseCurrency: DEFAULT_BASE_CURRENCY,
+    centerLat: "",
+    centerLng: "",
   };
 }
 
@@ -46,10 +49,27 @@ export function CreateTripDialog() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setErrorMessage(null);
+
+    const centerCheck = buildTripCenterPayload(values);
+    if (!centerCheck.ok) {
+      setErrorMessage(centerCheck.message);
+      toast.error(centerCheck.message);
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
-      const result = await createTripAction(values);
+      const result = await createTripAction({
+        title: values.title,
+        destination: values.destination,
+        startDate: values.startDate,
+        endDate: values.endDate,
+        timezone: values.timezone,
+        baseCurrency: values.baseCurrency,
+        centerLat: centerCheck.centerLat,
+        centerLng: centerCheck.centerLng,
+      });
       if (!result.ok) {
         setErrorMessage(result.message);
         toast.error(result.message);
@@ -87,7 +107,7 @@ export function CreateTripDialog() {
         </Button>
       </DialogTrigger>
 
-      <DialogContent>
+      <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>建立新旅程</DialogTitle>
           <DialogDescription>

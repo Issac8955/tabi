@@ -5,6 +5,7 @@ import { ZodError } from "zod";
 import type { ActionResult } from "@/lib/action-result";
 import { getServerSession } from "@/lib/auth-session";
 import {
+  batchCreateItineraryItemsSchema,
   copyTripDaySchema,
   createItineraryItemSchema,
   moveItineraryItemSchema,
@@ -12,6 +13,7 @@ import {
   swapTripDaysSchema,
   updateItineraryItemSchema,
   updateTripDaySchema,
+  type BatchCreateItineraryItemsInput,
   type CopyTripDayInput,
   type CreateItineraryItemInput,
   type MoveItineraryItemInput,
@@ -22,6 +24,7 @@ import {
 } from "@/lib/validations/itinerary";
 import { AppError } from "@/services/errors";
 import {
+  batchCreateItineraryItems,
   copyTripDay,
   createItineraryItem,
   deleteItineraryItem,
@@ -363,6 +366,33 @@ export async function copyTripDayAction(
 
     const input = copyTripDaySchema.parse(rawInput);
     const result = await copyTripDay(session.user.id, tripId, input);
+    revalidateTripRoutes(tripId);
+    return { ok: true, data: result };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function batchCreateItineraryItemsAction(
+  tripId: string,
+  rawInput: BatchCreateItineraryItemsInput,
+): Promise<ActionResult<{ items: ItineraryItemRecord[] }>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再批次匯入行程",
+      };
+    }
+
+    const input = batchCreateItineraryItemsSchema.parse(rawInput);
+    const result = await batchCreateItineraryItems(
+      session.user.id,
+      tripId,
+      input,
+    );
     revalidateTripRoutes(tripId);
     return { ok: true, data: result };
   } catch (error) {

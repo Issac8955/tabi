@@ -8,6 +8,7 @@ import {
   doublePrecision,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   text,
@@ -69,6 +70,37 @@ export type ItineraryCategory =
 export type ExpenseSplitMode = (typeof expenseSplitModeEnum.enumValues)[number];
 export type TicketType = (typeof ticketTypeEnum.enumValues)[number];
 export type TicketVisibility = (typeof ticketVisibilityEnum.enumValues)[number];
+
+export const TRANSIT_MODES = [
+  "rail",
+  "bus",
+  "flight",
+  "car",
+  "charter",
+  "ferry",
+  "walk",
+  "other",
+] as const;
+export type TransitMode = (typeof TRANSIT_MODES)[number];
+
+export interface TransitMeta {
+  mode: TransitMode;
+  lineName: string | null;
+  platformOrGate: string | null;
+  durationMinutes: number | null;
+  fareAmount: number | null;
+  fareCurrency: string | null;
+  contactNote: string | null;
+}
+
+export const TRIP_PIN_CATEGORIES = [
+  "hotel",
+  "station",
+  "convenience",
+  "meeting",
+  "other",
+] as const;
+export type TripPinCategory = (typeof TRIP_PIN_CATEGORIES)[number];
 
 // ---------------------------------------------------------------------------
 // Better Auth Tables
@@ -181,6 +213,8 @@ export const trips = pgTable(
     endDate: date("end_date", { mode: "string" }).notNull(),
     timezone: text("timezone").notNull(),
     baseCurrency: text("base_currency").default("HKD").notNull(),
+    centerLat: doublePrecision("center_lat"),
+    centerLng: doublePrecision("center_lng"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -189,6 +223,18 @@ export const trips = pgTable(
   },
   (table) => [
     check("trips_end_date_after_start_date", sql`${table.endDate} >= ${table.startDate}`),
+    check(
+      "trips_center_coords_pair",
+      sql`(${table.centerLat} IS NULL) = (${table.centerLng} IS NULL)`,
+    ),
+    check(
+      "trips_center_lat_range",
+      sql`(${table.centerLat} IS NULL OR (${table.centerLat} >= -90 AND ${table.centerLat} <= 90))`,
+    ),
+    check(
+      "trips_center_lng_range",
+      sql`(${table.centerLng} IS NULL OR (${table.centerLng} >= -180 AND ${table.centerLng} <= 180))`,
+    ),
   ],
 );
 
@@ -271,6 +317,7 @@ export const itineraryItems = pgTable(
     mapUrl: text("map_url"),
     lat: doublePrecision("lat"),
     lng: doublePrecision("lng"),
+    transitMeta: jsonb("transit_meta").$type<TransitMeta | null>(),
     sortOrder: integer("sort_order").default(0).notNull(),
     notes: text("notes"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -577,6 +624,46 @@ export const tripPublicShares = pgTable(
     check(
       "trip_public_shares_clone_count_non_negative",
       sql`${table.cloneCount} >= 0`,
+    ),
+  ],
+);
+
+export const tripPins = pgTable(
+  "trip_pins",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    tripId: text("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    label: text("label").notNull(),
+    category: text("category")
+      .$type<TripPinCategory>()
+      .default("other")
+      .notNull(),
+    lat: doublePrecision("lat").notNull(),
+    lng: doublePrecision("lng").notNull(),
+    note: text("note"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at")
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("trip_pins_trip_idx").on(table.tripId),
+    check(
+      "trip_pins_category_check",
+      sql`${table.category} IN ('hotel', 'station', 'convenience', 'meeting', 'other')`,
+    ),
+    check(
+      "trip_pins_lat_range",
+      sql`${table.lat} >= -90 AND ${table.lat} <= 90`,
+    ),
+    check(
+      "trip_pins_lng_range",
+      sql`${table.lng} >= -180 AND ${table.lng} <= 180`,
     ),
   ],
 );

@@ -1,6 +1,13 @@
-import { BOOKING_STATUS_VALUES, type BookingStatus, type TripRole } from "@/db/schema";
+import {
+  BOOKING_STATUS_VALUES,
+  TRANSIT_MODES,
+  type BookingStatus,
+  type TransitMeta,
+  type TransitMode,
+  type TripRole,
+} from "@/db/schema";
 import { isValidLocalPhone } from "@/lib/itinerary-ops";
-import { isSafeHttpUrl } from "@/lib/maps";
+import { isSafeHttpUrl, isValidCoordinates } from "@/lib/maps";
 import type { ItineraryItemRecord } from "@/services/itinerary";
 import type { TicketDetail } from "@/services/tickets";
 import type { TripDayRecord, TripRecord } from "@/services/trips";
@@ -60,7 +67,49 @@ function makeSnapshotKey(userId: string, tripId: string): string {
   return `${userId}::${tripId}`;
 }
 
+function sanitizeTransitMeta(raw: unknown): TransitMeta | null {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  const mode = TRANSIT_MODES.includes(obj.mode as TransitMode)
+    ? (obj.mode as TransitMode)
+    : null;
+  if (!mode) {
+    return null;
+  }
+  const cleanStr = (v: unknown, maxLen: number) =>
+    typeof v === "string" && v.trim().length > 0 ? v.trim().slice(0, maxLen) : null;
+  const durationMinutes =
+    typeof obj.durationMinutes === "number" &&
+    Number.isInteger(obj.durationMinutes) &&
+    obj.durationMinutes > 0
+      ? obj.durationMinutes
+      : null;
+  const fareAmount =
+    typeof obj.fareAmount === "number" &&
+    Number.isFinite(obj.fareAmount) &&
+    obj.fareAmount >= 0
+      ? obj.fareAmount
+      : null;
+  const fareCurrency =
+    typeof obj.fareCurrency === "string" && /^[A-Z]{3}$/.test(obj.fareCurrency.trim().toUpperCase())
+      ? obj.fareCurrency.trim().toUpperCase()
+      : null;
+
+  return {
+    mode,
+    lineName: cleanStr(obj.lineName, 80),
+    platformOrGate: cleanStr(obj.platformOrGate, 40),
+    durationMinutes,
+    fareAmount,
+    fareCurrency,
+    contactNote: cleanStr(obj.contactNote, 200),
+  };
+}
+
 export function sanitizeTripRecord(raw: TripRecord): TripRecord {
+  const hasValidCenter = isValidCoordinates(raw.centerLat, raw.centerLng);
   return {
     id: String(raw.id),
     title: String(raw.title),
@@ -69,6 +118,8 @@ export function sanitizeTripRecord(raw: TripRecord): TripRecord {
     endDate: String(raw.endDate),
     timezone: String(raw.timezone),
     baseCurrency: String(raw.baseCurrency),
+    centerLat: hasValidCenter ? (raw.centerLat as number) : null,
+    centerLng: hasValidCenter ? (raw.centerLng as number) : null,
     createdAt: toValidDate(raw.createdAt),
     updatedAt: toValidDate(raw.updatedAt),
   };
@@ -121,6 +172,7 @@ export function sanitizeItineraryItemRecord(
     mapUrl: safeMapUrl,
     lat: typeof raw.lat === "number" && Number.isFinite(raw.lat) ? raw.lat : null,
     lng: typeof raw.lng === "number" && Number.isFinite(raw.lng) ? raw.lng : null,
+    transitMeta: sanitizeTransitMeta(raw.transitMeta),
     sortOrder: Number(raw.sortOrder),
     notes: raw.notes ?? null,
     createdAt: toValidDate(raw.createdAt),

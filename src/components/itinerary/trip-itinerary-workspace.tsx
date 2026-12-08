@@ -22,6 +22,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import {
+  AlertTriangle,
   ArrowLeftRight,
   ArrowUpDown,
   Copy,
@@ -29,6 +30,7 @@ import {
   List,
   Map as MapIcon,
   Plus,
+  Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -44,6 +46,7 @@ import {
 import { CategoryStamp } from "@/components/itinerary/category-stamp";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { DayHeaderEditor } from "@/components/itinerary/day-header-editor";
+import { DayWeatherStrip } from "@/components/itinerary/day-weather-strip";
 import {
   DayOpsDialog,
   type DayOpsMode,
@@ -51,27 +54,38 @@ import {
 import { DroppableContainer } from "@/components/itinerary/droppable-container";
 import { ItineraryItemDialog } from "@/components/itinerary/itinerary-item-dialog";
 import { PlanBDrawer } from "@/components/itinerary/plan-b-drawer";
+import { QuickImportDialog } from "@/components/itinerary/quick-import-dialog";
 import { SortableStubCard } from "@/components/itinerary/sortable-stub-card";
 import { SpanBannerStrip } from "@/components/itinerary/span-banner-strip";
 import { TripRouteMapPanel } from "@/components/itinerary/trip-route-map-panel";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { addDaysToIsoDate } from "@/lib/date";
+import {
+  calculateDayLegDistances,
+  detectDayTimeOverlaps,
+} from "@/lib/itinerary-analysis";
 import { computeSpanBannersByDayId } from "@/lib/itinerary-ops";
 import { isValidCoordinates } from "@/lib/maps";
-import { getInitialCenterForTimezone } from "@/lib/route-map";
+import {
+  formatDistanceKm,
+  getInitialCenterForTrip,
+} from "@/lib/route-map";
 import { cn } from "@/lib/utils";
+import type { DayWeatherForecast } from "@/lib/weather";
 import {
   sortWishlistItems,
   type WishlistSortMode,
 } from "@/lib/wishlist-sort";
 import type { ItineraryItemWithVotes } from "@/services/itinerary";
+import type { TripPinRecord } from "@/services/pins";
 import type { TripDayRecord, TripRecord } from "@/services/trips";
 
 interface TripItineraryWorkspaceProps {
   trip: TripRecord;
   days: TripDayRecord[];
   items: ItineraryItemWithVotes[];
+  initialPins?: TripPinRecord[];
   canEdit: boolean;
 }
 
@@ -95,12 +109,24 @@ export function TripItineraryWorkspace({
   trip,
   days,
   items,
+  initialPins = [],
   canEdit,
 }: TripItineraryWorkspaceProps) {
   const router = useRouter();
   const isOnline = useOnlineStatus();
   const effectiveCanEdit = canEdit && isOnline;
   const [itemsState, setItemsState] = useState<ItineraryItemWithVotes[]>(items);
+  const [pinsState, setPinsState] = useState<TripPinRecord[]>(initialPins);
+  const [weatherByDayId, setWeatherByDayId] = useState<
+    Record<string, DayWeatherForecast>
+  >({});
+  const [weatherLoading, setWeatherLoading] = useState(false);
+  const [quickImportDay, setQuickImportDay] = useState<TripDayRecord | null>(
+    null,
+  );
+  const [planBExpandTriggers, setPlanBExpandTriggers] = useState<
+    Record<string, number>
+  >({});
   const [activeView, setActiveView] = useState<"list" | "map">("list");
   const [mobileFilter, setMobileFilter] = useState<
     "all" | "timeline" | "wishlist"
@@ -129,6 +155,48 @@ export function TripItineraryWorkspace({
   useEffect(() => {
     setItemsState(items);
   }, [items]);
+
+  useEffect(() => {
+    setPinsState(initialPins);
+  }, [initialPins]);
+
+  useEffect(() => {
+    if (!isOnline) {
+      return;
+    }
+
+    const controller = new AbortController();
+    setWeatherLoading(true);
+
+    fetch(`/api/trips/${trip.id}/weather`, {
+      signal: controller.signal,
+      cache: "no-store",
+    })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          ok?: boolean;
+          data?: { days?: DayWeatherForecast[] };
+        };
+        if (json.ok && Array.isArray(json.data?.days)) {
+          const map: Record<string, DayWeatherForecast> = {};
+          for (const d of json.data.days) {
+            map[d.dayId] = d;
+          }
+          setWeatherByDayId(map);
+        }
+      })
+      .catch(() => {
+        // Silent degradation on abort or network failure
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setWeatherLoading(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [trip.id, trip.centerLat, trip.centerLng, items, isOnline]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -215,8 +283,8 @@ export function TripItineraryWorkspace({
         zoom: 13,
       };
     }
-    return getInitialCenterForTimezone(trip.timezone);
-  }, [itemsState, trip.timezone]);
+    return getInitialCenterForTrip(trip);
+  }, [itemsState, trip]);
 
   function resolveContainerForOverId(overId: string): string | null {
     if (overId === WISHLIST_CONTAINER_ID || dayIdSet.has(overId)) {
@@ -557,6 +625,7 @@ export function TripItineraryWorkspace({
         mapUrl: item.mapUrl,
         lat: item.lat,
         lng: item.lng,
+        transitMeta: item.transitMeta,
         notes: item.notes,
       });
       if (!result.ok) {
@@ -599,6 +668,7 @@ export function TripItineraryWorkspace({
         mapUrl: item.mapUrl,
         lat: item.lat,
         lng: item.lng,
+        transitMeta: item.transitMeta,
         notes: item.notes,
       });
       if (!result.ok) {
@@ -769,8 +839,17 @@ export function TripItineraryWorkspace({
             trip={trip}
             days={days}
             items={itemsState}
+            pins={pinsState}
             canEdit={effectiveCanEdit}
             onEditItem={openEdit}
+            onPinCreated={(pin) => {
+              setPinsState((prev) => [...prev, pin]);
+              router.refresh();
+            }}
+            onPinDeleted={(pinId) => {
+              setPinsState((prev) => prev.filter((p) => p.id !== pinId));
+              router.refresh();
+            }}
           />
         ) : (
         <DndContext
@@ -814,6 +893,12 @@ export function TripItineraryWorkspace({
                   const calendarDate = addDaysToIsoDate(
                     trip.startDate,
                     day.dayNumber - 1,
+                  );
+                  const dayWeather = weatherByDayId[day.id] ?? null;
+                  const distanceAnalysis = calculateDayLegDistances(dayItems);
+                  const overlapAnalysis = detectDayTimeOverlaps(dayItems);
+                  const overlappingIdSet = new Set(
+                    overlapAnalysis.overlappingItemIds,
                   );
 
                   return (
@@ -873,6 +958,19 @@ export function TripItineraryWorkspace({
                                 type="button"
                                 variant="outline"
                                 size="sm"
+                                data-testid={`day-quick-import-btn-${day.dayNumber}`}
+                                disabled={!isOnline}
+                                onClick={() => setQuickImportDay(day)}
+                                className="h-7 bg-surface px-2 text-xs"
+                              >
+                                <Sparkles className="h-3 w-3" aria-hidden="true" />
+                                <span>快速匯入</span>
+                              </Button>
+
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
                                 disabled={!isOnline}
                                 onClick={() => openCreateForDay(day.id)}
                                 className="h-7 bg-surface px-2.5 text-xs"
@@ -892,6 +990,24 @@ export function TripItineraryWorkspace({
                             onUpdated={() => router.refresh()}
                           />
                         </div>
+
+                        <DayWeatherStrip
+                          weather={dayWeather}
+                          loading={weatherLoading}
+                          onJumpToPlanB={() => {
+                            setPlanBExpandTriggers((prev) => ({
+                              ...prev,
+                              [day.id]: (prev[day.id] ?? 0) + 1,
+                            }));
+                            const target = document.querySelector(
+                              `[data-testid="plan-b-drawer-day-${day.dayNumber}"]`,
+                            );
+                            target?.scrollIntoView({
+                              behavior: "smooth",
+                              block: "nearest",
+                            });
+                          }}
+                        />
                       </Card>
 
                       <SpanBannerStrip
@@ -902,6 +1018,35 @@ export function TripItineraryWorkspace({
                         onEdit={openEdit}
                         onDelete={handleDelete}
                       />
+
+                      {overlapAnalysis.overlaps.length > 0 ? (
+                        <div
+                          role="status"
+                          data-testid={`day-overlap-warning-${day.dayNumber}`}
+                          style={{
+                            borderColor:
+                              "color-mix(in srgb, var(--stamp-attraction) 45%, transparent)",
+                            backgroundColor:
+                              "color-mix(in srgb, var(--stamp-attraction) 10%, transparent)",
+                          }}
+                          className="flex items-start gap-2 rounded-md border px-3 py-2 text-xs text-foreground"
+                        >
+                          <AlertTriangle
+                            className="mt-0.5 h-4 w-4 shrink-0 text-[color:var(--stamp-attraction)]"
+                            aria-hidden="true"
+                          />
+                          <div className="space-y-0.5">
+                            <p className="font-semibold">
+                              偵測到 {overlapAnalysis.overlaps.length} 處時間重疊提醒
+                            </p>
+                            <p className="text-muted-foreground">
+                              {overlapAnalysis.overlaps
+                                .map((o) => o.message)
+                                .join("；")}
+                            </p>
+                          </div>
+                        </div>
+                      ) : null}
 
                       <DroppableContainer containerId={day.id}>
                         <SortableContext
@@ -916,28 +1061,63 @@ export function TripItineraryWorkspace({
                             </div>
                           ) : (
                             <div className="space-y-2">
-                              {dayItems.map((item, index) => (
-                                <SortableStubCard
-                                  key={item.id}
-                                  item={item}
-                                  destination={trip.destination}
-                                  tripStartDate={trip.startDate}
-                                  days={days}
-                                  canEdit={effectiveCanEdit}
-                                  canDrag={effectiveCanEdit}
-                                  isOffline={!isOnline}
-                                  isFirst={index === 0}
-                                  isLast={index === dayItems.length - 1}
-                                  isBusy={busyItemId === item.id}
-                                  onEdit={openEdit}
-                                  onDelete={handleDelete}
-                                  onReorder={handleReorder}
-                                  onMoveToWishlist={handleMoveToWishlist}
-                                  onDemoteToPlanB={handleDemoteToPlanB}
-                                  onScheduleToDay={handleScheduleToDay}
-                                  onToggleVote={handleToggleVote}
-                                />
-                              ))}
+                              {dayItems.map((item, index) => {
+                                const legFromPrev =
+                                  distanceAnalysis.legByToItemId[item.id];
+                                return (
+                                  <div key={item.id} className="space-y-1.5">
+                                    {legFromPrev ? (
+                                      <div
+                                        data-testid="day-leg-distance"
+                                        className="flex flex-wrap items-center gap-2 pl-3 font-mono text-[11px] text-muted-foreground tabular-nums"
+                                      >
+                                        <span>
+                                          ↓ 直線約{" "}
+                                          {formatDistanceKm(
+                                            legFromPrev.distanceKm,
+                                          )}
+                                        </span>
+                                        {legFromPrev.hint ? (
+                                          <span
+                                            style={{
+                                              color: "var(--stamp-attraction)",
+                                              borderColor:
+                                                "color-mix(in srgb, var(--stamp-attraction) 40%, transparent)",
+                                              backgroundColor:
+                                                "color-mix(in srgb, var(--stamp-attraction) 10%, transparent)",
+                                            }}
+                                            className="rounded-sm border px-1.5 py-0.5 font-sans text-[10px] font-medium"
+                                          >
+                                            {legFromPrev.hint}
+                                          </span>
+                                        ) : null}
+                                      </div>
+                                    ) : null}
+                                    <SortableStubCard
+                                      item={item}
+                                      destination={trip.destination}
+                                      tripStartDate={trip.startDate}
+                                      days={days}
+                                      canEdit={effectiveCanEdit}
+                                      canDrag={effectiveCanEdit}
+                                      isOffline={!isOnline}
+                                      isFirst={index === 0}
+                                      isLast={index === dayItems.length - 1}
+                                      isBusy={busyItemId === item.id}
+                                      hasTimeOverlap={overlappingIdSet.has(
+                                        item.id,
+                                      )}
+                                      onEdit={openEdit}
+                                      onDelete={handleDelete}
+                                      onReorder={handleReorder}
+                                      onMoveToWishlist={handleMoveToWishlist}
+                                      onDemoteToPlanB={handleDemoteToPlanB}
+                                      onScheduleToDay={handleScheduleToDay}
+                                      onToggleVote={handleToggleVote}
+                                    />
+                                  </div>
+                                );
+                              })}
                             </div>
                           )}
                         </SortableContext>
@@ -955,6 +1135,7 @@ export function TripItineraryWorkspace({
                         }))}
                         canEdit={effectiveCanEdit}
                         busyItemId={busyItemId}
+                        expandTrigger={planBExpandTriggers[day.id] ?? 0}
                         onAddPlanB={() => openCreateForDay(day.id, true)}
                         onPromote={handlePromotePlanB}
                         onSwapWithMain={handleSwapWithMain}
@@ -1093,6 +1274,19 @@ export function TripItineraryWorkspace({
         days={days}
         sourceDay={dayOpsState.sourceDay}
         onCompleted={() => router.refresh()}
+      />
+
+      <QuickImportDialog
+        open={Boolean(quickImportDay)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setQuickImportDay(null);
+          }
+        }}
+        tripId={trip.id}
+        tripStartDate={trip.startDate}
+        day={quickImportDay}
+        onImported={() => router.refresh()}
       />
     </>
   );

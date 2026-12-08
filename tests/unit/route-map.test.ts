@@ -48,6 +48,7 @@ function makeItem(
     mapUrl: null,
     lat: null,
     lng: null,
+    transitMeta: null,
     sortOrder: 0,
     notes: null,
     createdAt: now,

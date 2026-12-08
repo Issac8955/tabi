@@ -31,6 +31,8 @@ export interface TripSummary {
   endDate: string;
   timezone: string;
   baseCurrency: string;
+  centerLat: number | null;
+  centerLng: number | null;
   createdAt: Date;
   updatedAt: Date;
   role: TripRole;
@@ -213,6 +215,8 @@ export async function createTrip(
         endDate: input.endDate,
         timezone: input.timezone,
         baseCurrency: input.baseCurrency,
+        centerLat: input.centerLat,
+        centerLng: input.centerLng,
       })
       .returning();
 
@@ -301,6 +305,8 @@ export async function updateTrip(
         endDate: input.endDate,
         timezone: input.timezone,
         baseCurrency: input.baseCurrency,
+        centerLat: input.centerLat,
+        centerLng: input.centerLng,
         updatedAt: new Date(),
       })
       .where(eq(trips.id, tripId))

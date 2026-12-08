@@ -50,6 +50,13 @@
       "when": 1796653916408,
       "tag": "0006_m2_itinerary_ops_and_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796737660591,
+      "tag": "0007_m2_weather_transit_pins",
+      "breakpoints": true
     }
   ]
 }

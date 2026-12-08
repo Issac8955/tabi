@@ -47,6 +47,8 @@ const sampleTrip: TripRecord = {
   endDate: "2026-04-05",
   timezone: "Asia/Tokyo",
   baseCurrency: "HKD",
+  centerLat: null,
+  centerLng: null,
   createdAt: new Date("2026-03-01T00:00:00Z"),
   updatedAt: new Date("2026-03-02T00:00:00Z"),
 };
@@ -81,6 +83,7 @@ const sampleItem: ItineraryItemRecord = {
   mapUrl: "https://maps.google.com/?q=Narita+Airport",
   lat: 35.772,
   lng: 140.3929,
+  transitMeta: null,
   sortOrder: 0,
   notes: "領取西瓜卡",
   createdAt: new Date("2026-03-01T00:00:00Z"),

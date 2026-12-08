@@ -150,3 +150,61 @@ export const BOOKING_STATUS_META: Record<BookingStatusValue, BookingStatusMeta> 
   waitlist: { label: "候補", cssVar: "var(--stamp-attraction)" },
   cancelled: { label: "已取消", cssVar: "var(--stamp-food)" },
 };
+
+export const TRANSIT_MODES = [
+  "rail",
+  "bus",
+  "flight",
+  "car",
+  "charter",
+  "ferry",
+  "walk",
+  "other",
+] as const;
+
+export type TransitModeValue = (typeof TRANSIT_MODES)[number];
+
+export const TRANSIT_MODE_META: Record<
+  TransitModeValue,
+  { readonly label: string }
+> = {
+  rail: { label: "鐵路" },
+  bus: { label: "巴士" },
+  flight: { label: "航班" },
+  car: { label: "自駕" },
+  charter: { label: "包車" },
+  ferry: { label: "渡輪" },
+  walk: { label: "步行" },
+  other: { label: "其他" },
+};
+
+export const TRIP_PIN_CATEGORIES = [
+  "hotel",
+  "station",
+  "convenience",
+  "meeting",
+  "other",
+] as const;
+
+export type TripPinCategoryValue = (typeof TRIP_PIN_CATEGORIES)[number];
+
+export interface TripPinCategoryMeta {
+  readonly label: string;
+  readonly shortCode: string;
+  readonly cssVar: string;
+}
+
+export const TRIP_PIN_CATEGORY_META: Record<
+  TripPinCategoryValue,
+  TripPinCategoryMeta
+> = {
+  hotel: { label: "酒店", shortCode: "宿", cssVar: "var(--stamp-lodging)" },
+  station: { label: "車站", shortCode: "站", cssVar: "var(--stamp-transit)" },
+  convenience: {
+    label: "便利店",
+    shortCode: "店",
+    cssVar: "var(--stamp-attraction)",
+  },
+  meeting: { label: "集合點", shortCode: "集", cssVar: "var(--stamp-flight)" },
+  other: { label: "參考地標", shortCode: "標", cssVar: "var(--stamp-other)" },
+};

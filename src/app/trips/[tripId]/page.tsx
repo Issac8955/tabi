@@ -8,6 +8,7 @@ import { getServerSession } from "@/lib/auth-session";
 import { resolveSafeNextPath } from "@/lib/safe-redirect";
 import { AppError } from "@/services/errors";
 import { getTripItinerary } from "@/services/itinerary";
+import { listTripPins } from "@/services/pins";
 
 export const dynamic = "force-dynamic";
 
@@ -24,8 +25,12 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
   }
 
   let data;
+  let pins;
   try {
-    data = await getTripItinerary(session.user.id, tripId);
+    [data, pins] = await Promise.all([
+      getTripItinerary(session.user.id, tripId),
+      listTripPins(session.user.id, tripId),
+    ]);
   } catch (error) {
     if (error instanceof AppError && error.code === "NOT_FOUND") {
       notFound();
@@ -111,6 +116,7 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
         trip={trip}
         days={days}
         items={items}
+        initialPins={pins}
         canEdit={canEdit}
       />
     </main>

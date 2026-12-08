@@ -64,6 +64,7 @@ interface PlanBDrawerProps<T extends PlanBDisplayItem> {
   canEdit?: boolean;
   busyItemId?: string | null;
   defaultOpen?: boolean;
+  expandTrigger?: number;
   onAddPlanB?: () => void;
   onPromote?: (item: T) => void;
   onSwapWithMain?: (planBItem: T, mainItemId: string) => Promise<void> | void;
@@ -79,6 +80,7 @@ export function PlanBDrawer<T extends PlanBDisplayItem>({
   canEdit = false,
   busyItemId = null,
   defaultOpen = false,
+  expandTrigger = 0,
   onAddPlanB,
   onPromote,
   onSwapWithMain,
@@ -98,6 +100,12 @@ export function PlanBDrawer<T extends PlanBDisplayItem>({
     }
     prevCountRef.current = planBItems.length;
   }, [planBItems.length]);
+
+  useEffect(() => {
+    if (expandTrigger > 0) {
+      setExpanded(true);
+    }
+  }, [expandTrigger]);
 
   if (!canEdit && planBItems.length === 0) {
     return null;

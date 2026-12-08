@@ -8,6 +8,7 @@ import {
 } from "@/components/itinerary/span-banner-strip";
 import { PublicShareCloneBar } from "@/components/share/public-share-clone-bar";
 import { PublicShareItemCard } from "@/components/share/public-share-item-card";
+import { PublicShareViewContainer } from "@/components/share/public-share-map-panel";
 import { ThemeSwitcher } from "@/components/theme/theme-switcher";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -83,7 +84,7 @@ export default async function PublicSharePage({ params }: PublicSharePageProps) 
 
   const session = await getServerSession();
   const isSignedIn = Boolean(session);
-  const { trip, days, items, cloneCount } = sharedData;
+  const { trip, days, items, pins, cloneCount } = sharedData;
 
   const itemsByDayNumber = new Map<number, typeof items>();
   const planBByDayNumber = new Map<number, typeof items>();
@@ -202,71 +203,80 @@ export default async function PublicSharePage({ params }: PublicSharePageProps) 
         </nav>
       ) : null}
 
-      {/* Day-by-Day Read-Only Schedule */}
-      <div className="space-y-5">
-        {days.map((day) => {
-          const dayItems = itemsByDayNumber.get(day.dayNumber) ?? [];
-          const dayPlanBItems = planBByDayNumber.get(day.dayNumber) ?? [];
-          const rawSpanBanners = spanBannersByDayNumber.get(day.dayNumber) ?? [];
-          const daySpanBanners = rawSpanBanners.map((entry) => ({
-            ...entry,
-            item: entry.item as typeof entry.item & SpanBannerDisplayItem,
-          }));
+      {/* Day-by-Day Read-Only Schedule & Multi-Day Map */}
+      <PublicShareViewContainer
+        trip={trip}
+        days={days}
+        items={items}
+        pins={pins}
+        listContent={
+          <div className="space-y-5">
+            {days.map((day) => {
+              const dayItems = itemsByDayNumber.get(day.dayNumber) ?? [];
+              const dayPlanBItems = planBByDayNumber.get(day.dayNumber) ?? [];
+              const rawSpanBanners =
+                spanBannersByDayNumber.get(day.dayNumber) ?? [];
+              const daySpanBanners = rawSpanBanners.map((entry) => ({
+                ...entry,
+                item: entry.item as typeof entry.item & SpanBannerDisplayItem,
+              }));
 
-          return (
-            <section
-              key={day.dayNumber}
-              id={`share-day-${day.dayNumber}`}
-              className="space-y-2.5"
-            >
-              <Card className="overflow-hidden border-border bg-card">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/45 px-4 py-2.5">
-                  <span className="font-mono text-xs font-semibold tracking-wider text-foreground tabular-nums">
-                    DAY {String(day.dayNumber).padStart(2, "0")}
-                  </span>
-                  <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                    {dayItems.length} 個行程
-                  </span>
-                </div>
+              return (
+                <section
+                  key={day.dayNumber}
+                  id={`share-day-${day.dayNumber}`}
+                  className="space-y-2.5"
+                >
+                  <Card className="overflow-hidden border-border bg-card">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/45 px-4 py-2.5">
+                      <span className="font-mono text-xs font-semibold tracking-wider text-foreground tabular-nums">
+                        DAY {String(day.dayNumber).padStart(2, "0")}
+                      </span>
+                      <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                        {dayItems.length} 個行程
+                      </span>
+                    </div>
 
-                {day.title ? (
-                  <div className="bg-surface px-4 py-2.5 text-sm font-medium text-foreground">
-                    {day.title}
-                  </div>
-                ) : null}
-              </Card>
+                    {day.title ? (
+                      <div className="bg-surface px-4 py-2.5 text-sm font-medium text-foreground">
+                        {day.title}
+                      </div>
+                    ) : null}
+                  </Card>
 
-              <SpanBannerStrip
-                banners={daySpanBanners}
-                destination={trip.destination}
-              />
+                  <SpanBannerStrip
+                    banners={daySpanBanners}
+                    destination={trip.destination}
+                  />
 
-              {dayItems.length === 0 ? (
-                <div className="rounded-md border border-dashed border-border bg-card/70 px-4 py-5 text-center text-xs text-muted-foreground">
-                  此日尚未公開已排程項目。
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {dayItems.map((item, idx) => (
-                    <PublicShareItemCard
-                      key={`${day.dayNumber}-${item.sortOrder}-${idx}`}
-                      item={item}
-                      destination={trip.destination}
-                    />
-                  ))}
-                </div>
-              )}
+                  {dayItems.length === 0 ? (
+                    <div className="rounded-md border border-dashed border-border bg-card/70 px-4 py-5 text-center text-xs text-muted-foreground">
+                      此日尚未公開已排程項目。
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {dayItems.map((item, idx) => (
+                        <PublicShareItemCard
+                          key={`${day.dayNumber}-${item.sortOrder}-${idx}`}
+                          item={item}
+                          destination={trip.destination}
+                        />
+                      ))}
+                    </div>
+                  )}
 
-              <PlanBDrawer
-                dayNumber={day.dayNumber}
-                destination={trip.destination}
-                planBItems={dayPlanBItems}
-                defaultOpen={false}
-              />
-            </section>
-          );
-        })}
-      </div>
+                  <PlanBDrawer
+                    dayNumber={day.dayNumber}
+                    destination={trip.destination}
+                    planBItems={dayPlanBItems}
+                    defaultOpen={false}
+                  />
+                </section>
+              );
+            })}
+          </div>
+        }
+      />
     </main>
   );
 }

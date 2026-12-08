@@ -65,6 +65,7 @@ function buildWebServerEnv(testDatabaseUrl: string): Record<string, string> {
       ["tabi", "local", "e2e", "session", "fallback", "key"].join("-"),
     GOOGLE_CLIENT_ID: "",
     GOOGLE_CLIENT_SECRET: "",
+    TABI_DISABLE_EXTERNAL_WEATHER: "1",
   };
 }
 

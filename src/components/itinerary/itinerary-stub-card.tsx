@@ -20,6 +20,7 @@ import {
 import { BookingStatusStamp } from "@/components/itinerary/booking-status-stamp";
 import { CategoryStamp } from "@/components/itinerary/category-stamp";
 import { LocalAddressDialog } from "@/components/itinerary/local-address-dialog";
+import { TransitMetaStrip } from "@/components/itinerary/transit-meta-strip";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -48,6 +49,7 @@ interface ItineraryStubCardProps {
   isFirst: boolean;
   isLast: boolean;
   isBusy: boolean;
+  hasTimeOverlap?: boolean;
   onEdit: (item: ItineraryItemWithVotes) => void;
   onDelete: (item: ItineraryItemWithVotes) => void;
   onReorder: (itemId: string, direction: "up" | "down") => void;
@@ -71,6 +73,7 @@ export function ItineraryStubCard({
   isFirst,
   isLast,
   isBusy,
+  hasTimeOverlap = false,
   onEdit,
   onDelete,
   onReorder,
@@ -117,6 +120,20 @@ export function ItineraryStubCard({
             {item.endTime ? (
               <span className="mt-0.5 block font-mono text-[11px] text-muted-foreground tabular-nums">
                 {item.endTime}
+              </span>
+            ) : null}
+            {hasTimeOverlap ? (
+              <span
+                style={{
+                  color: "var(--stamp-attraction)",
+                  borderColor:
+                    "color-mix(in srgb, var(--stamp-attraction) 45%, transparent)",
+                  backgroundColor:
+                    "color-mix(in srgb, var(--stamp-attraction) 12%, transparent)",
+                }}
+                className="mt-1 inline-block rounded-sm border px-1 py-0.5 font-mono text-[9px] font-semibold"
+              >
+                時段重疊
               </span>
             ) : null}
           </div>
@@ -209,6 +226,10 @@ export function ItineraryStubCard({
               </div>
             ) : null}
           </div>
+
+          {item.transitMeta ? (
+            <TransitMetaStrip transitMeta={item.transitMeta} />
+          ) : null}
 
           {item.notes ? (
             <p className="break-words rounded-sm border border-border/70 bg-card px-2.5 py-1.5 text-xs leading-relaxed text-muted-foreground">

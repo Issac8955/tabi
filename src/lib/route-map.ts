@@ -1,6 +1,9 @@
+import type { BookingStatus } from "@/db/schema";
+import type { ItineraryCategory } from "@/lib/constants";
 import { addDaysToIsoDate } from "@/lib/date";
 import { isValidCoordinates } from "@/lib/maps";
 import type { ItineraryItemWithVotes } from "@/services/itinerary";
+import type { PublicSharedDay, PublicSharedItem } from "@/services/public-share";
 import type { TripDayRecord } from "@/services/trips";
 
 export const OSM_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
@@ -50,6 +53,25 @@ export function getInitialCenterForTimezone(timezone: string): {
   };
 }
 
+export function getInitialCenterForTrip(trip: {
+  centerLat?: number | null;
+  centerLng?: number | null;
+  timezone: string;
+}): {
+  lat: number;
+  lng: number;
+  zoom: number;
+} {
+  if (isValidCoordinates(trip.centerLat, trip.centerLng)) {
+    return {
+      lat: trip.centerLat!,
+      lng: trip.centerLng!,
+      zoom: 12,
+    };
+  }
+  return getInitialCenterForTimezone(trip.timezone);
+}
+
 function toRadians(deg: number): number {
   return (deg * Math.PI) / 180;
 }
@@ -84,8 +106,26 @@ export function formatDistanceKm(km: number): string {
   return `${km.toFixed(1)} km`;
 }
 
-export interface PinnedRouteStop {
-  item: ItineraryItemWithVotes;
+export interface MapRouteItem {
+  id: string;
+  title: string;
+  category: ItineraryCategory;
+  bookingStatus: BookingStatus;
+  startTime: string | null;
+  endTime: string | null;
+  locationName: string | null;
+  address: string | null;
+  localName: string | null;
+  localAddress: string | null;
+  localPhone: string | null;
+  mapUrl: string | null;
+  lat: number | null;
+  lng: number | null;
+  sortOrder: number;
+}
+
+export interface PinnedRouteStop<T extends MapRouteItem = ItineraryItemWithVotes> {
+  item: T;
   lat: number;
   lng: number;
   stopNumber: number;
@@ -94,18 +134,18 @@ export interface PinnedRouteStop {
   distanceFromPrevKm: number | null;
 }
 
-export interface DayRoute {
+export interface DayRoute<T extends MapRouteItem = ItineraryItemWithVotes> {
   day: TripDayRecord;
   calendarDate: string;
   color: string;
-  pinnedStops: PinnedRouteStop[];
-  unpinnedItems: ItineraryItemWithVotes[];
+  pinnedStops: PinnedRouteStop<T>[];
+  unpinnedItems: T[];
   polylinePoints: Array<[number, number]>;
   totalDistanceKm: number;
 }
 
-export interface RouteViewSummary {
-  visibleRoutes: DayRoute[];
+export interface RouteViewSummary<T extends MapRouteItem = ItineraryItemWithVotes> {
+  visibleRoutes: DayRoute<T>[];
   totalPinnedCount: number;
   totalUnpinnedCount: number;
   totalDistanceKm: number;
@@ -184,15 +224,33 @@ export function buildDayRoutes(
   });
 }
 
-export function filterRouteView(
-  routes: DayRoute[],
+export function filterRouteView<T extends MapRouteItem = ItineraryItemWithVotes>(
+  routes: DayRoute<T>[],
   selectedDayId: string | "all",
-): RouteViewSummary {
+): RouteViewSummary<T> {
   const visibleRoutes =
     selectedDayId === "all"
       ? routes
       : routes.filter((route) => route.day.id === selectedDayId);
 
+  return summarizeVisibleRoutes(visibleRoutes);
+}
+
+export function filterRouteViewByDayIds<
+  T extends MapRouteItem = ItineraryItemWithVotes,
+>(
+  routes: DayRoute<T>[],
+  visibleDayIds: ReadonlySet<string>,
+): RouteViewSummary<T> {
+  const visibleRoutes = routes.filter((route) =>
+    visibleDayIds.has(route.day.id),
+  );
+  return summarizeVisibleRoutes(visibleRoutes);
+}
+
+function summarizeVisibleRoutes<T extends MapRouteItem>(
+  visibleRoutes: DayRoute<T>[],
+): RouteViewSummary<T> {
   let totalPinnedCount = 0;
   let totalUnpinnedCount = 0;
   let totalDistanceKm = 0;
@@ -214,4 +272,88 @@ export function filterRouteView(
     totalDistanceKm,
     boundsPoints,
   };
+}
+
+export type PublicMapRouteItem = PublicSharedItem & { id: string };
+
+export function buildPublicDayRoutes(
+  days: PublicSharedDay[],
+  items: PublicSharedItem[],
+): DayRoute<PublicMapRouteItem>[] {
+  const now = new Date(0);
+  const byDayNumber = new Map<number, PublicMapRouteItem[]>();
+  for (const day of days) {
+    byDayNumber.set(day.dayNumber, []);
+  }
+
+  items.forEach((item, index) => {
+    if (!item.isPlanB && !item.spanEndDayNumber) {
+      const list = byDayNumber.get(item.dayNumber);
+      if (list) {
+        list.push({
+          ...item,
+          id: `share-${item.dayNumber}-${item.sortOrder}-${index}`,
+        });
+      }
+    }
+  });
+
+  return days.map((day, dayIndex) => {
+    const color =
+      DAY_ROUTE_COLORS[dayIndex % DAY_ROUTE_COLORS.length] ?? "#2B4C7E";
+    const dayItems = [...(byDayNumber.get(day.dayNumber) ?? [])].sort(
+      (a, b) => a.sortOrder - b.sortOrder,
+    );
+
+    const pinnedStops: PinnedRouteStop<PublicMapRouteItem>[] = [];
+    const unpinnedItems: PublicMapRouteItem[] = [];
+    const polylinePoints: Array<[number, number]> = [];
+    let totalDistanceKm = 0;
+
+    for (const item of dayItems) {
+      if (isValidCoordinates(item.lat, item.lng)) {
+        const lat = item.lat!;
+        const lng = item.lng!;
+        const prevStop = pinnedStops[pinnedStops.length - 1];
+        const distanceFromPrevKm = prevStop
+          ? haversineDistanceKm(prevStop.lat, prevStop.lng, lat, lng)
+          : null;
+
+        if (distanceFromPrevKm !== null) {
+          totalDistanceKm += distanceFromPrevKm;
+        }
+
+        pinnedStops.push({
+          item,
+          lat,
+          lng,
+          stopNumber: pinnedStops.length + 1,
+          dayNumber: day.dayNumber,
+          dayColor: color,
+          distanceFromPrevKm,
+        });
+        polylinePoints.push([lat, lng]);
+      } else {
+        unpinnedItems.push(item);
+      }
+    }
+
+    return {
+      day: {
+        id: `share-day-${day.dayNumber}`,
+        tripId: "public-share",
+        dayNumber: day.dayNumber,
+        title: day.title,
+        notes: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+      calendarDate: `DAY ${String(day.dayNumber).padStart(2, "0")}`,
+      color,
+      pinnedStops,
+      unpinnedItems,
+      polylinePoints,
+      totalDistanceKm,
+    };
+  });
 }

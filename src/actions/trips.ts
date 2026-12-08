@@ -7,6 +7,7 @@ import { getServerSession } from "@/lib/auth-session";
 import {
   createTripSchema,
   deleteTripConfirmSchema,
+  updateTripEmergencyAndLinksSchema,
   updateTripSchema,
   type CreateTripInput,
   type UpdateTripInput,
@@ -16,6 +17,7 @@ import {
   createTrip,
   deleteTrip,
   updateTrip,
+  updateTripEmergencyAndLinks,
   type TripDayRecord,
   type TripRecord,
 } from "@/services/trips";
@@ -118,6 +120,36 @@ export async function deleteTripAction(
     revalidatePath("/trips");
     revalidatePath(`/trips/${tripId}`);
     return { ok: true, data: result };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function updateTripEmergencyAndLinksAction(
+  tripId: string,
+  rawInput: unknown,
+): Promise<ActionResult<{ trip: TripRecord }>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再更新緊急資訊與常用連結",
+      };
+    }
+
+    const input = updateTripEmergencyAndLinksSchema.parse(rawInput);
+    const trip = await updateTripEmergencyAndLinks(
+      session.user.id,
+      tripId,
+      input,
+    );
+    revalidatePath(`/trips/${tripId}`);
+    revalidatePath(`/trips/${tripId}/tickets`);
+    revalidatePath(`/trips/${tripId}/packing`);
+    revalidatePath(`/trips/${tripId}/settings`);
+    return { ok: true, data: { trip } };
   } catch (error) {
     return toActionError(error);
   }

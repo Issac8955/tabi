@@ -8,21 +8,39 @@ import {
   BookOpen,
   Compass,
   Download,
+  Luggage,
   Printer,
   Receipt,
   Settings,
+  ShieldAlert,
   Ticket,
 } from "lucide-react";
 import { ThemeSwitcher } from "@/components/theme/theme-switcher";
+import {
+  EmergencyCardDialog,
+  type EmergencyModalTab,
+} from "@/components/trips/emergency-card-dialog";
 import { Button } from "@/components/ui/button";
+import type { EmergencyInfo, QuickLinkItem } from "@/db/schema";
+import { useOnlineStatus } from "@/hooks/use-online-status";
 import { cn } from "@/lib/utils";
 
 interface TripTabsNavProps {
   tripId: string;
+  tripTitle: string;
+  destination: string;
   canEdit: boolean;
+  emergencyInfo: EmergencyInfo | null;
+  quickLinks: QuickLinkItem[];
 }
 
-type TripTabKey = "itinerary" | "today" | "expenses" | "tickets" | "settings";
+type TripTabKey =
+  | "itinerary"
+  | "today"
+  | "expenses"
+  | "tickets"
+  | "packing"
+  | "settings";
 
 interface IndicatorState {
   left: number;
@@ -31,18 +49,31 @@ interface IndicatorState {
   animate: boolean;
 }
 
-export function TripTabsNav({ tripId, canEdit }: TripTabsNavProps) {
+export function TripTabsNav({
+  tripId,
+  tripTitle,
+  destination,
+  canEdit,
+  emergencyInfo,
+  quickLinks,
+}: TripTabsNavProps) {
   const pathname = usePathname();
+  const isOnline = useOnlineStatus();
   const trackRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Record<TripTabKey, HTMLAnchorElement | null>>({
     itinerary: null,
     today: null,
     expenses: null,
     tickets: null,
+    packing: null,
     settings: null,
   });
   const hasInitializedRef = useRef(false);
   const prevActiveKeyRef = useRef<TripTabKey | null>(null);
+
+  const [emergencyOpen, setEmergencyOpen] = useState(false);
+  const [emergencyInitialTab, setEmergencyInitialTab] =
+    useState<EmergencyModalTab>("emergency");
 
   const [indicator, setIndicator] = useState<IndicatorState>({
     left: 0,
@@ -63,9 +94,11 @@ export function TripTabsNav({ tripId, canEdit }: TripTabsNavProps) {
         ? "expenses"
         : pathname === `/trips/${tripId}/tickets`
           ? "tickets"
-          : pathname === `/trips/${tripId}/settings`
-            ? "settings"
-            : "itinerary";
+          : pathname === `/trips/${tripId}/packing`
+            ? "packing"
+            : pathname === `/trips/${tripId}/settings`
+              ? "settings"
+              : "itinerary";
 
   const tabs: Array<{
     key: TripTabKey;
@@ -96,6 +129,12 @@ export function TripTabsNav({ tripId, canEdit }: TripTabsNavProps) {
       label: "票證庫",
       href: `/trips/${tripId}/tickets`,
       icon: Ticket,
+    },
+    {
+      key: "packing",
+      label: "準備",
+      href: `/trips/${tripId}/packing`,
+      icon: Luggage,
     },
     {
       key: "settings",
@@ -179,103 +218,138 @@ export function TripTabsNav({ tripId, canEdit }: TripTabsNavProps) {
   }
 
   return (
-    <nav
-      aria-label="旅程分頁導覽"
-      className="sticky top-0 z-30 border-b border-border bg-card print:hidden"
-    >
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-1.5 px-4 pt-2.5">
-        {/* Top Utility Row */}
-        <div className="flex items-center justify-between gap-2">
-          <Button
-            asChild
-            variant="outline"
-            size="sm"
-            className="h-7 shrink-0 bg-surface px-2.5 text-xs"
-          >
-            <Link href="/trips">
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>返回我的旅程</span>
-            </Link>
-          </Button>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            <ThemeSwitcher compact />
-
+    <>
+      <nav
+        aria-label="旅程分頁導覽"
+        className="sticky top-0 z-30 border-b border-border bg-card print:hidden"
+      >
+        <div className="mx-auto flex w-full max-w-6xl flex-col gap-1.5 px-4 pt-2.5">
+          {/* Top Utility Row */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <Button
               asChild
               variant="outline"
               size="sm"
-              className="h-7 bg-surface px-2 text-xs sm:px-2.5"
+              className="h-7 shrink-0 bg-surface px-2 text-xs sm:px-2.5"
             >
-              <Link href={`/trips/${tripId}/print`}>
-                <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">列印行程</span>
-                <span className="sm:hidden">列印</span>
+              <Link href="/trips">
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">返回我的旅程</span>
+                <span className="sm:hidden">旅程</span>
               </Link>
             </Button>
 
-            <Button
-              asChild
-              variant="outline"
-              size="sm"
-              className="h-7 bg-surface px-2 text-xs sm:px-2.5"
-            >
-              <a href={`/api/trips/${tripId}/export/ics`} download>
-                <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">匯出 .ics</span>
-                <span className="sm:hidden">.ics</span>
-              </a>
-            </Button>
-          </div>
-        </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setEmergencyInitialTab("emergency");
+                  setEmergencyOpen(true);
+                }}
+                style={{
+                  borderColor:
+                    "color-mix(in srgb, var(--stamp-food) 45%, var(--border))",
+                  color: "var(--stamp-food)",
+                }}
+                className="h-7 gap-1 bg-surface px-2 text-xs font-medium sm:px-2.5"
+              >
+                <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>緊急小卡</span>
+              </Button>
 
-        {/* Scrollable 5-Tab Track with Relative Indicator Parent */}
-        <div className="tabi-tabs-scroll overflow-x-auto">
-          <div
-            ref={trackRef}
-            className="relative inline-flex min-w-full items-center gap-1 sm:gap-2"
-          >
-            {tabs.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = tab.key === activeKey;
-              return (
-                <Link
-                  key={tab.key}
-                  ref={(el) => {
-                    tabRefs.current[tab.key] = el;
-                  }}
-                  href={tab.href}
-                  aria-current={isActive ? "page" : undefined}
-                  className={cn(
-                    "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-2 text-xs font-medium transition-colors sm:text-sm",
-                    isActive
-                      ? "font-semibold text-foreground"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>{tab.label}</span>
+              <ThemeSwitcher compact />
+
+              <Button
+                asChild
+                variant="outline"
+                size="sm"
+                className="h-7 bg-surface px-2 text-xs sm:px-2.5"
+              >
+                <Link href={`/trips/${tripId}/print`}>
+                  <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">列印行程</span>
+                  <span className="sm:hidden">列印</span>
                 </Link>
-              );
-            })}
+              </Button>
 
-            <span
-              aria-hidden="true"
-              className={cn(
-                "pointer-events-none absolute bottom-0 left-0 h-[2px] bg-foreground",
-                indicator.animate
-                  ? "transition-[transform,width] duration-200 ease-out motion-reduce:transition-none"
-                  : "",
-              )}
-              style={{
-                width: `${indicator.width}px`,
-                transform: `translateX(${indicator.left}px)`,
-                opacity: indicator.ready ? 1 : 0,
-              }}
-            />
+              <Button
+                asChild
+                variant="outline"
+                size="sm"
+                className="h-7 bg-surface px-2 text-xs sm:px-2.5"
+              >
+                <a href={`/api/trips/${tripId}/export/ics`} download>
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">匯出 .ics</span>
+                  <span className="sm:hidden">.ics</span>
+                </a>
+              </Button>
+            </div>
+          </div>
+
+          {/* Scrollable Tab Track with Relative Indicator Parent */}
+          <div className="tabi-tabs-scroll overflow-x-auto">
+            <div
+              ref={trackRef}
+              className="relative inline-flex min-w-full items-center gap-1 sm:gap-2"
+            >
+              {tabs.map((tab) => {
+                const Icon = tab.icon;
+                const isActive = tab.key === activeKey;
+                return (
+                  <Link
+                    key={tab.key}
+                    ref={(el) => {
+                      tabRefs.current[tab.key] = el;
+                    }}
+                    href={tab.href}
+                    aria-current={isActive ? "page" : undefined}
+                    className={cn(
+                      "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-2 text-xs font-medium transition-colors sm:text-sm",
+                      isActive
+                        ? "font-semibold text-foreground"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{tab.label}</span>
+                  </Link>
+                );
+              })}
+
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "pointer-events-none absolute bottom-0 left-0 h-[2px] bg-foreground",
+                  indicator.animate
+                    ? "transition-[transform,width] duration-200 ease-out motion-reduce:transition-none"
+                    : "",
+                )}
+                style={{
+                  width: `${indicator.width}px`,
+                  transform: `translateX(${indicator.left}px)`,
+                  opacity: indicator.ready ? 1 : 0,
+                }}
+              />
+            </div>
           </div>
         </div>
-      </div>
-    </nav>
+      </nav>
+
+      <EmergencyCardDialog
+        open={emergencyOpen}
+        onOpenChange={setEmergencyOpen}
+        initialTab={emergencyInitialTab}
+        tripId={tripId}
+        tripTitle={tripTitle}
+        destination={destination}
+        canEdit={canEdit}
+        isOnline={isOnline}
+        emergencyInfo={emergencyInfo}
+        quickLinks={quickLinks}
+      />
+    </>
   );
 }

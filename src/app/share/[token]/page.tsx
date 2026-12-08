@@ -7,6 +7,7 @@ import {
   type SpanBannerDisplayItem,
 } from "@/components/itinerary/span-banner-strip";
 import { PublicShareCloneBar } from "@/components/share/public-share-clone-bar";
+import { PublicShareEmergencyTickets } from "@/components/share/public-share-emergency-tickets";
 import { PublicShareItemCard } from "@/components/share/public-share-item-card";
 import { PublicShareViewContainer } from "@/components/share/public-share-map-panel";
 import { ThemeSwitcher } from "@/components/theme/theme-switcher";
@@ -84,7 +85,7 @@ export default async function PublicSharePage({ params }: PublicSharePageProps) 
 
   const session = await getServerSession();
   const isSignedIn = Boolean(session);
-  const { trip, days, items, pins, cloneCount } = sharedData;
+  const { trip, days, items, pins, sharedTickets, cloneCount } = sharedData;
 
   const itemsByDayNumber = new Map<number, typeof items>();
   const planBByDayNumber = new Map<number, typeof items>();
@@ -175,7 +176,7 @@ export default async function PublicSharePage({ params }: PublicSharePageProps) 
         <div className="boarding-perforation" />
 
         <div className="flex flex-wrap items-center justify-between gap-3 bg-surface px-6 py-3 font-mono text-xs text-muted-foreground">
-          <span>公開範本僅展示已排程地點，已隱藏私人備註、成員與帳票資訊</span>
+          <span>公開範本僅展示已排程地點、團隊共享票證與緊急小卡，已隱藏私人憑證、個人裝備與帳務</span>
           <span>支援一鍵複製自訂出發日</span>
         </div>
       </Card>
@@ -186,6 +187,14 @@ export default async function PublicSharePage({ params }: PublicSharePageProps) 
         defaultCloneTitle={buildDefaultCloneTitle(trip.title)}
         dayCount={trip.dayCount}
         isSignedIn={isSignedIn}
+      />
+
+      {/* Read-Only Shared Emergency Info, Quick Links & Shared Team Tickets */}
+      <PublicShareEmergencyTickets
+        destination={trip.destination}
+        emergencyInfo={trip.emergencyInfo}
+        quickLinks={trip.quickLinks}
+        sharedTickets={sharedTickets}
       />
 
       {/* Day Jump Bar */}

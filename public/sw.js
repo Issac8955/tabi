@@ -1,6 +1,6 @@
 const CACHE_PREFIX = "tabi-";
-const STATIC_CACHE = "tabi-static-v1";
-const SHELL_CACHE = "tabi-shell-v1";
+const STATIC_CACHE = "tabi-cache-v1.3.0";
+const SHELL_CACHE = "tabi-shell-v1.3.0";
 const ALLOWED_CACHES = new Set([STATIC_CACHE, SHELL_CACHE]);
 
 const PRECACHE_URLS = [

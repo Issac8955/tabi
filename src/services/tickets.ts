@@ -226,6 +226,8 @@ export async function createTicket(
         seatOrRefDetail: input.seatOrRefDetail,
         voucherUrl: input.voucherUrl,
         qrPayload: input.qrPayload,
+        barcodeFormat: input.barcodeFormat,
+        structuredMeta: input.structuredMeta,
         notes: input.notes,
       })
       .returning();
@@ -299,6 +301,8 @@ export async function updateTicket(
         seatOrRefDetail: input.seatOrRefDetail,
         voucherUrl: input.voucherUrl,
         qrPayload: input.qrPayload,
+        barcodeFormat: input.barcodeFormat,
+        structuredMeta: input.structuredMeta,
         notes: input.notes,
         updatedAt: new Date(),
       })

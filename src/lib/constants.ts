@@ -208,3 +208,51 @@ export const TRIP_PIN_CATEGORY_META: Record<
   meeting: { label: "集合點", shortCode: "集", cssVar: "var(--stamp-flight)" },
   other: { label: "參考地標", shortCode: "標", cssVar: "var(--stamp-other)" },
 };
+
+export const BARCODE_FORMATS = ["qr", "code128", "aztec", "pdf417"] as const;
+
+export type BarcodeFormatValue = (typeof BARCODE_FORMATS)[number];
+
+export const BARCODE_FORMAT_META: Record<
+  BarcodeFormatValue,
+  { readonly label: string }
+> = {
+  qr: { label: "QR Code" },
+  code128: { label: "Code 128" },
+  aztec: { label: "Aztec" },
+  pdf417: { label: "PDF417" },
+};
+
+export const PACKING_SCOPES = ["personal", "shared"] as const;
+
+export type PackingScopeValue = (typeof PACKING_SCOPES)[number];
+
+export const PACKING_CATEGORIES = [
+  "clothing",
+  "electronics",
+  "documents",
+  "medicine",
+  "toiletries",
+  "gear",
+  "general",
+] as const;
+
+export type PackingCategoryValue = (typeof PACKING_CATEGORIES)[number];
+
+export interface PackingCategoryMeta {
+  readonly label: string;
+  readonly cssVar: string;
+}
+
+export const PACKING_CATEGORY_META: Record<
+  PackingCategoryValue,
+  PackingCategoryMeta
+> = {
+  clothing: { label: "衣物", cssVar: "var(--stamp-lodging)" },
+  electronics: { label: "電器", cssVar: "var(--stamp-flight)" },
+  documents: { label: "證件", cssVar: "var(--stamp-food)" },
+  medicine: { label: "藥品", cssVar: "var(--stamp-shopping)" },
+  toiletries: { label: "盥洗", cssVar: "var(--stamp-transit)" },
+  gear: { label: "裝備", cssVar: "var(--stamp-attraction)" },
+  general: { label: "一般", cssVar: "var(--stamp-other)" },
+};

@@ -13,6 +13,8 @@ const baseTrip: TripRecord = {
   baseCurrency: "JPY",
   centerLat: null,
   centerLng: null,
+  emergencyInfo: null,
+  quickLinks: null,
   createdAt: new Date("2026-03-01T00:00:00Z"),
   updatedAt: new Date("2026-03-01T00:00:00Z"),
 };

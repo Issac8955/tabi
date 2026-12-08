@@ -1,12 +1,166 @@
+import { createId } from "@paralleldrive/cuid2";
 import { z } from "zod";
+import type { EmergencyInfo, QuickLinkItem } from "@/db/schema";
 import { DEFAULT_BASE_CURRENCY } from "@/lib/constants";
 import {
   calculateTripDayCount,
   isValidIanaTimeZone,
   isValidIsoDate,
 } from "@/lib/date";
+import { isValidLocalPhone } from "@/lib/itinerary-ops";
+import { isSafeHttpUrl } from "@/lib/maps";
 
 export const MAX_TRIP_DAYS = 365;
+
+function nullableSafePhoneSchema(label: string) {
+  return z
+    .string()
+    .trim()
+    .max(32, `${label}長度不可超過 32 個字元`)
+    .optional()
+    .nullable()
+    .transform((value) => (value && value.length > 0 ? value : null))
+    .refine(
+      (value) => value === null || isValidLocalPhone(value),
+      `${label}僅限數字、+、-、空白與括號（3–32 碼，至少 3 位數字）`,
+    );
+}
+
+function nullableTrimmedString(maxLength: number, maxErrorMessage: string) {
+  return z
+    .string()
+    .trim()
+    .max(maxLength, maxErrorMessage)
+    .optional()
+    .nullable()
+    .transform((value) => (value && value.length > 0 ? value : null));
+}
+
+export const emergencyInfoSchema = z
+  .object({
+    insurancePolicyNumber: nullableTrimmedString(
+      100,
+      "旅遊保險單號不可超過 100 個字元",
+    ),
+    insurance24hHotline: nullableSafePhoneSchema("24 小時保險熱線"),
+    localMedicalPhone: nullableSafePhoneSchema("當地緊急醫療電話"),
+    localPolicePhone: nullableSafePhoneSchema("當地報警電話"),
+    consulatePhone: nullableSafePhoneSchema("領事館／駐外代表處電話"),
+    dietaryRestrictionsNote: nullableTrimmedString(
+      500,
+      "飲食忌口與過敏說明不可超過 500 個字元",
+    ),
+  })
+  .transform((info): EmergencyInfo | null => {
+    const nonEmptyEntries = Object.entries(info).filter(
+      ([, v]) => v !== null && v !== undefined && v !== "",
+    );
+    if (nonEmptyEntries.length === 0) {
+      return null;
+    }
+    return Object.fromEntries(nonEmptyEntries) as EmergencyInfo;
+  });
+
+export const quickLinkItemSchema = z.object({
+  id: z
+    .string()
+    .trim()
+    .max(64)
+    .optional()
+    .transform((value) => (value && value.length > 0 ? value : createId())),
+  title: z
+    .string()
+    .trim()
+    .min(1, "請輸入常用連結標題")
+    .max(80, "連結標題不可超過 80 個字元"),
+  url: z
+    .string()
+    .trim()
+    .min(1, "請輸入連結網址")
+    .max(2048, "連結網址不可超過 2048 個字元")
+    .refine(
+      isSafeHttpUrl,
+      "常用連結僅允許 http:// 或 https:// 開頭的合法網址",
+    ),
+  note: nullableTrimmedString(160, "連結備註不可超過 160 個字元"),
+});
+
+export const quickLinksSchema = z
+  .array(quickLinkItemSchema)
+  .max(30, "常用連結最多可儲存 30 筆")
+  .nullable()
+  .transform((items): QuickLinkItem[] | null =>
+    items && items.length > 0 ? items : null,
+  );
+
+export const updateTripEmergencyAndLinksSchema = z.object({
+  emergencyInfo: emergencyInfoSchema
+    .optional()
+    .nullable()
+    .transform((value) => value ?? null),
+  quickLinks: quickLinksSchema.optional().transform((value) => value ?? null),
+});
+
+export function sanitizeEmergencyInfo(
+  raw: EmergencyInfo | null | undefined,
+): EmergencyInfo | null {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+
+  const candidate: EmergencyInfo = {
+    insurancePolicyNumber:
+      typeof raw.insurancePolicyNumber === "string"
+        ? raw.insurancePolicyNumber.trim().slice(0, 100) || null
+        : null,
+    insurance24hHotline:
+      typeof raw.insurance24hHotline === "string" &&
+      isValidLocalPhone(raw.insurance24hHotline)
+        ? raw.insurance24hHotline.trim()
+        : null,
+    localMedicalPhone:
+      typeof raw.localMedicalPhone === "string" &&
+      isValidLocalPhone(raw.localMedicalPhone)
+        ? raw.localMedicalPhone.trim()
+        : null,
+    localPolicePhone:
+      typeof raw.localPolicePhone === "string" &&
+      isValidLocalPhone(raw.localPolicePhone)
+        ? raw.localPolicePhone.trim()
+        : null,
+    consulatePhone:
+      typeof raw.consulatePhone === "string" &&
+      isValidLocalPhone(raw.consulatePhone)
+        ? raw.consulatePhone.trim()
+        : null,
+    dietaryRestrictionsNote:
+      typeof raw.dietaryRestrictionsNote === "string"
+        ? raw.dietaryRestrictionsNote.trim().slice(0, 500) || null
+        : null,
+  };
+
+  const parsed = emergencyInfoSchema.safeParse(candidate);
+  return parsed.success ? parsed.data : null;
+}
+
+export function sanitizeQuickLinks(
+  raw: QuickLinkItem[] | null | undefined,
+): QuickLinkItem[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+
+  const safeLinks: QuickLinkItem[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const parsed = quickLinkItemSchema.safeParse(item);
+    if (parsed.success) {
+      safeLinks.push(parsed.data);
+    }
+    if (safeLinks.length >= 30) break;
+  }
+  return safeLinks;
+}
 
 const tripBaseSchema = z.object({
   title: z
@@ -54,6 +208,8 @@ const tripBaseSchema = z.object({
     .optional()
     .nullable()
     .transform((value) => value ?? null),
+  emergencyInfo: emergencyInfoSchema.optional().nullable(),
+  quickLinks: quickLinksSchema.optional(),
 });
 
 function validateTripDateRange(

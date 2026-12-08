@@ -102,6 +102,53 @@ export const TRIP_PIN_CATEGORIES = [
 ] as const;
 export type TripPinCategory = (typeof TRIP_PIN_CATEGORIES)[number];
 
+export const BARCODE_FORMATS = ["qr", "code128", "aztec", "pdf417"] as const;
+export type BarcodeFormat = (typeof BARCODE_FORMATS)[number];
+
+export interface TicketStructuredMeta {
+  terminal?: string | null;
+  gate?: string | null;
+  seatNumber?: string | null;
+  baggageAllowance?: string | null;
+  pnrNumber?: string | null;
+  flightStatusUrl?: string | null;
+  bookingReference?: string | null;
+  selfCheckInCode?: string | null;
+  checkInTime?: string | null;
+  checkOutTime?: string | null;
+  luggageRule?: string | null;
+}
+
+export interface EmergencyInfo {
+  insurancePolicyNumber?: string | null;
+  insurance24hHotline?: string | null;
+  localMedicalPhone?: string | null;
+  localPolicePhone?: string | null;
+  consulatePhone?: string | null;
+  dietaryRestrictionsNote?: string | null;
+}
+
+export interface QuickLinkItem {
+  id: string;
+  title: string;
+  url: string;
+  note?: string | null;
+}
+
+export const PACKING_SCOPES = ["personal", "shared"] as const;
+export type PackingScope = (typeof PACKING_SCOPES)[number];
+
+export const PACKING_CATEGORIES = [
+  "clothing",
+  "electronics",
+  "documents",
+  "medicine",
+  "toiletries",
+  "gear",
+  "general",
+] as const;
+export type PackingCategory = (typeof PACKING_CATEGORIES)[number];
+
 // ---------------------------------------------------------------------------
 // Better Auth Tables
 // ---------------------------------------------------------------------------
@@ -215,6 +262,8 @@ export const trips = pgTable(
     baseCurrency: text("base_currency").default("HKD").notNull(),
     centerLat: doublePrecision("center_lat"),
     centerLng: doublePrecision("center_lng"),
+    emergencyInfo: jsonb("emergency_info").$type<EmergencyInfo | null>(),
+    quickLinks: jsonb("quick_links").$type<QuickLinkItem[] | null>(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -573,6 +622,11 @@ export const tripTickets = pgTable(
     seatOrRefDetail: text("seat_or_ref_detail"),
     voucherUrl: text("voucher_url"),
     qrPayload: text("qr_payload"),
+    barcodeFormat: text("barcode_format")
+      .$type<BarcodeFormat>()
+      .default("qr")
+      .notNull(),
+    structuredMeta: jsonb("structured_meta").$type<TicketStructuredMeta | null>(),
     notes: text("notes"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
@@ -591,6 +645,10 @@ export const tripTickets = pgTable(
     check(
       "trip_tickets_event_time_format",
       sql`(${table.eventTime} IS NULL OR ${table.eventTime} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$')`,
+    ),
+    check(
+      "trip_tickets_barcode_format_check",
+      sql`${table.barcodeFormat} IN ('qr', 'code128', 'aztec', 'pdf417')`,
     ),
   ],
 );
@@ -665,5 +723,60 @@ export const tripPins = pgTable(
       "trip_pins_lng_range",
       sql`${table.lng} >= -180 AND ${table.lng} <= 180`,
     ),
+  ],
+);
+
+export const packingItems = pgTable(
+  "packing_items",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    tripId: text("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    scope: text("scope")
+      .$type<PackingScope>()
+      .default("shared")
+      .notNull(),
+    ownerUserId: text("owner_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    assigneeUserId: text("assignee_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    category: text("category")
+      .$type<PackingCategory>()
+      .default("general")
+      .notNull(),
+    title: text("title").notNull(),
+    quantity: integer("quantity").default(1).notNull(),
+    isChecked: boolean("is_checked").default(false).notNull(),
+    isTodo: boolean("is_todo").default(false).notNull(),
+    sortOrder: integer("sort_order").default(0).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("packing_items_trip_scope_owner_idx").on(
+      table.tripId,
+      table.scope,
+      table.ownerUserId,
+    ),
+    index("packing_items_trip_todo_idx").on(table.tripId, table.isTodo),
+    check(
+      "packing_items_scope_check",
+      sql`${table.scope} IN ('personal', 'shared')`,
+    ),
+    check(
+      "packing_items_category_check",
+      sql`${table.category} IN ('clothing', 'electronics', 'documents', 'medicine', 'toiletries', 'gear', 'general')`,
+    ),
+    check("packing_items_quantity_check", sql`${table.quantity} >= 1`),
   ],
 );

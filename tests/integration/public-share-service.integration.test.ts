@@ -25,6 +25,7 @@ import {
   getTripItinerary,
   updateTripDay,
 } from "@/services/itinerary";
+import { createPackingItem } from "@/services/packing";
 import {
   clonePublicSharedTrip,
   createOrRotateTripPublicShare,
@@ -33,7 +34,7 @@ import {
   revokeTripPublicShare,
 } from "@/services/public-share";
 import { createTicket } from "@/services/tickets";
-import { createTrip } from "@/services/trips";
+import { createTrip, updateTripEmergencyAndLinks } from "@/services/trips";
 import { closeTestDb, ensureTestDbMigrated } from "../helpers/db";
 
 describe("Public Share & Template Clone service invariants (integration)", () => {
@@ -145,9 +146,44 @@ describe("Public Share & Template Clone service invariants (integration)", () =>
 
     await createTicket(owner.id, trip.id, {
       ticketType: "flight",
-      visibility: "shared",
+      visibility: "private",
       title: "SECRET_TICKET_TITLE",
       bookingReference: "SECRET_PNR_999",
+    });
+
+    await createTicket(owner.id, trip.id, {
+      ticketType: "flight",
+      visibility: "shared",
+      title: "PUBLIC_SHARED_FLIGHT",
+      bookingReference: "PUB888",
+      barcodeFormat: "code128",
+      structuredMeta: {
+        terminal: "T2",
+        gate: "B12",
+        seatNumber: "18C",
+      },
+      notes: "PRIVATE_TICKET_NOTE_DO_NOT_LEAK",
+    });
+
+    await createPackingItem(owner.id, trip.id, {
+      scope: "personal",
+      category: "documents",
+      title: "SECRET_PERSONAL_PASSPORT",
+      quantity: 1,
+    });
+
+    await updateTripEmergencyAndLinks(owner.id, trip.id, {
+      emergencyInfo: {
+        insurancePolicyNumber: "POL-2026",
+        localPolicePhone: "110",
+      },
+      quickLinks: [
+        {
+          id: "vjw",
+          title: "Visit Japan Web",
+          url: "https://vjw-lp.digital.go.jp/",
+        },
+      ],
     });
 
     // 1. Owner enables public share -> raw token hashed via SHA-256
@@ -176,7 +212,23 @@ describe("Public Share & Template Clone service invariants (integration)", () =>
       baseCurrency: "JPY",
       centerLat: null,
       centerLng: null,
+      emergencyInfo: {
+        insurancePolicyNumber: "POL-2026",
+        localPolicePhone: "110",
+      },
+      quickLinks: [
+        {
+          id: "vjw",
+          title: "Visit Japan Web",
+          url: "https://vjw-lp.digital.go.jp/",
+          note: null,
+        },
+      ],
     });
+    expect(publicTrip.sharedTickets).toHaveLength(1);
+    expect(publicTrip.sharedTickets[0]?.title).toBe("PUBLIC_SHARED_FLIGHT");
+    expect(publicTrip.sharedTickets[0]?.barcodeFormat).toBe("code128");
+    expect(publicTrip.sharedTickets[0]?.structuredMeta?.terminal).toBe("T2");
     expect(publicTrip.days).toEqual([
       { dayNumber: 1, title: "淺草下町散步" },
       { dayNumber: 2, title: null },
@@ -213,10 +265,12 @@ describe("Public Share & Template Clone service invariants (integration)", () =>
     expect(serialized).not.toContain("2026-05-01");
     expect(serialized).not.toContain("PRIVATE_DAY_NOTE_DO_NOT_LEAK");
     expect(serialized).not.toContain("PRIVATE_ITEM_NOTE_DO_NOT_LEAK");
+    expect(serialized).not.toContain("PRIVATE_TICKET_NOTE_DO_NOT_LEAK");
     expect(serialized).not.toContain("SECRET_WISHLIST_ITEM");
     expect(serialized).not.toContain("SECRET_EXPENSE_TITLE");
     expect(serialized).not.toContain("SECRET_TICKET_TITLE");
     expect(serialized).not.toContain("SECRET_PNR_999");
+    expect(serialized).not.toContain("SECRET_PERSONAL_PASSPORT");
 
     // 3. One-click clone with new startDate
     const cloned = await clonePublicSharedTrip(cloner.id, createdShare.rawToken, {

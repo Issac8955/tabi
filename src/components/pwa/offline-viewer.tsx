@@ -322,7 +322,7 @@ export function OfflineViewer() {
               className="h-8 gap-1.5 px-3 text-xs tabular-nums"
             >
               <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>票務與條碼（{selectedSnapshot.tickets.length}）</span>
+              <span>票務與 QR 碼／條碼（{selectedSnapshot.tickets.length}）</span>
             </Button>
             <Button
               type="button"

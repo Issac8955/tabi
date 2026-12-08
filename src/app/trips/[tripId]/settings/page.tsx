@@ -88,6 +88,8 @@ export default async function TripSettingsPage({
               endDate: trip.endDate,
               timezone: trip.timezone,
               baseCurrency: trip.baseCurrency,
+              centerLat: trip.centerLat !== null ? String(trip.centerLat) : "",
+              centerLng: trip.centerLng !== null ? String(trip.centerLng) : "",
             }}
             canEdit={canEdit}
             scheduledCountByDayNumber={scheduledCountByDayNumber}

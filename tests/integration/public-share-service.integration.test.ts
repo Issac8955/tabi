@@ -174,11 +174,14 @@ describe("Public Share & Template Clone service invariants (integration)", () =>
       dayCount: 2,
       timezone: "Asia/Tokyo",
       baseCurrency: "JPY",
+      centerLat: null,
+      centerLng: null,
     });
     expect(publicTrip.days).toEqual([
       { dayNumber: 1, title: "淺草下町散步" },
       { dayNumber: 2, title: null },
     ]);
+    expect(publicTrip.pins).toEqual([]);
     expect(publicTrip.items).toHaveLength(1);
     expect(publicTrip.items[0]).toEqual({
       dayNumber: 1,
@@ -197,6 +200,7 @@ describe("Public Share & Template Clone service invariants (integration)", () =>
       mapUrl: "https://maps.google.com/?q=Senso-ji",
       lat: 35.714765,
       lng: 139.796655,
+      transitMeta: null,
       sortOrder: 0,
     });
 

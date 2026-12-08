@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   CheckCircle2,
   Clock,
@@ -11,15 +11,18 @@ import {
 } from "lucide-react";
 import { BookingStatusStamp } from "@/components/itinerary/booking-status-stamp";
 import { CategoryStamp } from "@/components/itinerary/category-stamp";
+import { DayWeatherStrip } from "@/components/itinerary/day-weather-strip";
 import { LocalAddressDialog } from "@/components/itinerary/local-address-dialog";
 import { PlanBDrawer } from "@/components/itinerary/plan-b-drawer";
 import { SpanBannerStrip } from "@/components/itinerary/span-banner-strip";
+import { TransitMetaStrip } from "@/components/itinerary/transit-meta-strip";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { addDaysToIsoDate } from "@/lib/date";
 import { buildGoogleMapsUrl } from "@/lib/maps";
 import type { TodayViewState } from "@/lib/today-view";
 import { cn } from "@/lib/utils";
+import type { DayWeatherForecast } from "@/lib/weather";
 import type { ItineraryItemRecord } from "@/services/itinerary";
 import type { TripRecord } from "@/services/trips";
 
@@ -91,6 +94,10 @@ function ReadOnlyStubRow({
           </p>
         ) : null}
 
+        {item.transitMeta ? (
+          <TransitMetaStrip transitMeta={item.transitMeta} />
+        ) : null}
+
         {item.notes ? (
           <p className="break-words text-xs text-muted-foreground">
             {item.notes}
@@ -134,6 +141,36 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
   const [selectedDayId, setSelectedDayId] = useState<string>(
     state.phase === "after" ? (state.days[0]?.id ?? "") : "",
   );
+  const [weatherByDayId, setWeatherByDayId] = useState<
+    Record<string, DayWeatherForecast>
+  >({});
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(`/api/trips/${trip.id}/weather`, {
+      signal: controller.signal,
+      cache: "no-store",
+    })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          ok?: boolean;
+          data?: { days?: DayWeatherForecast[] };
+        };
+        if (json.ok && Array.isArray(json.data?.days)) {
+          const map: Record<string, DayWeatherForecast> = {};
+          for (const d of json.data.days) {
+            map[d.dayId] = d;
+          }
+          setWeatherByDayId(map);
+        }
+      })
+      .catch(() => {
+        // Silent degradation
+      });
+
+    return () => controller.abort();
+  }, [trip.id]);
 
   const selectedArchiveDay =
     state.phase === "after"
@@ -207,6 +244,15 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
               destination={trip.destination}
             />
 
+            {state.dayOne && weatherByDayId[state.dayOne.id] ? (
+              <Card className="overflow-hidden border-border bg-card">
+                <DayWeatherStrip
+                  weather={weatherByDayId[state.dayOne.id]}
+                  compact
+                />
+              </Card>
+            ) : null}
+
             {state.dayOneItems.length === 0 ? (
               <div className="rounded-md border border-dashed border-border bg-card px-4 py-6 text-center text-xs text-muted-foreground">
                 Day 1 尚未安排項目，返回行程本即可新增。
@@ -277,6 +323,10 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
                         state.nextUpItem.locationName}
                     </p>
                   ) : null}
+
+                  {state.nextUpItem.transitMeta ? (
+                    <TransitMetaStrip transitMeta={state.nextUpItem.transitMeta} />
+                  ) : null}
                 </div>
 
                 <div className="flex flex-wrap gap-2">
@@ -340,6 +390,15 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
               banners={state.todaySpanBanners}
               destination={trip.destination}
             />
+
+            {state.currentDay && weatherByDayId[state.currentDay.id] ? (
+              <Card className="overflow-hidden border-border bg-card">
+                <DayWeatherStrip
+                  weather={weatherByDayId[state.currentDay.id]}
+                  compact
+                />
+              </Card>
+            ) : null}
 
             {state.todayItems.length === 0 ? (
               <div className="rounded-md border border-dashed border-border bg-card px-4 py-6 text-center text-xs text-muted-foreground">
@@ -436,6 +495,15 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
                   banners={selectedArchiveSpanBanners}
                   destination={trip.destination}
                 />
+
+                {weatherByDayId[selectedArchiveDay.id] ? (
+                  <Card className="overflow-hidden border-border bg-card">
+                    <DayWeatherStrip
+                      weather={weatherByDayId[selectedArchiveDay.id]}
+                      compact
+                    />
+                  </Card>
+                ) : null}
 
                 {selectedArchiveItems.length === 0 ? (
                   <div className="rounded-md border border-dashed border-border bg-card px-4 py-5 text-center text-xs text-muted-foreground">

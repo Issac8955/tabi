@@ -27,11 +27,14 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import type { TransitMeta, TransitMode } from "@/db/schema";
 import {
   BOOKING_STATUS_META,
   BOOKING_STATUSES,
   CATEGORY_META,
   ITINERARY_CATEGORIES,
+  TRANSIT_MODE_META,
+  TRANSIT_MODES,
   type BookingStatusValue,
   type ItineraryCategory,
 } from "@/lib/constants";
@@ -91,6 +94,14 @@ interface ItemFormState {
   lat: string;
   lng: string;
   notes: string;
+  includeTransitMeta: boolean;
+  transitMode: TransitMode;
+  transitLineName: string;
+  transitPlatformOrGate: string;
+  transitDurationMinutes: string;
+  transitFareAmount: string;
+  transitFareCurrency: string;
+  transitContactNote: string;
 }
 
 function buildInitialState(
@@ -99,6 +110,7 @@ function buildInitialState(
   editingItem?: ItineraryItemRecord | null,
 ): ItemFormState {
   if (editingItem) {
+    const tm = editingItem.transitMeta;
     return {
       assignment:
         editingItem.status === "wishlist" || !editingItem.tripDayId
@@ -120,6 +132,20 @@ function buildInitialState(
       lat: editingItem.lat !== null ? String(editingItem.lat) : "",
       lng: editingItem.lng !== null ? String(editingItem.lng) : "",
       notes: editingItem.notes ?? "",
+      includeTransitMeta: Boolean(tm),
+      transitMode: tm?.mode ?? "rail",
+      transitLineName: tm?.lineName ?? "",
+      transitPlatformOrGate: tm?.platformOrGate ?? "",
+      transitDurationMinutes:
+        tm?.durationMinutes !== null && tm?.durationMinutes !== undefined
+          ? String(tm.durationMinutes)
+          : "",
+      transitFareAmount:
+        tm?.fareAmount !== null && tm?.fareAmount !== undefined
+          ? String(tm.fareAmount)
+          : "",
+      transitFareCurrency: tm?.fareCurrency ?? "",
+      transitContactNote: tm?.contactNote ?? "",
     };
   }
 
@@ -141,6 +167,14 @@ function buildInitialState(
     lat: "",
     lng: "",
     notes: "",
+    includeTransitMeta: false,
+    transitMode: "rail",
+    transitLineName: "",
+    transitPlatformOrGate: "",
+    transitDurationMinutes: "",
+    transitFareAmount: "",
+    transitFareCurrency: "",
+    transitContactNote: "",
   };
 }
 
@@ -247,6 +281,55 @@ export function ItineraryItemDialog({
       return;
     }
 
+    let builtTransitMeta: TransitMeta | null = null;
+    if (
+      form.includeTransitMeta ||
+      form.transitLineName.trim().length > 0 ||
+      form.transitPlatformOrGate.trim().length > 0 ||
+      form.transitDurationMinutes.trim().length > 0 ||
+      form.transitFareAmount.trim().length > 0 ||
+      form.transitContactNote.trim().length > 0
+    ) {
+      const durStr = form.transitDurationMinutes.trim();
+      const durNum = durStr.length > 0 ? Number(durStr) : null;
+      if (
+        durNum !== null &&
+        (!Number.isInteger(durNum) || durNum < 1 || durNum > 10080)
+      ) {
+        const msg = "車程分鐘數須為 1 至 10080 的整數";
+        setErrorMessage(msg);
+        toast.error(msg);
+        return;
+      }
+
+      const fareStr = form.transitFareAmount.trim();
+      const fareNum = fareStr.length > 0 ? Number(fareStr) : null;
+      if (fareNum !== null && (!Number.isFinite(fareNum) || fareNum < 0)) {
+        const msg = "票價／費用須為非負數字";
+        setErrorMessage(msg);
+        toast.error(msg);
+        return;
+      }
+
+      const fareCur = form.transitFareCurrency.trim().toUpperCase();
+      if (fareCur.length > 0 && !/^[A-Z]{3}$/.test(fareCur)) {
+        const msg = "交通費用幣別須為 3 碼大寫英文字母（例如 JPY）";
+        setErrorMessage(msg);
+        toast.error(msg);
+        return;
+      }
+
+      builtTransitMeta = {
+        mode: form.transitMode,
+        lineName: form.transitLineName.trim() || null,
+        platformOrGate: form.transitPlatformOrGate.trim() || null,
+        durationMinutes: durNum,
+        fareAmount: fareNum,
+        fareCurrency: fareCur || null,
+        contactNote: form.transitContactNote.trim() || null,
+      };
+    }
+
     setIsSubmitting(true);
 
     const payload = {
@@ -267,6 +350,7 @@ export function ItineraryItemDialog({
       mapUrl: form.mapUrl || null,
       lat: trimmedLat.length > 0 ? Number(trimmedLat) : null,
       lng: trimmedLng.length > 0 ? Number(trimmedLng) : null,
+      transitMeta: builtTransitMeta,
       notes: form.notes || null,
     };
 
@@ -319,9 +403,21 @@ export function ItineraryItemDialog({
               <Select
                 disabled={isSubmitting}
                 value={form.category}
-                onValueChange={(value) =>
-                  setForm({ ...form, category: value as ItineraryCategory })
-                }
+                onValueChange={(value) => {
+                  const nextCat = value as ItineraryCategory;
+                  setForm({
+                    ...form,
+                    category: nextCat,
+                    includeTransitMeta:
+                      form.includeTransitMeta ||
+                      nextCat === "transit" ||
+                      nextCat === "flight",
+                    transitMode:
+                      nextCat === "flight" && !form.includeTransitMeta
+                        ? "flight"
+                        : form.transitMode,
+                  });
+                }}
               >
                 <SelectTrigger id="item-category">
                   <SelectValue />
@@ -708,6 +804,174 @@ export function ItineraryItemDialog({
                     }))
                   }
                 />
+              </div>
+            ) : null}
+          </div>
+
+          <div className="space-y-2.5 rounded-md border border-border bg-card p-3">
+            <label className="flex items-center justify-between gap-2 text-xs font-semibold text-foreground">
+              <span className="font-mono uppercase tracking-wider">
+                交通銜接卡（車次／月台／車費）
+              </span>
+              <input
+                id="item-include-transit-meta"
+                type="checkbox"
+                checked={form.includeTransitMeta}
+                disabled={isSubmitting}
+                onChange={(e) =>
+                  setForm({ ...form, includeTransitMeta: e.target.checked })
+                }
+                className="h-3.5 w-3.5 rounded border-border accent-foreground"
+              />
+            </label>
+
+            {form.includeTransitMeta ? (
+              <div className="space-y-3 pt-1">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <Label htmlFor="item-transit-mode" className="text-xs">
+                      交通方式
+                    </Label>
+                    <Select
+                      disabled={isSubmitting}
+                      value={form.transitMode}
+                      onValueChange={(value) =>
+                        setForm({ ...form, transitMode: value as TransitMode })
+                      }
+                    >
+                      <SelectTrigger id="item-transit-mode" className="bg-surface">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {TRANSIT_MODES.map((mode) => (
+                          <SelectItem key={mode} value={mode}>
+                            {TRANSIT_MODE_META[mode].label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label htmlFor="item-transit-line" className="text-xs">
+                      路線／車次／班號
+                    </Label>
+                    <Input
+                      id="item-transit-line"
+                      placeholder="例如：JR 快速 Airport 102"
+                      maxLength={80}
+                      disabled={isSubmitting}
+                      className="bg-surface"
+                      value={form.transitLineName}
+                      onChange={(e) =>
+                        setForm({ ...form, transitLineName: e.target.value })
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="space-y-1">
+                    <Label htmlFor="item-transit-platform" className="text-xs">
+                      月台／閘口
+                    </Label>
+                    <Input
+                      id="item-transit-platform"
+                      placeholder="4號月台"
+                      maxLength={40}
+                      disabled={isSubmitting}
+                      className="bg-surface font-mono text-xs"
+                      value={form.transitPlatformOrGate}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          transitPlatformOrGate: e.target.value,
+                        })
+                      }
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label htmlFor="item-transit-duration" className="text-xs">
+                      車程（分）
+                    </Label>
+                    <Input
+                      id="item-transit-duration"
+                      type="number"
+                      min={1}
+                      max={10080}
+                      placeholder="37"
+                      disabled={isSubmitting}
+                      className="bg-surface font-mono text-xs tabular-nums"
+                      value={form.transitDurationMinutes}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          transitDurationMinutes: e.target.value,
+                        })
+                      }
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label htmlFor="item-transit-fare" className="text-xs">
+                      車費／包車費
+                    </Label>
+                    <Input
+                      id="item-transit-fare"
+                      type="number"
+                      step="any"
+                      min={0}
+                      placeholder="1150"
+                      disabled={isSubmitting}
+                      className="bg-surface font-mono text-xs tabular-nums"
+                      value={form.transitFareAmount}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          transitFareAmount: e.target.value,
+                        })
+                      }
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label htmlFor="item-transit-currency" className="text-xs">
+                      幣別
+                    </Label>
+                    <Input
+                      id="item-transit-currency"
+                      placeholder="JPY"
+                      maxLength={3}
+                      disabled={isSubmitting}
+                      className="bg-surface font-mono text-xs uppercase"
+                      value={form.transitFareCurrency}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          transitFareCurrency: e.target.value.toUpperCase(),
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <Label htmlFor="item-transit-contact" className="text-xs">
+                    接駁／包車聯絡備註
+                  </Label>
+                  <Input
+                    id="item-transit-contact"
+                    placeholder="例如：司機舉牌出口 B、指定席 3 車 5A"
+                    maxLength={200}
+                    disabled={isSubmitting}
+                    className="bg-surface"
+                    value={form.transitContactNote}
+                    onChange={(e) =>
+                      setForm({ ...form, transitContactNote: e.target.value })
+                    }
+                  />
+                </div>
               </div>
             ) : null}
           </div>

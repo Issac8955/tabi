@@ -6,6 +6,7 @@ import { AlertTriangle, Loader2, Save } from "lucide-react";
 import { toast } from "sonner";
 import { updateTripAction } from "@/actions/trips";
 import {
+  buildTripCenterPayload,
   getComputedDayCount,
   TripFormFields,
   type TripFormValues,
@@ -54,10 +55,27 @@ export function TripSettingsForm({
     }
 
     setErrorMessage(null);
+
+    const centerCheck = buildTripCenterPayload(values);
+    if (!centerCheck.ok) {
+      setErrorMessage(centerCheck.message);
+      toast.error(centerCheck.message);
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
-      const result = await updateTripAction(tripId, values);
+      const result = await updateTripAction(tripId, {
+        title: values.title,
+        destination: values.destination,
+        startDate: values.startDate,
+        endDate: values.endDate,
+        timezone: values.timezone,
+        baseCurrency: values.baseCurrency,
+        centerLat: centerCheck.centerLat,
+        centerLng: centerCheck.centerLng,
+      });
       if (!result.ok) {
         setErrorMessage(result.message);
         toast.error(result.message);

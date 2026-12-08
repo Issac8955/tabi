@@ -38,12 +38,36 @@ const tripBaseSchema = z.object({
     .toUpperCase()
     .regex(/^[A-Z]{3}$/, "貨幣代碼須為 3 碼大寫英文字母")
     .default(DEFAULT_BASE_CURRENCY),
+  centerLat: z
+    .number({ message: "中心緯度須為數字" })
+    .finite("中心緯度數值無效")
+    .min(-90, "中心緯度須介於 -90 至 90")
+    .max(90, "中心緯度須介於 -90 至 90")
+    .optional()
+    .nullable()
+    .transform((value) => value ?? null),
+  centerLng: z
+    .number({ message: "中心經度須為數字" })
+    .finite("中心經度數值無效")
+    .min(-180, "中心經度須介於 -180 至 180")
+    .max(180, "中心經度須介於 -180 至 180")
+    .optional()
+    .nullable()
+    .transform((value) => value ?? null),
 });
 
 function validateTripDateRange(
   data: z.infer<typeof tripBaseSchema>,
   ctx: z.RefinementCtx,
 ) {
+  if ((data.centerLat !== null) !== (data.centerLng !== null)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [data.centerLat === null ? "centerLat" : "centerLng"],
+      message: "目的地中心緯度與經度必須同時填寫或同時留空",
+    });
+  }
+
   if (!isValidIsoDate(data.startDate) || !isValidIsoDate(data.endDate)) {
     return;
   }

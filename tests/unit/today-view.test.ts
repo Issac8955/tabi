@@ -11,6 +11,8 @@ const baseTrip: TripRecord = {
   endDate: "2026-04-04",
   timezone: "Asia/Tokyo",
   baseCurrency: "JPY",
+  centerLat: null,
+  centerLng: null,
   createdAt: new Date("2026-03-01T00:00:00Z"),
   updatedAt: new Date("2026-03-01T00:00:00Z"),
 };
@@ -66,6 +68,7 @@ function makeItem(
     mapUrl: null,
     lat: null,
     lng: null,
+    transitMeta: null,
     sortOrder: 0,
     notes: null,
     createdAt: new Date(),

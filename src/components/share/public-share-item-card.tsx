@@ -5,6 +5,7 @@ import { ExternalLink, MapPin, Maximize2 } from "lucide-react";
 import { BookingStatusStamp } from "@/components/itinerary/booking-status-stamp";
 import { CategoryStamp } from "@/components/itinerary/category-stamp";
 import { LocalAddressDialog } from "@/components/itinerary/local-address-dialog";
+import { TransitMetaStrip } from "@/components/itinerary/transit-meta-strip";
 import { Button } from "@/components/ui/button";
 import { buildGoogleMapsUrl } from "@/lib/maps";
 import { cn } from "@/lib/utils";
@@ -83,6 +84,10 @@ export function PublicShareItemCard({
               <p className="break-words font-mono text-[11px] text-muted-foreground">
                 當地：{item.localAddress}
               </p>
+            ) : null}
+
+            {item.transitMeta ? (
+              <TransitMetaStrip transitMeta={item.transitMeta} />
             ) : null}
           </div>
 

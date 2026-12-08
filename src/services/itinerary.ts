@@ -9,6 +9,7 @@ import {
   type TripRole,
 } from "@/db/schema";
 import {
+  batchCreateItineraryItemsSchema,
   copyTripDaySchema,
   createItineraryItemSchema,
   moveItineraryItemSchema,
@@ -16,6 +17,7 @@ import {
   swapTripDaysSchema,
   updateItineraryItemSchema,
   updateTripDaySchema,
+  type BatchCreateItineraryItemsInput,
   type CopyTripDayInput,
   type CreateItineraryItemInput,
   type MoveItineraryItemInput,
@@ -333,6 +335,7 @@ export async function createItineraryItem(
         mapUrl: input.mapUrl,
         lat: input.lat,
         lng: input.lng,
+        transitMeta: input.transitMeta,
         sortOrder: insertIndex,
         notes: input.notes,
       })
@@ -419,6 +422,7 @@ export async function updateItineraryItem(
         mapUrl: input.mapUrl,
         lat: input.lat,
         lng: input.lng,
+        transitMeta: input.transitMeta,
         sortOrder: nextSortOrder,
         notes: input.notes,
         updatedAt: new Date(),
@@ -948,6 +952,7 @@ export async function copyTripDay(
         mapUrl: item.mapUrl,
         lat: item.lat,
         lng: item.lng,
+        transitMeta: item.transitMeta,
         sortOrder,
         notes: item.notes,
       };
@@ -1024,5 +1029,64 @@ export async function toggleWishlistVote(
       voted,
       voteCount: remainingVotes.length,
     };
+  });
+}
+
+export async function batchCreateItineraryItems(
+  userId: string,
+  tripId: string,
+  rawInput: BatchCreateItineraryItemsInput,
+): Promise<{ items: ItineraryItemRecord[] }> {
+  await requireTripRole(userId, tripId, ["owner", "editor"]);
+  const input = parseWithSchema(
+    batchCreateItineraryItemsSchema,
+    rawInput,
+    "批次匯入行程格式無效",
+  );
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    await assertTripDayOwned(tx, tripId, input.tripDayId);
+    const existingMain = await listContainerItems(
+      tx,
+      tripId,
+      input.tripDayId,
+      false,
+    );
+    let nextSortOrder = existingMain.length;
+
+    const valuesToInsert = input.items.map((item) => ({
+      id: createId(),
+      tripId,
+      tripDayId: input.tripDayId,
+      spanEndDayId: null,
+      status: "scheduled" as const,
+      bookingStatus: "unbooked" as const,
+      isPlanB: false,
+      category: item.category,
+      title: item.title,
+      startTime: item.startTime,
+      endTime: item.endTime,
+      locationName: item.locationName,
+      address: item.address,
+      localName: null,
+      localAddress: null,
+      localPhone: null,
+      mapUrl: item.mapUrl,
+      lat: item.lat,
+      lng: item.lng,
+      transitMeta: null,
+      sortOrder: nextSortOrder++,
+      notes: item.notes,
+    }));
+
+    const createdItems = await tx
+      .insert(itineraryItems)
+      .values(valuesToInsert)
+      .returning();
+
+    await touchTripUpdatedAt(tx, tripId);
+
+    return { items: createdItems };
   });
 }

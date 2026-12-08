@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { BOOKING_STATUSES, ITINERARY_CATEGORIES } from "@/lib/constants";
+import {
+  BOOKING_STATUSES,
+  ITINERARY_CATEGORIES,
+  TRANSIT_MODES,
+} from "@/lib/constants";
 import { isValidLocalPhone } from "@/lib/itinerary-ops";
 import { isSafeHttpUrl } from "@/lib/maps";
 
@@ -54,6 +58,46 @@ const nullableLocalPhoneSchema = z
     (value) => value === null || isValidLocalPhone(value),
     "當地電話僅允許數字、+、-、空白與括號（須含至少 3 位數字）",
   );
+
+export const transitMetaSchema = z
+  .object({
+    mode: z.enum(TRANSIT_MODES, {
+      message: "無效的交通方式",
+    }),
+    lineName: nullableTrimmedString(80, "路線／班次名稱不可超過 80 個字元"),
+    platformOrGate: nullableTrimmedString(40, "月台／閘口不可超過 40 個字元"),
+    durationMinutes: z
+      .number({ message: "車程分鐘數須為整數" })
+      .int("車程分鐘數須為整數")
+      .min(1, "車程至少需 1 分鐘")
+      .max(10080, "車程不可超過 10080 分鐘")
+      .optional()
+      .nullable()
+      .transform((value) => value ?? null),
+    fareAmount: z
+      .number({ message: "票價／費用須為數字" })
+      .finite("票價／費用數值無效")
+      .min(0, "票價／費用不可為負數")
+      .max(100_000_000, "票價／費用數值過大")
+      .optional()
+      .nullable()
+      .transform((value) => value ?? null),
+    fareCurrency: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .optional()
+      .nullable()
+      .transform((value) => (value && value.length > 0 ? value : null))
+      .refine(
+        (value) => value === null || /^[A-Z]{3}$/.test(value),
+        "交通費用幣別須為 3 碼大寫英文字母",
+      ),
+    contactNote: nullableTrimmedString(200, "交通聯絡／包車備註不可超過 200 個字元"),
+  })
+  .optional()
+  .nullable()
+  .transform((value) => value ?? null);
 
 const itineraryItemBaseSchema = z.object({
   tripDayId: z
@@ -110,6 +154,7 @@ const itineraryItemBaseSchema = z.object({
     .optional()
     .nullable()
     .transform((value) => value ?? null),
+  transitMeta: transitMetaSchema,
   notes: nullableTrimmedString(2000, "備註不可超過 2000 個字元"),
 });
 
@@ -263,6 +308,80 @@ export const planBSwapRequestSchema = z.union([
   }),
 ]);
 
+export const MAX_BATCH_IMPORT_ITEMS = 30;
+
+const batchImportItemSchema = z
+  .object({
+    category: z
+      .enum(ITINERARY_CATEGORIES, {
+        message: "無效的行程分類",
+      })
+      .optional()
+      .default("attraction"),
+    title: z
+      .string()
+      .trim()
+      .min(1, "請輸入行程名稱")
+      .max(120, "行程名稱不可超過 120 個字元"),
+    startTime: nullableTimeSchema,
+    endTime: nullableTimeSchema,
+    locationName: nullableTrimmedString(120, "地點名稱不可超過 120 個字元"),
+    address: nullableTrimmedString(255, "地址不可超過 255 個字元"),
+    mapUrl: nullableMapUrlSchema,
+    lat: z
+      .number()
+      .finite("緯度數值無效")
+      .min(-90, "緯度須介於 -90 至 90")
+      .max(90, "緯度須介於 -90 至 90")
+      .optional()
+      .nullable()
+      .transform((value) => value ?? null),
+    lng: z
+      .number()
+      .finite("經度數值無效")
+      .min(-180, "經度須介於 -180 至 180")
+      .max(180, "經度須介於 -180 至 180")
+      .optional()
+      .nullable()
+      .transform((value) => value ?? null),
+    notes: nullableTrimmedString(2000, "備註不可超過 2000 個字元"),
+  })
+  .superRefine((data, ctx) => {
+    if (data.startTime && data.endTime && data.endTime < data.startTime) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["endTime"],
+        message: "結束時間不可早於開始時間",
+      });
+    }
+    if ((data.lat !== null) !== (data.lng !== null)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [data.lat === null ? "lat" : "lng"],
+        message: "緯度與經度必須同時填寫或同時留空",
+      });
+    }
+  });
+
+export const batchCreateItineraryItemsSchema = z.object({
+  tripDayId: z.string().trim().min(1, "請選擇要匯入的目標天數"),
+  items: z
+    .array(batchImportItemSchema)
+    .min(1, "請至少提供一筆要匯入的行程項目")
+    .max(
+      MAX_BATCH_IMPORT_ITEMS,
+      `單次批次匯入不可超過 ${MAX_BATCH_IMPORT_ITEMS} 筆行程`,
+    ),
+});
+
+export const resolveMapUrlSchema = z.object({
+  url: z
+    .string()
+    .trim()
+    .min(1, "請貼上 Google Maps 分享網址")
+    .max(2048, "網址不可超過 2048 個字元"),
+});
+
 export type CreateItineraryItemInput = z.input<typeof createItineraryItemSchema>;
 export type UpdateItineraryItemInput = z.input<typeof updateItineraryItemSchema>;
 export type ParsedItineraryItemInput = z.output<typeof createItineraryItemSchema>;
@@ -274,3 +393,10 @@ export type MoveItineraryItemInput = z.input<typeof moveItineraryItemSchema>;
 export type SwapTripDaysInput = z.input<typeof swapTripDaysSchema>;
 export type CopyTripDayInput = z.input<typeof copyTripDaySchema>;
 export type PlanBSwapRequestInput = z.input<typeof planBSwapRequestSchema>;
+export type BatchCreateItineraryItemsInput = z.input<
+  typeof batchCreateItineraryItemsSchema
+>;
+export type ParsedBatchCreateItineraryItemsInput = z.output<
+  typeof batchCreateItineraryItemsSchema
+>;
+export type ResolveMapUrlInput = z.input<typeof resolveMapUrlSchema>;

@@ -438,11 +438,15 @@ export function TripItineraryWorkspace({
         itemId: activeId,
         targetTripDayId,
         targetIndex: Math.max(0, targetIndex),
+        expectedTripVersion: trip.version,
       });
 
       if (!result.ok) {
         setItemsState(items);
         toast.error(result.message);
+        if (result.code === "CONFLICT") {
+          router.refresh();
+        }
         return;
       }
 
@@ -1270,6 +1274,7 @@ export function TripItineraryWorkspace({
           setDayOpsState((prev) => ({ ...prev, open }))
         }
         tripId={trip.id}
+        tripVersion={trip.version}
         tripStartDate={trip.startDate}
         days={days}
         sourceDay={dayOpsState.sourceDay}

@@ -1,3 +1,4 @@
+import { cookies } from "next/headers";
 import { apiError, apiErrorResponse } from "@/lib/api-response";
 import { CATEGORY_META } from "@/lib/constants";
 import { isValidIsoDate } from "@/lib/date";
@@ -5,6 +6,10 @@ import {
   buildSafeIcsContentDisposition,
   buildTripIcsCalendar,
 } from "@/lib/ics";
+import {
+  extractCookieFromHeader,
+  SHARE_UNLOCK_COOKIE_NAME,
+} from "@/lib/share-auth";
 import { getZonedDateAndTime } from "@/lib/today-view";
 import { getPublicSharedTripByToken } from "@/services/public-share";
 
@@ -27,7 +32,16 @@ export async function GET(request: Request, context: RouteContext) {
       );
     }
 
-    const data = await getPublicSharedTripByToken(token);
+    const cookieFromHeader = extractCookieFromHeader(
+      request.headers.get("cookie"),
+      SHARE_UNLOCK_COOKIE_NAME,
+    );
+    const unlockCookieValue =
+      cookieFromHeader ??
+      (await cookies()).get(SHARE_UNLOCK_COOKIE_NAME)?.value ??
+      null;
+
+    const data = await getPublicSharedTripByToken(token, { unlockCookieValue });
     const effectiveStartDate =
       rawStartDate && rawStartDate.length > 0
         ? rawStartDate

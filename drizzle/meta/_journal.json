@@ -78,6 +78,13 @@
       "when": 1796814979953,
       "tag": "0010_m2_shopping_items",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796822984320,
+      "tag": "0011_m2_collab_lock_logs_share_ratelimit",
+      "breakpoints": true
     }
   ]
 }

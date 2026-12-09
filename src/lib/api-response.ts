@@ -7,8 +7,10 @@ const ERROR_STATUS_MAP: Record<ActionErrorCode, number> = {
   UNAUTHORIZED: 401,
   FORBIDDEN: 403,
   NOT_FOUND: 404,
+  GONE: 410,
   VALIDATION_ERROR: 400,
   CONFLICT: 409,
+  TOO_MANY_REQUESTS: 429,
   INTERNAL_ERROR: 500,
 };
 
@@ -28,21 +30,54 @@ export function apiError(
   code: ActionErrorCode,
   message: string,
   status = ERROR_STATUS_MAP[code],
+  options?: {
+    details?: unknown;
+    retryAfterSeconds?: number;
+  },
 ) {
-  return NextResponse.json(
-    { ok: false as const, code, message },
-    {
-      status,
-      headers: {
-        "Cache-Control": "no-store",
-      },
-    },
-  );
+  const payload: Record<string, unknown> = {
+    ok: false as const,
+    code,
+    message,
+  };
+
+  if (options?.details !== undefined) {
+    payload.details = options.details;
+    if (
+      typeof options.details === "object" &&
+      options.details !== null &&
+      "latest" in options.details
+    ) {
+      payload.latest = (options.details as { latest: unknown }).latest;
+    }
+  }
+
+  const headers: Record<string, string> = {
+    "Cache-Control": "no-store",
+  };
+
+  if (
+    code === "TOO_MANY_REQUESTS" &&
+    typeof options?.retryAfterSeconds === "number" &&
+    Number.isFinite(options.retryAfterSeconds)
+  ) {
+    headers["Retry-After"] = String(
+      Math.max(1, Math.ceil(options.retryAfterSeconds)),
+    );
+  }
+
+  return NextResponse.json(payload, {
+    status,
+    headers,
+  });
 }
 
 export function apiErrorResponse(error: unknown) {
   if (error instanceof AppError) {
-    return apiError(error.code, error.message);
+    return apiError(error.code, error.message, ERROR_STATUS_MAP[error.code], {
+      details: error.details,
+      retryAfterSeconds: error.retryAfterSeconds,
+    });
   }
 
   if (error instanceof ZodError) {

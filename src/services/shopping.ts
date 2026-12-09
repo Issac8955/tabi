@@ -25,6 +25,7 @@ import {
   type UpdateShoppingItemInput,
 } from "@/lib/validations/shopping";
 import { getTodayIsoInTimezone } from "@/lib/weather";
+import { recordTripActivity } from "./activity-log";
 import { AppError } from "./errors";
 import {
   insertExpenseInTx,
@@ -280,6 +281,14 @@ export async function createShoppingItem(
     }
 
     await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "shopping.created",
+      entityType: "shopping",
+      entitySummary: `新增團隊採購項目「${created.title}」`,
+      isPrivate: created.scope === "personal",
+    });
     return loadShoppingItemDetail(tx, tripId, created.id);
   });
 }
@@ -368,6 +377,14 @@ export async function updateShoppingItem(
       );
 
     await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "shopping.updated",
+      entityType: "shopping",
+      entitySummary: `更新團隊採購項目「${input.title ?? existing.title}」`,
+      isPrivate: existing.scope === "personal" || input.scope === "personal",
+    });
     return loadShoppingItemDetail(tx, tripId, itemId);
   });
 }
@@ -413,6 +430,14 @@ export async function deleteShoppingItem(
       );
 
     await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "shopping.deleted",
+      entityType: "shopping",
+      entitySummary: `刪除團隊採購項目「${existing.title}」`,
+      isPrivate: existing.scope === "personal",
+    });
     return { deletedId: existing.id };
   });
 }

@@ -55,6 +55,7 @@ const sampleTrip: TripRecord = {
   quickLinks: null,
   lockedFxRates: null,
   budgetLimitMinor: null,
+  version: 1,
   createdAt: new Date("2026-03-01T00:00:00Z"),
   updatedAt: new Date("2026-03-02T00:00:00Z"),
 };
@@ -92,6 +93,7 @@ const sampleItem: ItineraryItemRecord = {
   transitMeta: null,
   sortOrder: 0,
   notes: "領取西瓜卡",
+  version: 1,
   createdAt: new Date("2026-03-01T00:00:00Z"),
   updatedAt: new Date("2026-03-01T00:00:00Z"),
 };

@@ -19,6 +19,7 @@ import {
   type InvitableRole,
   type UpdateMemberRoleInput,
 } from "@/lib/validations/collaboration";
+import { recordTripActivity } from "./activity-log";
 import { AppError } from "./errors";
 import { requireTripRole } from "./permissions";
 
@@ -183,6 +184,13 @@ export async function updateTripMemberRole(
     }
 
     await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "member.role_updated",
+      entityType: "member",
+      entitySummary: `調整旅伴「${target.userName}」角色為 ${updated.role}`,
+    });
 
     return {
       ...target,
@@ -228,6 +236,13 @@ export async function removeTripMember(
       .where(and(eq(tripMembers.id, memberId), eq(tripMembers.tripId, tripId)));
 
     await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "member.removed",
+      entityType: "member",
+      entitySummary: isSelf ? "旅伴主動退出旅程" : "移除一位旅程成員",
+    });
 
     return {
       removedMemberId: memberId,
@@ -545,6 +560,13 @@ export async function acceptTripInvitation(
     });
 
     await touchTripUpdatedAt(tx, inv.tripId);
+    await recordTripActivity(tx, {
+      tripId: inv.tripId,
+      actorUserId: userId,
+      actionType: "member.joined",
+      entityType: "member",
+      entitySummary: `新旅伴透過邀請加入旅程（${inv.role}）`,
+    });
 
     return {
       tripId: inv.tripId,

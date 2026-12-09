@@ -22,11 +22,13 @@ import {
   type CreateItineraryItemInput,
   type MoveItineraryItemInput,
   type ParsedItineraryItemInput,
+  type ParsedUpdateItineraryItemInput,
   type ReorderItineraryItemInput,
   type SwapTripDaysInput,
   type UpdateItineraryItemInput,
   type UpdateTripDayInput,
 } from "@/lib/validations/itinerary";
+import { recordTripActivity } from "./activity-log";
 import { AppError } from "./errors";
 import { requireTripRole } from "./permissions";
 import type { TripDayRecord, TripRecord } from "./trips";
@@ -187,6 +189,46 @@ async function touchTripUpdatedAt(tx: DbExecutor, tripId: string): Promise<void>
     .update(trips)
     .set({ updatedAt: new Date() })
     .where(eq(trips.id, tripId));
+}
+
+async function bumpTripVersionOrThrowConflict(
+  tx: DbExecutor,
+  tripId: string,
+  expectedTripVersion?: number,
+): Promise<TripRecord> {
+  const whereCondition =
+    expectedTripVersion !== undefined
+      ? and(eq(trips.id, tripId), eq(trips.version, expectedTripVersion))
+      : eq(trips.id, tripId);
+
+  const [updated] = await tx
+    .update(trips)
+    .set({
+      version: sql`${trips.version} + 1`,
+      updatedAt: new Date(),
+    })
+    .where(whereCondition)
+    .returning();
+
+  if (updated) {
+    return updated;
+  }
+
+  const [latest] = await tx
+    .select()
+    .from(trips)
+    .where(eq(trips.id, tripId))
+    .limit(1);
+
+  if (!latest) {
+    throw new AppError("NOT_FOUND", "找不到旅程");
+  }
+
+  throw new AppError(
+    "CONFLICT",
+    "另一位旅伴剛調整了旅程設定或行程順序，請先載入最新版或選擇覆蓋",
+    { details: { latest } },
+  );
 }
 
 export async function getTripItinerary(
@@ -352,6 +394,13 @@ export async function createItineraryItem(
     }
 
     await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "item.created",
+      entityType: "item",
+      entitySummary: `新增行程項目「${created.title}」`,
+    });
 
     return {
       ...created,
@@ -367,7 +416,7 @@ export async function updateItineraryItem(
   rawInput: UpdateItineraryItemInput,
 ): Promise<ItineraryItemRecord> {
   await requireTripRole(userId, tripId, ["owner", "editor"]);
-  const input: ParsedItineraryItemInput = parseWithSchema(
+  const input: ParsedUpdateItineraryItemInput = parseWithSchema(
     updateItineraryItemSchema,
     rawInput,
     "行程項目格式無效",
@@ -376,6 +425,17 @@ export async function updateItineraryItem(
 
   return db.transaction(async (tx) => {
     const existing = await getOwnedItemOrThrow(tx, tripId, itemId);
+
+    if (
+      input.expectedVersion !== undefined &&
+      existing.version !== input.expectedVersion
+    ) {
+      throw new AppError(
+        "CONFLICT",
+        "另一位旅伴剛更新了此行程項目，請先檢視最新版或選擇覆蓋",
+        { details: { latest: existing } },
+      );
+    }
 
     const startDay = input.tripDayId
       ? await assertTripDayOwned(tx, tripId, input.tripDayId)
@@ -402,6 +462,15 @@ export async function updateItineraryItem(
       );
     }
 
+    const updateWhere =
+      input.expectedVersion !== undefined
+        ? and(
+            eq(itineraryItems.id, itemId),
+            eq(itineraryItems.tripId, tripId),
+            eq(itineraryItems.version, input.expectedVersion),
+          )
+        : and(eq(itineraryItems.id, itemId), eq(itineraryItems.tripId, tripId));
+
     const [updated] = await tx
       .update(itineraryItems)
       .set({
@@ -425,13 +494,28 @@ export async function updateItineraryItem(
         transitMeta: input.transitMeta,
         sortOrder: nextSortOrder,
         notes: input.notes,
+        version: sql`${itineraryItems.version} + 1`,
         updatedAt: new Date(),
       })
-      .where(and(eq(itineraryItems.id, itemId), eq(itineraryItems.tripId, tripId)))
+      .where(updateWhere)
       .returning();
 
     if (!updated) {
-      throw new AppError("NOT_FOUND", "找不到指定的行程項目");
+      const [latest] = await tx
+        .select()
+        .from(itineraryItems)
+        .where(and(eq(itineraryItems.id, itemId), eq(itineraryItems.tripId, tripId)))
+        .limit(1);
+
+      if (!latest) {
+        throw new AppError("NOT_FOUND", "找不到指定的行程項目");
+      }
+
+      throw new AppError(
+        "CONFLICT",
+        "另一位旅伴剛更新了此行程項目，請先檢視最新版或選擇覆蓋",
+        { details: { latest } },
+      );
     }
 
     if (isPartitionChanged) {
@@ -455,6 +539,13 @@ export async function updateItineraryItem(
     }
 
     await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "item.updated",
+      entityType: "item",
+      entitySummary: `更新行程項目「${updated.title}」`,
+    });
 
     return {
       ...updated,
@@ -490,6 +581,13 @@ export async function deleteItineraryItem(
       await persistContainerOrder(tx, remaining);
     }
     await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "item.deleted",
+      entityType: "item",
+      entitySummary: `刪除行程項目「${existing.title}」`,
+    });
 
     return { deletedItemId: itemId };
   });
@@ -509,6 +607,8 @@ export async function reorderItineraryItem(
   const db = getDb();
 
   return db.transaction(async (tx) => {
+    await bumpTripVersionOrThrowConflict(tx, tripId, input.expectedTripVersion);
+
     const target = await getOwnedItemOrThrow(tx, tripId, input.itemId);
     if (target.spanEndDayId !== null) {
       throw new AppError("VALIDATION_ERROR", "跨日項目不可調整單日排序");
@@ -536,7 +636,13 @@ export async function reorderItineraryItem(
       reordered[currentIndex] = swapItem;
       reordered[swapIndex] = currentItem;
       await persistContainerOrder(tx, reordered);
-      await touchTripUpdatedAt(tx, tripId);
+      await recordTripActivity(tx, {
+        tripId,
+        actorUserId: userId,
+        actionType: "item.reordered",
+        entityType: "item",
+        entitySummary: `調整行程「${target.title}」排序`,
+      });
     }
 
     return tx
@@ -561,6 +667,8 @@ export async function moveAndReorderItineraryItem(
   const db = getDb();
 
   return db.transaction(async (tx) => {
+    await bumpTripVersionOrThrowConflict(tx, tripId, input.expectedTripVersion);
+
     const existing = await getOwnedItemOrThrow(tx, tripId, input.itemId);
 
     if (existing.spanEndDayId !== null) {
@@ -577,8 +685,10 @@ export async function moveAndReorderItineraryItem(
       );
     }
 
+    let targetDayNumber: number | null = null;
     if (input.targetTripDayId !== null) {
-      await assertTripDayOwned(tx, tripId, input.targetTripDayId);
+      const targetDay = await assertTripDayOwned(tx, tripId, input.targetTripDayId);
+      targetDayNumber = targetDay.dayNumber;
     }
 
     const sourceDayId = existing.tripDayId;
@@ -601,6 +711,7 @@ export async function moveAndReorderItineraryItem(
           tripDayId: targetDayId,
           status: targetStatus,
           isPlanB: false,
+          version: sql`${itineraryItems.version} + 1`,
           updatedAt: new Date(),
         })
         .where(
@@ -631,7 +742,16 @@ export async function moveAndReorderItineraryItem(
       await persistContainerOrder(tx, targetSiblings);
     }
 
-    await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "item.moved",
+      entityType: "item",
+      entitySummary:
+        targetDayNumber !== null
+          ? `移動「${existing.title}」至 Day ${targetDayNumber}`
+          : `將「${existing.title}」移回靈感清單`,
+    });
 
     return tx
       .select()
@@ -673,6 +793,7 @@ export async function promotePlanBItem(
       .set({
         isPlanB: false,
         sortOrder: nextSortOrder,
+        version: sql`${itineraryItems.version} + 1`,
         updatedAt: new Date(),
       })
       .where(and(eq(itineraryItems.id, existing.id), eq(itineraryItems.tripId, tripId)))
@@ -690,6 +811,13 @@ export async function promotePlanBItem(
     );
     await persistContainerOrder(tx, remainingPlanB);
     await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "item.plan_b_promoted",
+      entityType: "item",
+      entitySummary: `將 Plan B 備案「${promoted.title}」轉正為主行程`,
+    });
 
     return { item: promoted };
   });
@@ -730,6 +858,7 @@ export async function demoteToPlanBItem(
       .set({
         isPlanB: true,
         sortOrder: nextSortOrder,
+        version: sql`${itineraryItems.version} + 1`,
         updatedAt: new Date(),
       })
       .where(and(eq(itineraryItems.id, existing.id), eq(itineraryItems.tripId, tripId)))
@@ -747,6 +876,13 @@ export async function demoteToPlanBItem(
     );
     await persistContainerOrder(tx, remainingMain);
     await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "item.plan_b_demoted",
+      entityType: "item",
+      entitySummary: `將「${demoted.title}」移入 Plan B 備案`,
+    });
 
     return { item: demoted };
   });
@@ -804,6 +940,7 @@ export async function swapWithPlanBItem(
       .set({
         isPlanB: false,
         sortOrder: mainItem.sortOrder,
+        version: sql`${itineraryItems.version} + 1`,
         updatedAt: now,
       })
       .where(and(eq(itineraryItems.id, planBItem.id), eq(itineraryItems.tripId, tripId)))
@@ -814,6 +951,7 @@ export async function swapWithPlanBItem(
       .set({
         isPlanB: true,
         sortOrder: planBItem.sortOrder,
+        version: sql`${itineraryItems.version} + 1`,
         updatedAt: now,
       })
       .where(and(eq(itineraryItems.id, mainItem.id), eq(itineraryItems.tripId, tripId)))
@@ -824,6 +962,13 @@ export async function swapWithPlanBItem(
     }
 
     await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "item.plan_b_swapped",
+      entityType: "item",
+      entitySummary: `互換主行程「${mainItem.title}」與備案「${planBItem.title}」`,
+    });
 
     return { promotedItem, demotedItem };
   });
@@ -843,14 +988,17 @@ export async function swapTripDays(
   const db = getDb();
 
   return db.transaction(async (tx) => {
-    await assertTripDayOwned(tx, tripId, input.sourceDayId);
-    await assertTripDayOwned(tx, tripId, input.targetDayId);
+    await bumpTripVersionOrThrowConflict(tx, tripId, input.expectedTripVersion);
+
+    const sourceDay = await assertTripDayOwned(tx, tripId, input.sourceDayId);
+    const targetDay = await assertTripDayOwned(tx, tripId, input.targetDayId);
 
     const now = new Date();
     const swapped = await tx
       .update(itineraryItems)
       .set({
         tripDayId: sql`CASE WHEN ${itineraryItems.tripDayId} = ${input.sourceDayId} THEN ${input.targetDayId} ELSE ${input.sourceDayId} END`,
+        version: sql`${itineraryItems.version} + 1`,
         updatedAt: now,
       })
       .where(
@@ -866,7 +1014,13 @@ export async function swapTripDays(
       )
       .returning({ id: itineraryItems.id });
 
-    await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "days.swapped",
+      entityType: "trip",
+      entitySummary: `整日對調 Day ${sourceDay.dayNumber} 與 Day ${targetDay.dayNumber}`,
+    });
 
     return {
       sourceDayId: input.sourceDayId,
@@ -894,8 +1048,10 @@ export async function copyTripDay(
   const db = getDb();
 
   return db.transaction(async (tx) => {
-    await assertTripDayOwned(tx, tripId, input.sourceDayId);
-    await assertTripDayOwned(tx, tripId, input.targetDayId);
+    await bumpTripVersionOrThrowConflict(tx, tripId, input.expectedTripVersion);
+
+    const sourceDay = await assertTripDayOwned(tx, tripId, input.sourceDayId);
+    const targetDay = await assertTripDayOwned(tx, tripId, input.targetDayId);
 
     const sourceSingleDayItems = await tx
       .select()
@@ -963,7 +1119,13 @@ export async function copyTripDay(
       .values(valuesToInsert)
       .returning();
 
-    await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "days.copied",
+      entityType: "trip",
+      entitySummary: `複製 Day ${sourceDay.dayNumber} 共 ${copiedItems.length} 筆行程至 Day ${targetDay.dayNumber}`,
+    });
 
     return {
       sourceDayId: input.sourceDayId,
@@ -1086,6 +1248,13 @@ export async function batchCreateItineraryItems(
       .returning();
 
     await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "item.batch_created",
+      entityType: "item",
+      entitySummary: `批次匯入 ${createdItems.length} 筆行程項目`,
+    });
 
     return { items: createdItems };
   });

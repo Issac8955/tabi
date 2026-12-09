@@ -14,6 +14,7 @@ import {
   type CreateTicketInput,
   type UpdateTicketInput,
 } from "@/lib/validations/ticket";
+import { recordTripActivity } from "./activity-log";
 import { AppError } from "./errors";
 import { requireTripRole } from "./permissions";
 import type { TripRecord } from "./trips";
@@ -237,6 +238,14 @@ export async function createTicket(
     }
 
     await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "ticket.created",
+      entityType: "ticket",
+      entitySummary: `新增共用票證「${created.title}」`,
+      isPrivate: created.visibility === "private",
+    });
     return loadTicketDetail(tx, tripId, created.id);
   });
 }
@@ -309,6 +318,15 @@ export async function updateTicket(
       .where(and(eq(tripTickets.id, ticketId), eq(tripTickets.tripId, tripId)));
 
     await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "ticket.updated",
+      entityType: "ticket",
+      entitySummary: `更新共用票證「${input.title}」`,
+      isPrivate:
+        existing.visibility === "private" || input.visibility === "private",
+    });
     return loadTicketDetail(tx, tripId, ticketId);
   });
 }
@@ -334,13 +352,25 @@ export async function deleteTicket(
           ),
         ),
       )
-      .returning({ id: tripTickets.id });
+      .returning({
+        id: tripTickets.id,
+        visibility: tripTickets.visibility,
+        title: tripTickets.title,
+      });
 
     if (!deleted) {
       throw new AppError("NOT_FOUND", "找不到指定的票證紀錄");
     }
 
     await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "ticket.deleted",
+      entityType: "ticket",
+      entitySummary: `刪除共用票證「${deleted.title}」`,
+      isPrivate: deleted.visibility === "private",
+    });
     return { deletedId: deleted.id };
   });
 }

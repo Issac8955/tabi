@@ -6,21 +6,31 @@ import type { ActionResult } from "@/lib/action-result";
 import { getServerSession } from "@/lib/auth-session";
 import {
   createExpenseSchema,
+  createSettlementSchema,
   updateExpenseSchema,
   upsertExchangeRateSchema,
   type CreateExpenseInput,
+  type CreateSettlementInput,
   type UpdateExpenseInput,
   type UpsertExchangeRateInput,
 } from "@/lib/validations/expense";
+import {
+  updateTripFinanceSettingsSchema,
+  type UpdateTripFinanceSettingsInput,
+} from "@/lib/validations/trip";
 import { AppError } from "@/services/errors";
 import {
   createExpense,
+  createSettlement,
   deleteExpense,
+  deleteSettlement,
   updateExpense,
   upsertTripExchangeRate,
   type ExpenseDetail,
+  type SettlementDetail,
   type TripExchangeRateRecord,
 } from "@/services/expenses";
+import { updateTripFinanceSettings, type TripRecord } from "@/services/trips";
 
 function toActionError<T>(error: unknown): ActionResult<T> {
   if (error instanceof AppError) {
@@ -50,6 +60,8 @@ function revalidateExpenseRoutes(tripId: string) {
   revalidatePath("/trips");
   revalidatePath(`/trips/${tripId}`);
   revalidatePath(`/trips/${tripId}/expenses`);
+  revalidatePath(`/trips/${tripId}/expenses/print`);
+  revalidatePath(`/trips/${tripId}/settings`);
 }
 
 export async function createExpenseAction(
@@ -148,6 +160,82 @@ export async function upsertExchangeRateAction(
     );
     revalidateExpenseRoutes(tripId);
     return { ok: true, data: { exchangeRate } };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function createSettlementAction(
+  tripId: string,
+  rawInput: CreateSettlementInput,
+): Promise<ActionResult<{ settlement: SettlementDetail }>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再記錄還款銷帳",
+      };
+    }
+
+    const input = createSettlementSchema.parse(rawInput);
+    const settlement = await createSettlement(session.user.id, tripId, input);
+    revalidateExpenseRoutes(tripId);
+    return { ok: true, data: { settlement } };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function deleteSettlementAction(
+  tripId: string,
+  settlementId: string,
+): Promise<ActionResult<{ deletedId: string }>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再刪除銷帳紀錄",
+      };
+    }
+
+    const result = await deleteSettlement(
+      session.user.id,
+      tripId,
+      settlementId,
+    );
+    revalidateExpenseRoutes(tripId);
+    return { ok: true, data: result };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function updateTripFinanceSettingsAction(
+  tripId: string,
+  rawInput: UpdateTripFinanceSettingsInput,
+): Promise<ActionResult<{ trip: TripRecord }>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再更新旅程財務設定",
+      };
+    }
+
+    const input = updateTripFinanceSettingsSchema.parse(rawInput);
+    const trip = await updateTripFinanceSettings(
+      session.user.id,
+      tripId,
+      input,
+    );
+    revalidateExpenseRoutes(tripId);
+    return { ok: true, data: { trip } };
   } catch (error) {
     return toActionError(error);
   }

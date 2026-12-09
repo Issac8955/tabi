@@ -2,6 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { Globe, Settings, Users } from "lucide-react";
 import { TripInvitationsPanel } from "@/components/collaboration/trip-invitations-panel";
 import { TripMembersPanel } from "@/components/collaboration/trip-members-panel";
+import { FxBudgetSettingsCard } from "@/components/expenses/fx-budget-settings-card";
 import { TripPublicSharePanel } from "@/components/share/trip-public-share-panel";
 import { DeleteTripCard } from "@/components/trips/delete-trip-card";
 import { TripRoleBadge } from "@/components/trips/trip-role-badge";
@@ -14,6 +15,7 @@ import {
   listTripMembers,
 } from "@/services/collaboration";
 import { AppError } from "@/services/errors";
+import { getTripFxRates } from "@/services/fx";
 import { getTripPublicShareStatus } from "@/services/public-share";
 import { getTripWithDays } from "@/services/trips";
 
@@ -47,12 +49,13 @@ export default async function TripSettingsPage({
   const canEdit = role === "owner" || role === "editor";
   const isOwner = role === "owner";
 
-  const [members, invitations, shareStatus] = await Promise.all([
+  const [members, invitations, shareStatus, fxInfo] = await Promise.all([
     listTripMembers(session.user.id, tripId),
     isOwner ? listTripInvitations(session.user.id, tripId) : Promise.resolve([]),
     isOwner
       ? getTripPublicShareStatus(session.user.id, tripId)
       : Promise.resolve({ activeShare: null }),
+    getTripFxRates(session.user.id, tripId),
   ]);
 
   return (
@@ -96,6 +99,20 @@ export default async function TripSettingsPage({
           />
         </div>
       </Card>
+
+      {/* Trip Budget Limit & Locked FX Rates */}
+      <FxBudgetSettingsCard
+        tripId={trip.id}
+        baseCurrency={trip.baseCurrency}
+        initialBudgetLimitMinor={trip.budgetLimitMinor}
+        lockedFxRates={fxInfo.lockedRates}
+        liveFx={{
+          date: fxInfo.liveDate,
+          ratesToBase: fxInfo.liveRatesToBase,
+          unavailable: fxInfo.liveUnavailable,
+        }}
+        canEdit={canEdit}
+      />
 
       {/* Passengers & Access Control (RBAC + Invitations) */}
       <Card className="overflow-hidden border-border bg-card">

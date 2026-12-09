@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   allocateBaseSplitsMinor,
   allocateEqualSplitMinor,
+  allocateExpenseSplitsMinor,
+  allocateRatioSplitMinor,
+  computePerCurrencySettlements,
+  computeTripFinanceAnalytics,
   computeTripSettlement,
 } from "@/lib/settlement";
 
@@ -145,5 +149,195 @@ describe("expense split apportionment & minimum-transfer settlement", () => {
     for (const value of netByUser.values()) {
       expect(value).toBe(0);
     }
+  });
+
+  it("allocates ratio splits + tax deterministically for JPY (0-decimal) and HKD (2-decimal)", () => {
+    // 1000 JPY + 100 tax = 1100 JPY across 2:1:1 => 550, 275, 275
+    expect(
+      allocateExpenseSplitsMinor({
+        amountMinor: 1000,
+        taxOrServiceMinor: 100,
+        splitMode: "ratio",
+        splits: [
+          { userId: "u1", weight: 2 },
+          { userId: "u2", weight: 1 },
+          { userId: "u3", weight: 1 },
+        ],
+      }),
+    ).toEqual([550, 275, 275]);
+
+    // 1000 JPY + 1 tax = 1001 JPY across 1:1:1 -> remainder 2 goes to first two entries
+    const oddRatio = allocateRatioSplitMinor(1001, [1, 1, 1]);
+    expect(oddRatio).toEqual([334, 334, 333]);
+    expect(oddRatio.reduce((a, b) => a + b, 0)).toBe(1001);
+
+    // HKD 10.00 (1000 minor) + 1.00 tax (100 minor) across 2:1 -> 734, 366
+    const hkdRatio = allocateExpenseSplitsMinor({
+      amountMinor: 1000,
+      taxOrServiceMinor: 100,
+      splitMode: "ratio",
+      splits: [
+        { userId: "u1", weight: 2 },
+        { userId: "u2", weight: 1 },
+      ],
+    });
+    expect(hkdRatio).toEqual([734, 366]);
+    expect(hkdRatio.reduce((a, b) => a + b, 0)).toBe(1100);
+  });
+
+  it("computes per-currency settlements deducting repayments, handles over-settlement reversal, and excludes isPersonal", () => {
+    const members = [
+      { userId: "u1", userName: "Alice" },
+      { userId: "u2", userName: "Bob" },
+    ];
+    const expenses = [
+      {
+        currency: "JPY",
+        amountMinor: 5000,
+        taxOrServiceMinor: 500,
+        isPersonal: false,
+        payers: [
+          { userId: "u1", amountMinor: 4000 },
+          { userId: "u2", amountMinor: 1500 },
+        ],
+        splits: [
+          { userId: "u1", shareMinor: 2750 },
+          { userId: "u2", shareMinor: 2750 },
+        ],
+      },
+      {
+        currency: "HKD",
+        amountMinor: 20000,
+        taxOrServiceMinor: 0,
+        isPersonal: false,
+        payers: [{ userId: "u2", amountMinor: 20000 }],
+        splits: [
+          { userId: "u1", shareMinor: 10000 },
+          { userId: "u2", shareMinor: 10000 },
+        ],
+      },
+      {
+        currency: "JPY",
+        amountMinor: 9999,
+        taxOrServiceMinor: 0,
+        isPersonal: true,
+        payers: [{ userId: "u1", amountMinor: 9999 }],
+        splits: [{ userId: "u1", shareMinor: 9999 }],
+      },
+    ];
+
+    // Bob owed Alice 1250 JPY; Bob repaid 800 JPY -> remaining 450 JPY.
+    const groups = computePerCurrencySettlements({
+      members,
+      baseCurrency: "HKD",
+      expenses,
+      settlements: [
+        {
+          fromUserId: "u2",
+          toUserId: "u1",
+          amountMinor: 800,
+          currency: "JPY",
+        },
+      ],
+      lockedFxRates: { JPY: 0.05 },
+    });
+
+    expect(groups.map((g) => g.currency)).toEqual(["HKD", "JPY"]);
+
+    const hkd = groups.find((g) => g.currency === "HKD")!;
+    expect(hkd.totalMinor).toBe(20000);
+    expect(hkd.isOverSettled).toBe(false);
+    expect(hkd.transfers).toHaveLength(1);
+    expect(hkd.transfers[0]).toMatchObject({
+      fromUserId: "u1",
+      toUserId: "u2",
+      amountMinor: 10000,
+    });
+
+    const jpy = groups.find((g) => g.currency === "JPY")!;
+    expect(jpy.totalMinor).toBe(5500); // personal 9999 excluded
+    expect(jpy.isOverSettled).toBe(false);
+    expect(jpy.transfers).toHaveLength(1);
+    expect(jpy.transfers[0]).toMatchObject({
+      fromUserId: "u2",
+      toUserId: "u1",
+      amountMinor: 450,
+      referenceBaseMinor: 2250, // 450 * 0.05 = 22.50 HKD
+    });
+
+    // Now simulate over-settlement: Bob already paid 1500 JPY when net owed was 1250 -> Alice owes Bob 250 JPY
+    const overGroups = computePerCurrencySettlements({
+      members,
+      baseCurrency: "HKD",
+      expenses: [expenses[0]!],
+      settlements: [
+        {
+          fromUserId: "u2",
+          toUserId: "u1",
+          amountMinor: 1500,
+          currency: "JPY",
+        },
+      ],
+      lockedFxRates: { JPY: 0.05 },
+    });
+    expect(overGroups[0]?.isOverSettled).toBe(true);
+    expect(overGroups[0]?.transfers[0]).toMatchObject({
+      fromUserId: "u1",
+      toUserId: "u2",
+      amountMinor: 250,
+    });
+  });
+
+  it("computes group vs personal analytics using 3-tier FX without leaking other users' personal expenses", () => {
+    const analytics = computeTripFinanceAnalytics({
+      currentUserId: "u1",
+      baseCurrency: "HKD",
+      budgetLimitMinor: 100000, // HKD 1,000.00
+      lockedFxRates: { JPY: 0.05 },
+      liveRatesToBase: { USD: 7.8 },
+      expenses: [
+        {
+          currency: "JPY",
+          category: "food",
+          expenseDate: "2026-12-09",
+          amountMinor: 4000,
+          taxOrServiceMinor: 0,
+          isPersonal: false,
+          createdByUserId: "u2",
+          exchangeRateOverride: 0.06, // override beats locked 0.05 -> 240.00 HKD (24000)
+          splits: [
+            { userId: "u1", shareMinor: 2000 },
+            { userId: "u2", shareMinor: 2000 },
+          ],
+        },
+        {
+          currency: "USD",
+          category: "shopping",
+          expenseDate: "2026-12-09",
+          amountMinor: 1000, // 10.00 USD * 7.8 = 78.00 HKD (7800)
+          taxOrServiceMinor: 0,
+          isPersonal: true,
+          createdByUserId: "u1",
+          splits: [{ userId: "u1", shareMinor: 1000 }],
+        },
+        {
+          currency: "CHF", // unavailable rate -> graceful warning, no throw
+          category: "other",
+          expenseDate: "2026-12-10",
+          amountMinor: 5000,
+          isPersonal: false,
+          createdByUserId: "u1",
+          splits: [{ userId: "u1", shareMinor: 5000 }],
+        },
+      ],
+    });
+
+    expect(analytics.groupTotalBaseMinor).toBe(24000);
+    expect(analytics.mySharedPortionBaseMinor).toBe(12000);
+    expect(analytics.myPersonalPortionBaseMinor).toBe(7800);
+    expect(analytics.myTotalBaseMinor).toBe(19800);
+    expect(analytics.budgetUsagePercent).toBe(24);
+    expect(analytics.isOverBudget).toBe(false);
+    expect(analytics.unconvertedCurrencies).toEqual(["CHF"]);
   });
 });

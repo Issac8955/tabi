@@ -66,6 +66,7 @@ function buildWebServerEnv(testDatabaseUrl: string): Record<string, string> {
     GOOGLE_CLIENT_ID: "",
     GOOGLE_CLIENT_SECRET: "",
     TABI_DISABLE_EXTERNAL_WEATHER: "1",
+    TABI_DISABLE_EXTERNAL_FX: "1",
   };
 }
 

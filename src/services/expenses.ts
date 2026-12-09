@@ -1,7 +1,9 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
 import { getDb, type Database } from "@/db";
 import {
+  expensePayers,
   itineraryItems,
+  settlements,
   tripExchangeRates,
   tripExpenseSplits,
   tripExpenses,
@@ -10,29 +12,60 @@ import {
   user,
   type TripRole,
 } from "@/db/schema";
-import { convertToBaseMinor, EXCHANGE_RATE_SCALE } from "@/lib/money";
+import { buildGroupExpensesCsv } from "@/lib/csv";
+import {
+  resolveEffectiveFxRate,
+  sanitizeLockedFxRates,
+  type FxRateSource,
+} from "@/lib/fx";
+import {
+  convertMinorByRate,
+  convertToBaseMinor,
+  EXCHANGE_RATE_SCALE,
+  rateFloatToMicros,
+} from "@/lib/money";
 import {
   allocateBaseSplitsMinor,
-  allocateEqualSplitMinor,
+  allocateExpenseSplitsMinor,
+  computePerCurrencySettlements,
+  computeTripFinanceAnalytics,
   computeTripSettlement,
+  type CurrencySettlementGroup,
+  type TripFinanceAnalytics,
   type TripSettlement,
 } from "@/lib/settlement";
 import {
   createExpenseSchema,
+  createSettlementSchema,
   updateExpenseSchema,
   upsertExchangeRateSchema,
   type CreateExpenseInput,
+  type CreateSettlementInput,
   type ParsedExpenseInput,
   type UpdateExpenseInput,
   type UpsertExchangeRateInput,
 } from "@/lib/validations/expense";
 import { AppError } from "./errors";
+import {
+  fetchFrankfurterRates,
+  mergeTripLockedRates,
+  type FxServiceDeps,
+} from "./fx";
 import { requireTripRole } from "./permissions";
 import type { TripRecord } from "./trips";
 
 export type TripExchangeRateRecord = typeof tripExchangeRates.$inferSelect;
 export type TripExpenseRow = typeof tripExpenses.$inferSelect;
 export type TripExpenseSplitRow = typeof tripExpenseSplits.$inferSelect;
+export type ExpensePayerRow = typeof expensePayers.$inferSelect;
+export type SettlementRow = typeof settlements.$inferSelect;
+
+export interface ExpensePayerDetail {
+  id: string;
+  userId: string;
+  userName: string;
+  amountMinor: number;
+}
 
 export interface ExpenseSplitDetail {
   id: string;
@@ -40,6 +73,7 @@ export interface ExpenseSplitDetail {
   userName: string;
   shareMinor: number;
   baseShareMinor: number;
+  splitWeight: number | null;
 }
 
 export interface ExpenseDetail {
@@ -55,13 +89,36 @@ export interface ExpenseDetail {
   expenseDate: string;
   currency: string;
   amountMinor: number;
-  exchangeRateMicros: number;
+  taxOrServiceMinor: number;
+  grandTotalMinor: number;
+  exchangeRateMicros: number | null;
+  exchangeRateOverride: number | null;
+  effectiveFxRate: number | null;
+  effectiveFxSource: FxRateSource;
+  rateUnavailable: boolean;
   baseAmountMinor: number;
+  isPersonal: boolean;
   splitMode: TripExpenseRow["splitMode"];
   notes: string | null;
   createdAt: Date;
   updatedAt: Date;
+  payers: ExpensePayerDetail[];
   splits: ExpenseSplitDetail[];
+}
+
+export interface SettlementDetail {
+  id: string;
+  tripId: string;
+  fromUserId: string;
+  fromUserName: string;
+  toUserId: string;
+  toUserName: string;
+  amountMinor: number;
+  currency: string;
+  settledAt: Date;
+  note: string | null;
+  createdBy: string;
+  createdAt: Date;
 }
 
 export interface ExpenseParticipantOption {
@@ -89,10 +146,19 @@ export interface TripExpensesOverview {
   members: ExpenseParticipantOption[];
   itineraryItems: ExpenseItineraryOption[];
   exchangeRates: TripExchangeRateRecord[];
+  lockedFxRates: Record<string, number>;
+  liveFx: {
+    date: string | null;
+    ratesToBase: Record<string, number> | null;
+    unavailable: boolean;
+  };
   expenses: ExpenseDetail[];
+  settlements: SettlementDetail[];
   totalBaseMinor: number;
   subtotalsByCurrency: CurrencySubtotal[];
   settlement: TripSettlement;
+  currencySettlements: CurrencySettlementGroup[];
+  analytics: TripFinanceAnalytics;
 }
 
 type DbExecutor = Pick<Database, "select" | "insert" | "update" | "delete">;
@@ -128,12 +194,18 @@ async function touchTripUpdatedAt(
     .where(eq(trips.id, tripId));
 }
 
-async function resolveTripBaseCurrency(
+async function resolveTripFinancialContext(
   tx: DbExecutor,
   tripId: string,
-): Promise<string> {
+): Promise<{
+  baseCurrency: string;
+  lockedFxRates: Record<string, number> | null;
+}> {
   const [trip] = await tx
-    .select({ baseCurrency: trips.baseCurrency })
+    .select({
+      baseCurrency: trips.baseCurrency,
+      lockedFxRates: trips.lockedFxRates,
+    })
     .from(trips)
     .where(eq(trips.id, tripId))
     .limit(1);
@@ -142,7 +214,10 @@ async function resolveTripBaseCurrency(
     throw new AppError("NOT_FOUND", "找不到旅程");
   }
 
-  return trip.baseCurrency;
+  return {
+    baseCurrency: trip.baseCurrency,
+    lockedFxRates: trip.lockedFxRates,
+  };
 }
 
 async function assertItineraryItemOwned(
@@ -185,81 +260,309 @@ async function resolveAllowedUserIds(
   return allowed;
 }
 
-async function resolveEffectiveExchangeRateMicros(params: {
+async function syncLockedRateInTrip(
+  tx: DbExecutor,
+  tripId: string,
+  baseCurrency: string,
+  existingLocked: Record<string, number> | null,
+  currency: string,
+  rate: number,
+): Promise<Record<string, number> | null> {
+  const next = sanitizeLockedFxRates(
+    { ...(existingLocked ?? {}), [currency]: rate },
+    baseCurrency,
+  );
+  await tx
+    .update(trips)
+    .set({
+      lockedFxRates: next,
+      updatedAt: new Date(),
+    })
+    .where(eq(trips.id, tripId));
+  return next;
+}
+
+async function resolveAndPersistExpenseFx(params: {
   tx: DbExecutor;
   tripId: string;
   currency: string;
   baseCurrency: string;
+  tripLockedFxRates: Record<string, number> | null;
+  inputOverrideRate: number | null;
   inputRateMicros?: number;
   saveExchangeRate: boolean;
-}): Promise<number> {
+  liveRatesToBase: Record<string, number> | null;
+}): Promise<{
+  exchangeRateMicros: number | null;
+  exchangeRateOverride: number | null;
+  effectiveFxRate: number | null;
+  effectiveFxSource: FxRateSource;
+  rateUnavailable: boolean;
+}> {
   if (params.currency === params.baseCurrency) {
-    return EXCHANGE_RATE_SCALE;
+    return {
+      exchangeRateMicros: EXCHANGE_RATE_SCALE,
+      exchangeRateOverride: null,
+      effectiveFxRate: 1,
+      effectiveFxSource: "base",
+      rateUnavailable: false,
+    };
   }
 
-  let effectiveRate = params.inputRateMicros;
-
-  if (effectiveRate === undefined) {
-    const [saved] = await params.tx
-      .select({ rateToBaseMicros: tripExchangeRates.rateToBaseMicros })
-      .from(tripExchangeRates)
-      .where(
-        and(
-          eq(tripExchangeRates.tripId, params.tripId),
-          eq(tripExchangeRates.currency, params.currency),
-        ),
-      )
-      .limit(1);
-
-    if (!saved) {
-      throw new AppError(
-        "VALIDATION_ERROR",
-        `請填寫 ${params.currency} 兌 ${params.baseCurrency} 的匯率`,
+  // Case 1: Explicit float override (`exchangeRateOverride`)
+  if (params.inputOverrideRate !== null) {
+    const micros = rateFloatToMicros(params.inputOverrideRate);
+    if (params.saveExchangeRate) {
+      await params.tx
+        .insert(tripExchangeRates)
+        .values({
+          tripId: params.tripId,
+          currency: params.currency,
+          rateToBaseMicros: micros,
+        })
+        .onConflictDoUpdate({
+          target: [tripExchangeRates.tripId, tripExchangeRates.currency],
+          set: {
+            rateToBaseMicros: micros,
+            updatedAt: new Date(),
+          },
+        });
+      await syncLockedRateInTrip(
+        params.tx,
+        params.tripId,
+        params.baseCurrency,
+        params.tripLockedFxRates,
+        params.currency,
+        params.inputOverrideRate,
       );
     }
-    effectiveRate = saved.rateToBaseMicros;
-  } else if (params.saveExchangeRate) {
-    await params.tx
-      .insert(tripExchangeRates)
-      .values({
-        tripId: params.tripId,
-        currency: params.currency,
-        rateToBaseMicros: effectiveRate,
-      })
-      .onConflictDoUpdate({
-        target: [tripExchangeRates.tripId, tripExchangeRates.currency],
-        set: {
-          rateToBaseMicros: effectiveRate,
-          updatedAt: new Date(),
-        },
-      });
+
+    return {
+      exchangeRateMicros: micros,
+      exchangeRateOverride: params.inputOverrideRate,
+      effectiveFxRate: params.inputOverrideRate,
+      effectiveFxSource: "override",
+      rateUnavailable: false,
+    };
   }
 
-  return effectiveRate;
+  // Case 2: Legacy integer micros (`exchangeRateMicros`)
+  if (params.inputRateMicros !== undefined) {
+    const rateFloat = params.inputRateMicros / EXCHANGE_RATE_SCALE;
+    if (params.saveExchangeRate) {
+      await params.tx
+        .insert(tripExchangeRates)
+        .values({
+          tripId: params.tripId,
+          currency: params.currency,
+          rateToBaseMicros: params.inputRateMicros,
+        })
+        .onConflictDoUpdate({
+          target: [tripExchangeRates.tripId, tripExchangeRates.currency],
+          set: {
+            rateToBaseMicros: params.inputRateMicros,
+            updatedAt: new Date(),
+          },
+        });
+      await syncLockedRateInTrip(
+        params.tx,
+        params.tripId,
+        params.baseCurrency,
+        params.tripLockedFxRates,
+        params.currency,
+        rateFloat,
+      );
+      return {
+        exchangeRateMicros: params.inputRateMicros,
+        exchangeRateOverride: null,
+        effectiveFxRate: rateFloat,
+        effectiveFxSource: "locked",
+        rateUnavailable: false,
+      };
+    }
+
+    return {
+      exchangeRateMicros: params.inputRateMicros,
+      exchangeRateOverride: rateFloat,
+      effectiveFxRate: rateFloat,
+      effectiveFxSource: "override",
+      rateUnavailable: false,
+    };
+  }
+
+  // Case 3: Resolve from trip locked FX / legacy exchange_rates / live Frankfurter
+  const legacyRows = await params.tx
+    .select({
+      currency: tripExchangeRates.currency,
+      rateToBaseMicros: tripExchangeRates.rateToBaseMicros,
+    })
+    .from(tripExchangeRates)
+    .where(eq(tripExchangeRates.tripId, params.tripId));
+
+  const lockedRates = mergeTripLockedRates(
+    params.tripLockedFxRates,
+    legacyRows,
+    params.baseCurrency,
+  );
+
+  const resolved = resolveEffectiveFxRate({
+    currency: params.currency,
+    baseCurrency: params.baseCurrency,
+    expenseOverrideRate: null,
+    tripLockedRates: lockedRates,
+    liveRatesToBase: params.liveRatesToBase,
+  });
+
+  return {
+    exchangeRateMicros: resolved.rateMicros,
+    exchangeRateOverride: null,
+    effectiveFxRate: resolved.rate,
+    effectiveFxSource: resolved.source,
+    rateUnavailable: resolved.rateUnavailable,
+  };
 }
 
-function buildSplitAmounts(
+function resolveNormalizedPayersAndSplits(
+  userId: string,
   input: ParsedExpenseInput,
-  baseAmountMinor: number,
-): Array<{ userId: string; shareMinor: number; baseShareMinor: number }> {
-  const shareMinors =
-    input.splitMode === "equal"
-      ? allocateEqualSplitMinor(input.amountMinor, input.splits.length)
-      : input.splits.map((s) => s.shareMinor ?? 0);
+): {
+  primaryPaidByUserId: string;
+  payers: Array<{ userId: string; amountMinor: number }>;
+  splitMode: TripExpenseRow["splitMode"];
+  splits: Array<{ userId: string; shareMinor: number; splitWeight: number | null }>;
+  grandTotalMinor: number;
+} {
+  const grandTotalMinor = input.amountMinor + input.taxOrServiceMinor;
 
-  const baseShares = allocateBaseSplitsMinor(shareMinors, baseAmountMinor);
+  if (input.isPersonal) {
+    return {
+      primaryPaidByUserId: userId,
+      payers: [{ userId, amountMinor: grandTotalMinor }],
+      splitMode: "equal",
+      splits: [{ userId, shareMinor: grandTotalMinor, splitWeight: null }],
+      grandTotalMinor,
+    };
+  }
 
-  return input.splits.map((split, index) => ({
+  const payers =
+    input.payers && input.payers.length > 0
+      ? input.payers.map((p) => ({
+          userId: p.userId,
+          amountMinor: p.amountMinor,
+        }))
+      : [
+          {
+            userId: input.paidByUserId!,
+            amountMinor: grandTotalMinor,
+          },
+        ];
+
+  const primaryPaidByUserId =
+    payers.length === 1
+      ? payers[0]!.userId
+      : (input.paidByUserId &&
+          payers.some((p) => p.userId === input.paidByUserId)
+          ? input.paidByUserId
+          : payers[0]!.userId);
+
+  const shareMinors = allocateExpenseSplitsMinor({
+    amountMinor: input.amountMinor,
+    taxOrServiceMinor: input.taxOrServiceMinor,
+    splitMode: input.splitMode,
+    splits: input.splits,
+  });
+
+  const splits = input.splits.map((split, idx) => ({
     userId: split.userId,
-    shareMinor: shareMinors[index] ?? 0,
-    baseShareMinor: baseShares[index] ?? 0,
+    shareMinor: shareMinors[idx] ?? 0,
+    splitWeight: input.splitMode === "ratio" ? (split.weight ?? 1) : null,
   }));
+
+  return {
+    primaryPaidByUserId,
+    payers,
+    splitMode: input.splitMode,
+    splits,
+    grandTotalMinor,
+  };
+}
+
+function hydrateExpenseDetail(params: {
+  expense: TripExpenseRow;
+  paidByUserName: string;
+  itineraryItemTitle: string | null;
+  payers: ExpensePayerDetail[];
+  splits: ExpenseSplitDetail[];
+  baseCurrency: string;
+  lockedFxRates: Record<string, number>;
+  liveRatesToBase: Record<string, number> | null;
+}): ExpenseDetail {
+  const { expense } = params;
+  const grandTotalMinor = expense.amountMinor + expense.taxOrServiceMinor;
+
+  const fx = resolveEffectiveFxRate({
+    currency: expense.currency,
+    baseCurrency: params.baseCurrency,
+    expenseOverrideRate: expense.exchangeRateOverride,
+    tripLockedRates: params.lockedFxRates,
+    liveRatesToBase: params.liveRatesToBase,
+  });
+
+  const computedBaseMinor =
+    fx.rate === null
+      ? 0
+      : expense.exchangeRateOverride === null &&
+          fx.source === "locked" &&
+          expense.exchangeRateMicros !== null &&
+          Math.abs(expense.exchangeRateMicros / EXCHANGE_RATE_SCALE - fx.rate) <
+            1e-9
+        ? convertToBaseMinor(
+            grandTotalMinor,
+            expense.currency,
+            params.baseCurrency,
+            expense.exchangeRateMicros,
+          )
+        : convertMinorByRate(
+            grandTotalMinor,
+            expense.currency,
+            params.baseCurrency,
+            fx.rate,
+          );
+
+  const normalizedPayers: ExpensePayerDetail[] =
+    params.payers.length > 0
+      ? params.payers
+      : [
+          {
+            id: expense.id,
+            userId: expense.paidByUserId,
+            userName: params.paidByUserName,
+            amountMinor: grandTotalMinor,
+          },
+        ];
+
+  return {
+    ...expense,
+    grandTotalMinor,
+    itineraryItemTitle: params.itineraryItemTitle,
+    paidByUserName: params.paidByUserName,
+    effectiveFxRate: fx.rate,
+    effectiveFxSource: fx.source,
+    rateUnavailable: fx.rateUnavailable,
+    baseAmountMinor:
+      expense.exchangeRateMicros !== null && fx.source === "override" && expense.exchangeRateOverride === null
+        ? expense.baseAmountMinor
+        : computedBaseMinor,
+    payers: normalizedPayers,
+    splits: params.splits,
+  };
 }
 
 async function loadExpenseDetailById(
   tx: DbExecutor,
   tripId: string,
   expenseId: string,
+  liveRatesToBase: Record<string, number> | null = null,
 ): Promise<ExpenseDetail> {
   const [expenseRow] = await tx
     .select()
@@ -271,7 +574,22 @@ async function loadExpenseDetailById(
     throw new AppError("NOT_FOUND", "找不到指定的支出紀錄");
   }
 
-  const [splitRows, payerRows, linkedItems] = await Promise.all([
+  const [
+    tripCtx,
+    legacyRates,
+    splitRows,
+    payerEntryRows,
+    primaryPayerRows,
+    linkedItems,
+  ] = await Promise.all([
+    resolveTripFinancialContext(tx, tripId),
+    tx
+      .select({
+        currency: tripExchangeRates.currency,
+        rateToBaseMicros: tripExchangeRates.rateToBaseMicros,
+      })
+      .from(tripExchangeRates)
+      .where(eq(tripExchangeRates.tripId, tripId)),
     tx
       .select({
         id: tripExpenseSplits.id,
@@ -279,10 +597,21 @@ async function loadExpenseDetailById(
         userName: user.name,
         shareMinor: tripExpenseSplits.shareMinor,
         baseShareMinor: tripExpenseSplits.baseShareMinor,
+        splitWeight: tripExpenseSplits.splitWeight,
       })
       .from(tripExpenseSplits)
       .innerJoin(user, eq(tripExpenseSplits.userId, user.id))
       .where(eq(tripExpenseSplits.expenseId, expenseId)),
+    tx
+      .select({
+        id: expensePayers.id,
+        userId: expensePayers.userId,
+        userName: user.name,
+        amountMinor: expensePayers.amountMinor,
+      })
+      .from(expensePayers)
+      .innerJoin(user, eq(expensePayers.userId, user.id))
+      .where(eq(expensePayers.expenseId, expenseId)),
     tx
       .select({ name: user.name })
       .from(user)
@@ -297,17 +626,66 @@ async function loadExpenseDetailById(
       : Promise.resolve([]),
   ]);
 
-  return {
-    ...expenseRow,
+  const lockedFxRates = mergeTripLockedRates(
+    tripCtx.lockedFxRates,
+    legacyRates,
+    tripCtx.baseCurrency,
+  );
+
+  return hydrateExpenseDetail({
+    expense: expenseRow,
+    paidByUserName: primaryPayerRows[0]?.name ?? "已退出成員",
     itineraryItemTitle: linkedItems[0]?.title ?? null,
-    paidByUserName: payerRows[0]?.name ?? "已退出成員",
+    payers: payerEntryRows,
     splits: splitRows,
-  };
+    baseCurrency: tripCtx.baseCurrency,
+    lockedFxRates,
+    liveRatesToBase,
+  });
+}
+
+export async function getExpenseById(
+  userId: string,
+  tripId: string,
+  expenseId: string,
+  deps?: FxServiceDeps,
+): Promise<ExpenseDetail> {
+  await requireTripRole(userId, tripId, ["owner", "editor", "viewer"]);
+  const db = getDb();
+
+  const [expenseRow] = await db
+    .select({
+      id: tripExpenses.id,
+      isPersonal: tripExpenses.isPersonal,
+      createdByUserId: tripExpenses.createdByUserId,
+      tripId: tripExpenses.tripId,
+    })
+    .from(tripExpenses)
+    .where(and(eq(tripExpenses.id, expenseId), eq(tripExpenses.tripId, tripId)))
+    .limit(1);
+
+  if (
+    !expenseRow ||
+    (expenseRow.isPersonal && expenseRow.createdByUserId !== userId)
+  ) {
+    throw new AppError("NOT_FOUND", "找不到指定的支出紀錄");
+  }
+
+  const tripCtx = await resolveTripFinancialContext(db, tripId);
+  const live = await fetchFrankfurterRates(tripCtx.baseCurrency, deps);
+
+  return loadExpenseDetailById(
+    db,
+    tripId,
+    expenseId,
+    live?.ratesToBase ?? null,
+  );
 }
 
 export async function getTripExpensesOverview(
   userId: string,
   tripId: string,
+  deps?: FxServiceDeps,
 ): Promise<TripExpensesOverview> {
   const membership = await requireTripRole(userId, tripId, [
     "owner",
@@ -322,7 +700,7 @@ export async function getTripExpensesOverview(
     itemRows,
     rateRows,
     expenseRows,
-    splitRows,
+    settlementRows,
   ] = await Promise.all([
     db.select().from(trips).where(eq(trips.id, tripId)).limit(1),
     db
@@ -358,31 +736,89 @@ export async function getTripExpensesOverview(
       })
       .from(tripExpenses)
       .innerJoin(user, eq(tripExpenses.paidByUserId, user.id))
-      .where(eq(tripExpenses.tripId, tripId))
+      .where(
+        and(
+          eq(tripExpenses.tripId, tripId),
+          or(
+            eq(tripExpenses.isPersonal, false),
+            eq(tripExpenses.createdByUserId, userId),
+          ),
+        ),
+      )
       .orderBy(
         desc(tripExpenses.expenseDate),
         desc(tripExpenses.createdAt),
       ),
     db
-      .select({
-        id: tripExpenseSplits.id,
-        expenseId: tripExpenseSplits.expenseId,
-        userId: tripExpenseSplits.userId,
-        userName: user.name,
-        shareMinor: tripExpenseSplits.shareMinor,
-        baseShareMinor: tripExpenseSplits.baseShareMinor,
-      })
-      .from(tripExpenseSplits)
-      .innerJoin(user, eq(tripExpenseSplits.userId, user.id))
-      .where(eq(tripExpenseSplits.tripId, tripId)),
+      .select()
+      .from(settlements)
+      .where(eq(settlements.tripId, tripId))
+      .orderBy(desc(settlements.settledAt), desc(settlements.createdAt)),
   ]);
 
   if (!trip) {
     throw new AppError("NOT_FOUND", "找不到旅程");
   }
 
+  const visibleExpenseIds = expenseRows.map((r) => r.expense.id);
+
+  const [splitRows, payerRows, settlementUsers, live] = await Promise.all([
+    visibleExpenseIds.length > 0
+      ? db
+          .select({
+            id: tripExpenseSplits.id,
+            expenseId: tripExpenseSplits.expenseId,
+            userId: tripExpenseSplits.userId,
+            userName: user.name,
+            shareMinor: tripExpenseSplits.shareMinor,
+            baseShareMinor: tripExpenseSplits.baseShareMinor,
+            splitWeight: tripExpenseSplits.splitWeight,
+          })
+          .from(tripExpenseSplits)
+          .innerJoin(user, eq(tripExpenseSplits.userId, user.id))
+          .where(inArray(tripExpenseSplits.expenseId, visibleExpenseIds))
+      : Promise.resolve([]),
+    visibleExpenseIds.length > 0
+      ? db
+          .select({
+            id: expensePayers.id,
+            expenseId: expensePayers.expenseId,
+            userId: expensePayers.userId,
+            userName: user.name,
+            amountMinor: expensePayers.amountMinor,
+          })
+          .from(expensePayers)
+          .innerJoin(user, eq(expensePayers.userId, user.id))
+          .where(inArray(expensePayers.expenseId, visibleExpenseIds))
+      : Promise.resolve([]),
+    settlementRows.length > 0
+      ? db
+          .select({ id: user.id, name: user.name })
+          .from(user)
+          .where(
+            inArray(
+              user.id,
+              Array.from(
+                new Set(
+                  settlementRows.flatMap((s) => [s.fromUserId, s.toUserId]),
+                ),
+              ),
+            ),
+          )
+      : Promise.resolve([]),
+    fetchFrankfurterRates(trip.baseCurrency, deps),
+  ]);
+
+  const lockedFxRates = mergeTripLockedRates(
+    trip.lockedFxRates,
+    rateRows,
+    trip.baseCurrency,
+  );
+  const liveRatesToBase = live?.ratesToBase ?? null;
+
   const itemTitleById = new Map(itemRows.map((item) => [item.id, item.title]));
   const splitsByExpenseId = new Map<string, ExpenseSplitDetail[]>();
+  const payersByExpenseId = new Map<string, ExpensePayerDetail[]>();
   const extraUserNames: Record<string, string> = {};
 
   for (const row of splitRows) {
@@ -394,32 +830,57 @@ export async function getTripExpensesOverview(
       userName: row.userName,
       shareMinor: row.shareMinor,
       baseShareMinor: row.baseShareMinor,
+      splitWeight: row.splitWeight,
     });
     splitsByExpenseId.set(row.expenseId, list);
   }
 
-  let totalBaseMinor = 0;
-  const currencyMap = new Map<string, number>();
+  for (const row of payerRows) {
+    extraUserNames[row.userId] = row.userName;
+    const list = payersByExpenseId.get(row.expenseId) ?? [];
+    list.push({
+      id: row.id,
+      userId: row.userId,
+      userName: row.userName,
+      amountMinor: row.amountMinor,
+    });
+    payersByExpenseId.set(row.expenseId, list);
+  }
+
+  for (const u of settlementUsers) {
+    extraUserNames[u.id] = u.name;
+  }
 
   const expenses: ExpenseDetail[] = expenseRows.map(
     ({ expense, paidByUserName }) => {
       extraUserNames[expense.paidByUserId] = paidByUserName;
-      totalBaseMinor += expense.baseAmountMinor;
-      currencyMap.set(
-        expense.currency,
-        (currencyMap.get(expense.currency) ?? 0) + expense.amountMinor,
-      );
-
-      return {
-        ...expense,
+      return hydrateExpenseDetail({
+        expense,
+        paidByUserName,
         itineraryItemTitle: expense.itineraryItemId
           ? (itemTitleById.get(expense.itineraryItemId) ?? null)
           : null,
-        paidByUserName,
+        payers: payersByExpenseId.get(expense.id) ?? [],
         splits: splitsByExpenseId.get(expense.id) ?? [],
-      };
+        baseCurrency: trip.baseCurrency,
+        lockedFxRates,
+        liveRatesToBase,
+      });
     },
   );
+
+  const sharedExpenses = expenses.filter((e) => !e.isPersonal);
+
+  let totalBaseMinor = 0;
+  const currencyMap = new Map<string, number>();
+
+  for (const exp of sharedExpenses) {
+    totalBaseMinor += exp.baseAmountMinor;
+    currencyMap.set(
+      exp.currency,
+      (currencyMap.get(exp.currency) ?? 0) + exp.grandTotalMinor,
+    );
+  }
 
   const subtotalsByCurrency: CurrencySubtotal[] = Array.from(
     currencyMap.entries(),
@@ -427,20 +888,88 @@ export async function getTripExpensesOverview(
     .map(([currency, totalMinor]) => ({ currency, totalMinor }))
     .sort((a, b) => a.currency.localeCompare(b.currency));
 
-  const settlement = computeTripSettlement({
+  const userNameById = new Map<string, string>(
+    memberRows.map((m) => [m.userId, m.userName]),
+  );
+  for (const [uid, uname] of Object.entries(extraUserNames)) {
+    if (!userNameById.has(uid)) {
+      userNameById.set(uid, uname);
+    }
+  }
+
+  const settlementDetails: SettlementDetail[] = settlementRows.map((s) => ({
+    ...s,
+    fromUserName: userNameById.get(s.fromUserId) ?? "已退出成員",
+    toUserName: userNameById.get(s.toUserId) ?? "已退出成員",
+  }));
+
+  // Legacy base-currency settlement (shared expenses only, multi-payer aware)
+  const legacySettlement = computeTripSettlement({
     members: memberRows.map((m) => ({
       userId: m.userId,
       userName: m.userName,
     })),
-    expenses: expenses.map((e) => ({
-      paidByUserId: e.paidByUserId,
-      baseAmountMinor: e.baseAmountMinor,
-      splits: e.splits.map((s) => ({
-        userId: s.userId,
-        baseShareMinor: s.baseShareMinor,
-      })),
-    })),
+    expenses: sharedExpenses.flatMap((e) => {
+      if (e.payers.length === 1) {
+        const baseSplits = allocateBaseSplitsMinor(
+          e.splits.map((s) => s.shareMinor),
+          e.baseAmountMinor,
+        );
+        return [
+          {
+            paidByUserId: e.payers[0]!.userId,
+            baseAmountMinor: e.baseAmountMinor,
+            splits: e.splits.map((s, idx) => ({
+              userId: s.userId,
+              baseShareMinor: baseSplits[idx] ?? 0,
+            })),
+          },
+        ];
+      }
+
+      const payerBases = allocateBaseSplitsMinor(
+        e.payers.map((p) => p.amountMinor),
+        e.baseAmountMinor,
+      );
+      const splitBases = allocateBaseSplitsMinor(
+        e.splits.map((s) => s.shareMinor),
+        e.baseAmountMinor,
+      );
+      return e.payers.map((p, idx) => ({
+        paidByUserId: p.userId,
+        baseAmountMinor: payerBases[idx] ?? 0,
+        splits:
+          idx === 0
+            ? e.splits.map((s, sIdx) => ({
+                userId: s.userId,
+                baseShareMinor: splitBases[sIdx] ?? 0,
+              }))
+            : [],
+      }));
+    }),
     extraUserNames,
+  });
+
+  const currencySettlements = computePerCurrencySettlements({
+    members: memberRows.map((m) => ({
+      userId: m.userId,
+      userName: m.userName,
+    })),
+    baseCurrency: trip.baseCurrency,
+    expenses: sharedExpenses,
+    settlements: settlementRows,
+    lockedFxRates,
+    liveRatesToBase,
+    extraUserNames,
+  });
+
+  const analytics = computeTripFinanceAnalytics({
+    currentUserId: userId,
+    baseCurrency: trip.baseCurrency,
+    budgetLimitMinor: trip.budgetLimitMinor,
+    expenses,
+    lockedFxRates,
+    liveRatesToBase,
   });
 
   return {
@@ -449,10 +978,19 @@ export async function getTripExpensesOverview(
     members: memberRows,
     itineraryItems: itemRows,
     exchangeRates: rateRows,
+    lockedFxRates,
+    liveFx: {
+      date: live?.date ?? null,
+      ratesToBase: liveRatesToBase,
+      unavailable: live === null,
+    },
     expenses,
+    settlements: settlementDetails,
     totalBaseMinor,
     subtotalsByCurrency,
-    settlement,
+    settlement: legacySettlement,
+    currencySettlements,
+    analytics,
   };
 }
 
@@ -460,6 +998,7 @@ export async function createExpense(
   userId: string,
   tripId: string,
   rawInput: CreateExpenseInput,
+  deps?: FxServiceDeps,
 ): Promise<ExpenseDetail> {
   await requireTripRole(userId, tripId, ["owner", "editor"]);
   const input = parseWithSchema(
@@ -469,54 +1008,87 @@ export async function createExpense(
   );
   const db = getDb();
 
+  // Pre-fetch live rates outside DB transaction so external HTTP never holds a DB connection open
+  const tripCtxPre = await resolveTripFinancialContext(db, tripId);
+  const needLiveLookup =
+    input.currency !== tripCtxPre.baseCurrency &&
+    input.exchangeRateOverride === null &&
+    input.exchangeRateMicros === undefined &&
+    tripCtxPre.lockedFxRates?.[input.currency] === undefined;
+  const liveSnapshot = needLiveLookup
+    ? await fetchFrankfurterRates(tripCtxPre.baseCurrency, deps)
+    : null;
+
   return db.transaction(async (tx) => {
-    const baseCurrency = await resolveTripBaseCurrency(tx, tripId);
+    const tripCtx = await resolveTripFinancialContext(tx, tripId);
 
     if (input.itineraryItemId) {
       await assertItineraryItemOwned(tx, tripId, input.itineraryItemId);
     }
 
+    const { primaryPaidByUserId, payers, splitMode, splits, grandTotalMinor } =
+      resolveNormalizedPayersAndSplits(userId, input);
+
     const allowedUsers = await resolveAllowedUserIds(tx, tripId, new Set());
-    if (!allowedUsers.has(input.paidByUserId)) {
-      throw new AppError("VALIDATION_ERROR", "付款人必須為此旅程的成員");
+    for (const payer of payers) {
+      if (!allowedUsers.has(payer.userId)) {
+        throw new AppError("VALIDATION_ERROR", "付款人必須為此旅程的成員");
+      }
     }
-    for (const split of input.splits) {
+    for (const split of splits) {
       if (!allowedUsers.has(split.userId)) {
         throw new AppError("VALIDATION_ERROR", "所有分攤成員必須為此旅程的成員");
       }
     }
 
-    const effectiveRateMicros = await resolveEffectiveExchangeRateMicros({
+    const fxInfo = await resolveAndPersistExpenseFx({
       tx,
       tripId,
       currency: input.currency,
-      baseCurrency,
+      baseCurrency: tripCtx.baseCurrency,
+      tripLockedFxRates: tripCtx.lockedFxRates,
+      inputOverrideRate: input.exchangeRateOverride,
       inputRateMicros: input.exchangeRateMicros,
       saveExchangeRate: input.saveExchangeRate,
+      liveRatesToBase: liveSnapshot?.ratesToBase ?? null,
     });
 
-    const baseAmountMinor = convertToBaseMinor(
-      input.amountMinor,
-      input.currency,
-      baseCurrency,
-      effectiveRateMicros,
-    );
+    const baseAmountMinor =
+      fxInfo.effectiveFxRate === null
+        ? 0
+        : fxInfo.exchangeRateMicros !== null &&
+            fxInfo.exchangeRateOverride === null
+          ? convertToBaseMinor(
+              grandTotalMinor,
+              input.currency,
+              tripCtx.baseCurrency,
+              fxInfo.exchangeRateMicros,
+            )
+          : convertMinorByRate(
+              grandTotalMinor,
+              input.currency,
+              tripCtx.baseCurrency,
+              fxInfo.effectiveFxRate,
+            );
 
     const [created] = await tx
       .insert(tripExpenses)
       .values({
         tripId,
         itineraryItemId: input.itineraryItemId,
-        paidByUserId: input.paidByUserId,
+        paidByUserId: primaryPaidByUserId,
         createdByUserId: userId,
         title: input.title,
         category: input.category,
         expenseDate: input.expenseDate,
         currency: input.currency,
         amountMinor: input.amountMinor,
-        exchangeRateMicros: effectiveRateMicros,
+        taxOrServiceMinor: input.taxOrServiceMinor,
+        exchangeRateMicros: fxInfo.exchangeRateMicros,
+        exchangeRateOverride: fxInfo.exchangeRateOverride,
         baseAmountMinor,
-        splitMode: input.splitMode,
+        isPersonal: input.isPersonal,
+        splitMode,
         notes: input.notes,
       })
       .returning();
@@ -525,19 +1097,37 @@ export async function createExpense(
       throw new AppError("INTERNAL_ERROR", "建立支出紀錄失敗");
     }
 
-    const allocatedSplits = buildSplitAmounts(input, baseAmountMinor);
+    await tx.insert(expensePayers).values(
+      payers.map((p) => ({
+        expenseId: created.id,
+        userId: p.userId,
+        amountMinor: p.amountMinor,
+      })),
+    );
+
+    const baseShares = allocateBaseSplitsMinor(
+      splits.map((s) => s.shareMinor),
+      baseAmountMinor,
+    );
+
     await tx.insert(tripExpenseSplits).values(
-      allocatedSplits.map((split) => ({
+      splits.map((split, index) => ({
         tripId,
         expenseId: created.id,
         userId: split.userId,
         shareMinor: split.shareMinor,
-        baseShareMinor: split.baseShareMinor,
+        baseShareMinor: baseShares[index] ?? 0,
+        splitWeight: split.splitWeight,
       })),
     );
 
     await touchTripUpdatedAt(tx, tripId);
-    return loadExpenseDetailById(tx, tripId, created.id);
+    return loadExpenseDetailById(
+      tx,
+      tripId,
+      created.id,
+      liveSnapshot?.ratesToBase ?? null,
+    );
   });
 }
 
@@ -546,6 +1136,7 @@ export async function updateExpense(
   tripId: string,
   expenseId: string,
   rawInput: UpdateExpenseInput,
+  deps?: FxServiceDeps,
 ): Promise<ExpenseDetail> {
   await requireTripRole(userId, tripId, ["owner", "editor"]);
   const input = parseWithSchema(
@@ -555,6 +1146,16 @@ export async function updateExpense(
   );
   const db = getDb();
 
+  const tripCtxPre = await resolveTripFinancialContext(db, tripId);
+  const needLiveLookup =
+    input.currency !== tripCtxPre.baseCurrency &&
+    input.exchangeRateOverride === null &&
+    input.exchangeRateMicros === undefined &&
+    tripCtxPre.lockedFxRates?.[input.currency] === undefined;
+  const liveSnapshot = needLiveLookup
+    ? await fetchFrankfurterRates(tripCtxPre.baseCurrency, deps)
+    : null;
+
   return db.transaction(async (tx) => {
     const [existing] = await tx
       .select()
@@ -562,24 +1163,42 @@ export async function updateExpense(
       .where(and(eq(tripExpenses.id, expenseId), eq(tripExpenses.tripId, tripId)))
       .limit(1);
 
-    if (!existing) {
+    if (
+      !existing ||
+      (existing.isPersonal && existing.createdByUserId !== userId)
+    ) {
       throw new AppError("NOT_FOUND", "找不到指定的支出紀錄");
     }
 
-    const baseCurrency = await resolveTripBaseCurrency(tx, tripId);
+    if (
+      !existing.isPersonal &&
+      input.isPersonal &&
+      existing.createdByUserId !== userId
+    ) {
+      throw new AppError("FORBIDDEN", "僅原建立者可將此支出轉為純個人記帳");
+    }
+
+    const tripCtx = await resolveTripFinancialContext(tx, tripId);
 
     if (input.itineraryItemId) {
       await assertItineraryItemOwned(tx, tripId, input.itineraryItemId);
     }
 
-    const existingSplits = await tx
-      .select({ userId: tripExpenseSplits.userId })
-      .from(tripExpenseSplits)
-      .where(eq(tripExpenseSplits.expenseId, expenseId));
+    const [existingSplits, existingPayers] = await Promise.all([
+      tx
+        .select({ userId: tripExpenseSplits.userId })
+        .from(tripExpenseSplits)
+        .where(eq(tripExpenseSplits.expenseId, expenseId)),
+      tx
+        .select({ userId: expensePayers.userId })
+        .from(expensePayers)
+        .where(eq(expensePayers.expenseId, expenseId)),
+    ]);
 
     const existingParticipants = new Set<string>([
       existing.paidByUserId,
       ...existingSplits.map((s) => s.userId),
+      ...existingPayers.map((p) => p.userId),
     ]);
     const allowedUsers = await resolveAllowedUserIds(
       tx,
@@ -587,66 +1206,109 @@ export async function updateExpense(
       existingParticipants,
     );
 
-    if (!allowedUsers.has(input.paidByUserId)) {
-      throw new AppError("VALIDATION_ERROR", "付款人必須為此旅程的成員");
+    const { primaryPaidByUserId, payers, splitMode, splits, grandTotalMinor } =
+      resolveNormalizedPayersAndSplits(userId, input);
+
+    for (const payer of payers) {
+      if (!allowedUsers.has(payer.userId)) {
+        throw new AppError("VALIDATION_ERROR", "付款人必須為此旅程的成員");
+      }
     }
-    for (const split of input.splits) {
+    for (const split of splits) {
       if (!allowedUsers.has(split.userId)) {
         throw new AppError("VALIDATION_ERROR", "所有分攤成員必須為此旅程的成員");
       }
     }
 
-    const effectiveRateMicros = await resolveEffectiveExchangeRateMicros({
+    const fxInfo = await resolveAndPersistExpenseFx({
       tx,
       tripId,
       currency: input.currency,
-      baseCurrency,
+      baseCurrency: tripCtx.baseCurrency,
+      tripLockedFxRates: tripCtx.lockedFxRates,
+      inputOverrideRate: input.exchangeRateOverride,
       inputRateMicros: input.exchangeRateMicros,
       saveExchangeRate: input.saveExchangeRate,
+      liveRatesToBase: liveSnapshot?.ratesToBase ?? null,
     });
 
-    const baseAmountMinor = convertToBaseMinor(
-      input.amountMinor,
-      input.currency,
-      baseCurrency,
-      effectiveRateMicros,
-    );
+    const baseAmountMinor =
+      fxInfo.effectiveFxRate === null
+        ? 0
+        : fxInfo.exchangeRateMicros !== null &&
+            fxInfo.exchangeRateOverride === null
+          ? convertToBaseMinor(
+              grandTotalMinor,
+              input.currency,
+              tripCtx.baseCurrency,
+              fxInfo.exchangeRateMicros,
+            )
+          : convertMinorByRate(
+              grandTotalMinor,
+              input.currency,
+              tripCtx.baseCurrency,
+              fxInfo.effectiveFxRate,
+            );
 
     await tx
       .update(tripExpenses)
       .set({
         itineraryItemId: input.itineraryItemId,
-        paidByUserId: input.paidByUserId,
+        paidByUserId: primaryPaidByUserId,
         title: input.title,
         category: input.category,
         expenseDate: input.expenseDate,
         currency: input.currency,
         amountMinor: input.amountMinor,
-        exchangeRateMicros: effectiveRateMicros,
+        taxOrServiceMinor: input.taxOrServiceMinor,
+        exchangeRateMicros: fxInfo.exchangeRateMicros,
+        exchangeRateOverride: fxInfo.exchangeRateOverride,
         baseAmountMinor,
-        splitMode: input.splitMode,
+        isPersonal: input.isPersonal,
+        splitMode,
         notes: input.notes,
         updatedAt: new Date(),
       })
       .where(and(eq(tripExpenses.id, expenseId), eq(tripExpenses.tripId, tripId)));
 
-    await tx
-      .delete(tripExpenseSplits)
-      .where(eq(tripExpenseSplits.expenseId, expenseId));
+    await Promise.all([
+      tx.delete(expensePayers).where(eq(expensePayers.expenseId, expenseId)),
+      tx
+        .delete(tripExpenseSplits)
+        .where(eq(tripExpenseSplits.expenseId, expenseId)),
+    ]);
 
-    const allocatedSplits = buildSplitAmounts(input, baseAmountMinor);
+    await tx.insert(expensePayers).values(
+      payers.map((p) => ({
+        expenseId,
+        userId: p.userId,
+        amountMinor: p.amountMinor,
+      })),
+    );
+
+    const baseShares = allocateBaseSplitsMinor(
+      splits.map((s) => s.shareMinor),
+      baseAmountMinor,
+    );
+
     await tx.insert(tripExpenseSplits).values(
-      allocatedSplits.map((split) => ({
+      splits.map((split, index) => ({
         tripId,
         expenseId,
         userId: split.userId,
         shareMinor: split.shareMinor,
-        baseShareMinor: split.baseShareMinor,
+        baseShareMinor: baseShares[index] ?? 0,
+        splitWeight: split.splitWeight,
       })),
     );
 
     await touchTripUpdatedAt(tx, tripId);
-    return loadExpenseDetailById(tx, tripId, expenseId);
+    return loadExpenseDetailById(
+      tx,
+      tripId,
+      expenseId,
+      liveSnapshot?.ratesToBase ?? null,
+    );
   });
 }
 
@@ -659,17 +1321,29 @@ export async function deleteExpense(
   const db = getDb();
 
   return db.transaction(async (tx) => {
-    const [deleted] = await tx
-      .delete(tripExpenses)
+    const [existing] = await tx
+      .select({
+        id: tripExpenses.id,
+        isPersonal: tripExpenses.isPersonal,
+        createdByUserId: tripExpenses.createdByUserId,
+      })
+      .from(tripExpenses)
       .where(and(eq(tripExpenses.id, expenseId), eq(tripExpenses.tripId, tripId)))
-      .returning({ id: tripExpenses.id });
+      .limit(1);
 
-    if (!deleted) {
+    if (
+      !existing ||
+      (existing.isPersonal && existing.createdByUserId !== userId)
+    ) {
       throw new AppError("NOT_FOUND", "找不到指定的支出紀錄");
     }
 
+    await tx
+      .delete(tripExpenses)
+      .where(and(eq(tripExpenses.id, expenseId), eq(tripExpenses.tripId, tripId)));
+
     await touchTripUpdatedAt(tx, tripId);
-    return { deletedId: deleted.id };
+    return { deletedId: existing.id };
   });
 }
 
@@ -687,8 +1361,8 @@ export async function upsertTripExchangeRate(
   const db = getDb();
 
   return db.transaction(async (tx) => {
-    const baseCurrency = await resolveTripBaseCurrency(tx, tripId);
-    if (input.currency === baseCurrency) {
+    const tripCtx = await resolveTripFinancialContext(tx, tripId);
+    if (input.currency === tripCtx.baseCurrency) {
       throw new AppError(
         "VALIDATION_ERROR",
         "無需為旅程基準貨幣設定匯率",
@@ -715,7 +1389,171 @@ export async function upsertTripExchangeRate(
       throw new AppError("INTERNAL_ERROR", "儲存匯率失敗");
     }
 
-    await touchTripUpdatedAt(tx, tripId);
+    await syncLockedRateInTrip(
+      tx,
+      tripId,
+      tripCtx.baseCurrency,
+      tripCtx.lockedFxRates,
+      input.currency,
+      input.rateToBaseMicros / EXCHANGE_RATE_SCALE,
+    );
+
     return saved;
   });
+}
+
+export async function listSettlements(
+  userId: string,
+  tripId: string,
+): Promise<SettlementDetail[]> {
+  await requireTripRole(userId, tripId, ["owner", "editor", "viewer"]);
+  const db = getDb();
+
+  const rows = await db
+    .select()
+    .from(settlements)
+    .where(eq(settlements.tripId, tripId))
+    .orderBy(desc(settlements.settledAt), desc(settlements.createdAt));
+
+  if (rows.length === 0) {
+    return [];
+  }
+
+  const userIds = Array.from(
+    new Set(rows.flatMap((r) => [r.fromUserId, r.toUserId])),
+  );
+  const users = await db
+    .select({ id: user.id, name: user.name })
+    .from(user)
+    .where(inArray(user.id, userIds));
+  const userNameById = new Map(users.map((u) => [u.id, u.name]));
+
+  return rows.map((r) => ({
+    ...r,
+    fromUserName: userNameById.get(r.fromUserId) ?? "已退出成員",
+    toUserName: userNameById.get(r.toUserId) ?? "已退出成員",
+  }));
+}
+
+export async function createSettlement(
+  userId: string,
+  tripId: string,
+  rawInput: CreateSettlementInput,
+): Promise<SettlementDetail> {
+  await requireTripRole(userId, tripId, ["owner", "editor"]);
+  const input = parseWithSchema(
+    createSettlementSchema,
+    rawInput,
+    "銷帳紀錄格式無效",
+  );
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const [existingSplits, existingPayers] = await Promise.all([
+      tx
+        .select({ userId: tripExpenseSplits.userId })
+        .from(tripExpenseSplits)
+        .where(eq(tripExpenseSplits.tripId, tripId)),
+      tx
+        .select({ userId: tripExpenses.paidByUserId })
+        .from(tripExpenses)
+        .where(eq(tripExpenses.tripId, tripId)),
+    ]);
+
+    const historicalParticipants = new Set<string>([
+      ...existingSplits.map((s) => s.userId),
+      ...existingPayers.map((p) => p.userId),
+    ]);
+    const allowedUsers = await resolveAllowedUserIds(
+      tx,
+      tripId,
+      historicalParticipants,
+    );
+
+    if (!allowedUsers.has(input.fromUserId) || !allowedUsers.has(input.toUserId)) {
+      throw new AppError("VALIDATION_ERROR", "還款雙方必須為此旅程的成員");
+    }
+
+    const settledAtDate = input.settledAt ? new Date(input.settledAt) : new Date();
+
+    const [created] = await tx
+      .insert(settlements)
+      .values({
+        tripId,
+        fromUserId: input.fromUserId,
+        toUserId: input.toUserId,
+        amountMinor: input.amountMinor,
+        currency: input.currency,
+        settledAt: settledAtDate,
+        note: input.note,
+        createdBy: userId,
+      })
+      .returning();
+
+    if (!created) {
+      throw new AppError("INTERNAL_ERROR", "建立銷帳紀錄失敗");
+    }
+
+    const userRows = await tx
+      .select({ id: user.id, name: user.name })
+      .from(user)
+      .where(inArray(user.id, [created.fromUserId, created.toUserId]));
+    const nameMap = new Map(userRows.map((u) => [u.id, u.name]));
+
+    await touchTripUpdatedAt(tx, tripId);
+
+    return {
+      ...created,
+      fromUserName: nameMap.get(created.fromUserId) ?? "已退出成員",
+      toUserName: nameMap.get(created.toUserId) ?? "已退出成員",
+    };
+  });
+}
+
+export async function deleteSettlement(
+  userId: string,
+  tripId: string,
+  settlementId: string,
+): Promise<{ deletedId: string }> {
+  await requireTripRole(userId, tripId, ["owner", "editor"]);
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const [deleted] = await tx
+      .delete(settlements)
+      .where(
+        and(eq(settlements.id, settlementId), eq(settlements.tripId, tripId)),
+      )
+      .returning({ id: settlements.id });
+
+    if (!deleted) {
+      throw new AppError("NOT_FOUND", "找不到指定的銷帳紀錄");
+    }
+
+    await touchTripUpdatedAt(tx, tripId);
+    return { deletedId: deleted.id };
+  });
+}
+
+export async function exportTripGroupExpensesCsv(
+  userId: string,
+  tripId: string,
+  deps?: FxServiceDeps,
+): Promise<{ filename: string; csv: string }> {
+  const overview = await getTripExpensesOverview(userId, tripId, deps);
+  const csv = buildGroupExpensesCsv({
+    baseCurrency: overview.trip.baseCurrency,
+    expenses: overview.expenses.filter((e) => !e.isPersonal),
+  });
+
+  const safeSlug = overview.trip.title
+    .replaceAll(/[^\p{L}\p{N}_-]+/gu, "-")
+    .replaceAll(/-+/g, "-")
+    .replaceAll(/^-|-$/g, "")
+    .slice(0, 48);
+
+  return {
+    filename: `tabi-${safeSlug || overview.trip.id}-expenses.csv`,
+    csv,
+  };
 }

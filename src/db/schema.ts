@@ -37,10 +37,9 @@ export const itineraryCategoryEnum = pgEnum("itinerary_category", [
   "other",
 ]);
 
-export const expenseSplitModeEnum = pgEnum("expense_split_mode", [
-  "equal",
-  "custom",
-]);
+export const EXPENSE_SPLIT_MODES = ["equal", "ratio", "exact"] as const;
+export type ExpenseSplitMode = (typeof EXPENSE_SPLIT_MODES)[number];
+export type LockedFxRates = Record<string, number>;
 
 export const ticketTypeEnum = pgEnum("ticket_type", [
   "flight",
@@ -67,7 +66,6 @@ export const BOOKING_STATUS_VALUES = [
 export type BookingStatus = (typeof BOOKING_STATUS_VALUES)[number];
 export type ItineraryCategory =
   (typeof itineraryCategoryEnum.enumValues)[number];
-export type ExpenseSplitMode = (typeof expenseSplitModeEnum.enumValues)[number];
 export type TicketType = (typeof ticketTypeEnum.enumValues)[number];
 export type TicketVisibility = (typeof ticketVisibilityEnum.enumValues)[number];
 
@@ -264,6 +262,8 @@ export const trips = pgTable(
     centerLng: doublePrecision("center_lng"),
     emergencyInfo: jsonb("emergency_info").$type<EmergencyInfo | null>(),
     quickLinks: jsonb("quick_links").$type<QuickLinkItem[] | null>(),
+    lockedFxRates: jsonb("locked_fx_rates").$type<LockedFxRates | null>(),
+    budgetLimitMinor: bigint("budget_limit_minor", { mode: "number" }),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -283,6 +283,10 @@ export const trips = pgTable(
     check(
       "trips_center_lng_range",
       sql`(${table.centerLng} IS NULL OR (${table.centerLng} >= -180 AND ${table.centerLng} <= 180))`,
+    ),
+    check(
+      "trips_budget_limit_non_negative",
+      sql`(${table.budgetLimitMinor} IS NULL OR ${table.budgetLimitMinor} >= 0)`,
     ),
   ],
 );
@@ -532,9 +536,15 @@ export const tripExpenses = pgTable(
     amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
     exchangeRateMicros: bigint("exchange_rate_micros", {
       mode: "number",
-    }).notNull(),
+    }),
+    exchangeRateOverride: doublePrecision("exchange_rate_override"),
+    taxOrServiceMinor: integer("tax_or_service_minor").default(0).notNull(),
     baseAmountMinor: bigint("base_amount_minor", { mode: "number" }).notNull(),
-    splitMode: expenseSplitModeEnum("split_mode").notNull(),
+    isPersonal: boolean("is_personal").default(false).notNull(),
+    splitMode: text("split_mode")
+      .$type<ExpenseSplitMode>()
+      .default("equal")
+      .notNull(),
     notes: text("notes"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
@@ -545,10 +555,27 @@ export const tripExpenses = pgTable(
   (table) => [
     index("trip_expenses_trip_date_idx").on(table.tripId, table.expenseDate),
     index("trip_expenses_itinerary_item_idx").on(table.itineraryItemId),
+    index("trip_expenses_trip_personal_creator_idx").on(
+      table.tripId,
+      table.isPersonal,
+      table.createdByUserId,
+    ),
     check("trip_expenses_amount_positive", sql`${table.amountMinor} > 0`),
     check(
       "trip_expenses_rate_positive",
-      sql`${table.exchangeRateMicros} > 0`,
+      sql`(${table.exchangeRateMicros} IS NULL OR ${table.exchangeRateMicros} > 0)`,
+    ),
+    check(
+      "trip_expenses_exchange_rate_override_positive",
+      sql`(${table.exchangeRateOverride} IS NULL OR ${table.exchangeRateOverride} > 0)`,
+    ),
+    check(
+      "trip_expenses_tax_or_service_non_negative",
+      sql`${table.taxOrServiceMinor} >= 0`,
+    ),
+    check(
+      "trip_expenses_split_mode_check",
+      sql`${table.splitMode} IN ('equal', 'ratio', 'exact')`,
     ),
     check(
       "trip_expenses_base_amount_non_negative",
@@ -558,6 +585,30 @@ export const tripExpenses = pgTable(
       "trip_expenses_currency_format",
       sql`${table.currency} ~ '^[A-Z]{3}$'`,
     ),
+  ],
+);
+
+export const expensePayers = pgTable(
+  "expense_payers",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    expenseId: text("expense_id")
+      .notNull()
+      .references(() => tripExpenses.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("expense_payers_expense_user_unique").on(
+      table.expenseId,
+      table.userId,
+    ),
+    index("expense_payers_expense_idx").on(table.expenseId),
+    check("expense_payers_amount_positive", sql`${table.amountMinor} > 0`),
   ],
 );
 
@@ -578,6 +629,7 @@ export const tripExpenseSplits = pgTable(
       .references(() => user.id, { onDelete: "cascade" }),
     shareMinor: bigint("share_minor", { mode: "number" }).notNull(),
     baseShareMinor: bigint("base_share_minor", { mode: "number" }).notNull(),
+    splitWeight: doublePrecision("split_weight"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => [
@@ -591,6 +643,52 @@ export const tripExpenseSplits = pgTable(
     check(
       "trip_expense_splits_base_share_non_negative",
       sql`${table.baseShareMinor} >= 0`,
+    ),
+    check(
+      "trip_expense_splits_weight_positive",
+      sql`(${table.splitWeight} IS NULL OR ${table.splitWeight} > 0)`,
+    ),
+  ],
+);
+
+export const settlements = pgTable(
+  "settlements",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    tripId: text("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    fromUserId: text("from_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    toUserId: text("to_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
+    currency: text("currency").notNull(),
+    settledAt: timestamp("settled_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    note: text("note"),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index("settlements_trip_currency_idx").on(table.tripId, table.currency),
+    check(
+      "settlements_distinct_users",
+      sql`${table.fromUserId} <> ${table.toUserId}`,
+    ),
+    check("settlements_amount_positive", sql`${table.amountMinor} > 0`),
+    check(
+      "settlements_currency_format",
+      sql`${table.currency} ~ '^[A-Z]{3}$'`,
     ),
   ],
 );

@@ -6,8 +6,16 @@ import {
   readJsonBody,
 } from "@/lib/api-response";
 import { getServerSession } from "@/lib/auth-session";
-import { updateTripSchema } from "@/lib/validations/trip";
-import { deleteTrip, getTripWithDays, updateTrip } from "@/services/trips";
+import {
+  updateTripFinanceSettingsSchema,
+  updateTripSchema,
+} from "@/lib/validations/trip";
+import {
+  deleteTrip,
+  getTripWithDays,
+  updateTrip,
+  updateTripFinanceSettings,
+} from "@/services/trips";
 
 export const dynamic = "force-dynamic";
 
@@ -47,7 +55,27 @@ export async function PATCH(request: Request, context: RouteContext) {
     }
 
     const { tripId } = await context.params;
-    const input = updateTripSchema.parse(parsedJson.body);
+    const rawBody = parsedJson.body;
+    const isFinanceOnlyPatch =
+      typeof rawBody === "object" &&
+      rawBody !== null &&
+      !("title" in rawBody) &&
+      !("destination" in rawBody) &&
+      !("startDate" in rawBody) &&
+      !("endDate" in rawBody) &&
+      ("lockedFxRates" in rawBody || "budgetLimitMinor" in rawBody);
+
+    if (isFinanceOnlyPatch) {
+      const financeInput = updateTripFinanceSettingsSchema.parse(rawBody);
+      const trip = await updateTripFinanceSettings(
+        session.user.id,
+        tripId,
+        financeInput,
+      );
+      return apiJson({ trip }, 200);
+    }
+
+    const input = updateTripSchema.parse(rawBody);
     const result = await updateTrip(session.user.id, tripId, input);
     return apiJson(result, 200);
   } catch (error) {

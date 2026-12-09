@@ -1,3 +1,11 @@
+import type { ExpenseSplitMode } from "@/db/schema";
+import type { ItineraryCategory } from "@/lib/constants";
+import {
+  resolveEffectiveFxRate,
+  type FxRateSource,
+} from "@/lib/fx";
+import { convertMinorByRate } from "@/lib/money";
+
 export interface MemberBalance {
   userId: string;
   userName: string;
@@ -17,6 +25,75 @@ export interface SettlementTransfer {
 export interface TripSettlement {
   balances: MemberBalance[];
   transfers: SettlementTransfer[];
+}
+
+export interface CurrencyMemberBalance {
+  userId: string;
+  userName: string;
+  paidMinor: number;
+  shareMinor: number;
+  expenseNetMinor: number;
+  settledOutMinor: number;
+  settledInMinor: number;
+  netMinor: number;
+  isOverSettled: boolean;
+}
+
+export interface CurrencySettlementTransfer extends SettlementTransfer {
+  currency: string;
+  referenceBaseMinor: number | null;
+  referenceRate: number | null;
+  referenceRateSource: FxRateSource;
+  rateUnavailable: boolean;
+}
+
+export interface CurrencySettlementGroup {
+  currency: string;
+  totalMinor: number;
+  settledTotalMinor: number;
+  balances: CurrencyMemberBalance[];
+  transfers: CurrencySettlementTransfer[];
+  isOverSettled: boolean;
+  referenceBaseMinor: number | null;
+  referenceRate: number | null;
+  referenceRateSource: FxRateSource;
+  rateUnavailable: boolean;
+}
+
+export interface CategorySpendingPoint {
+  category: ItineraryCategory;
+  groupBaseMinor: number;
+  personalBaseMinor: number;
+  totalBaseMinor: number;
+  count: number;
+  groupPercent: number;
+}
+
+export interface DailySpendingPoint {
+  date: string;
+  groupBaseMinor: number;
+  personalBaseMinor: number;
+  totalBaseMinor: number;
+  count: number;
+}
+
+export interface TripFinanceAnalytics {
+  baseCurrency: string;
+  budgetLimitMinor: number | null;
+  groupTotalBaseMinor: number;
+  mySharedPortionBaseMinor: number;
+  myPersonalPortionBaseMinor: number;
+  myTotalBaseMinor: number;
+  budgetRemainingMinor: number | null;
+  budgetUsagePercent: number | null;
+  isOverBudget: boolean;
+  groupExpenseCount: number;
+  personalExpenseCount: number;
+  groupRateUnavailableCount: number;
+  myRateUnavailableCount: number;
+  unconvertedCurrencies: string[];
+  byCategory: CategorySpendingPoint[];
+  byDate: DailySpendingPoint[];
 }
 
 export function allocateEqualSplitMinor(
@@ -205,4 +282,495 @@ export function computeTripSettlement(params: {
   }
 
   return { balances, transfers };
+}
+
+/**
+ * Allocates `totalMinor` across participants according to positive ratio weights
+ * (e.g. `[2, 1, 1]`), distributing any remainder deterministically (+1 each to
+ * the first `R` entries) so `sum(result) === totalMinor`.
+ */
+export function allocateRatioSplitMinor(
+  totalMinor: number,
+  weights: number[],
+): number[] {
+  if (weights.length === 0) {
+    return [];
+  }
+  if (!Number.isSafeInteger(totalMinor) || totalMinor < 0) {
+    throw new Error("Total minor amount must be a non-negative integer");
+  }
+
+  const scaledWeights = weights.map((w) => {
+    if (typeof w !== "number" || !Number.isFinite(w) || w <= 0) {
+      throw new Error("All split ratio weights must be positive numbers");
+    }
+    return BigInt(Math.max(1, Math.round(w * 1_000_000)));
+  });
+
+  const totalWeight = scaledWeights.reduce((sum, w) => sum + w, 0n);
+  const totalBig = BigInt(totalMinor);
+  const floors = scaledWeights.map((w) => Number((totalBig * w) / totalWeight));
+
+  const assigned = floors.reduce((sum, v) => sum + v, 0);
+  const remainder = totalMinor - assigned;
+
+  return floors.map((val, idx) => (idx < remainder ? val + 1 : val));
+}
+
+export function allocateExpenseSplitsMinor(params: {
+  amountMinor: number;
+  taxOrServiceMinor?: number;
+  splitMode: ExpenseSplitMode;
+  splits: Array<{ userId: string; shareMinor?: number; weight?: number }>;
+}): number[] {
+  const grandTotalMinor = params.amountMinor + (params.taxOrServiceMinor ?? 0);
+  if (params.splits.length === 0) {
+    return [];
+  }
+
+  if (params.splitMode === "equal") {
+    return allocateEqualSplitMinor(grandTotalMinor, params.splits.length);
+  }
+
+  if (params.splitMode === "ratio") {
+    const weights = params.splits.map((s) => s.weight ?? 1);
+    return allocateRatioSplitMinor(grandTotalMinor, weights);
+  }
+
+  const shares = params.splits.map((s) => s.shareMinor ?? 0);
+  const sum = shares.reduce((acc, v) => acc + v, 0);
+  if (sum !== grandTotalMinor) {
+    throw new Error("Exact split shares must equal total expense amount");
+  }
+  return shares;
+}
+
+function minimizeTransfersFromNetBalances(
+  balances: Array<{ userId: string; userName: string; netMinor: number }>,
+): SettlementTransfer[] {
+  const creditors = balances
+    .filter((b) => b.netMinor > 0)
+    .map((b) => ({
+      userId: b.userId,
+      userName: b.userName,
+      amount: b.netMinor,
+    }));
+
+  const debtors = balances
+    .filter((b) => b.netMinor < 0)
+    .map((b) => ({
+      userId: b.userId,
+      userName: b.userName,
+      amount: -b.netMinor,
+    }));
+
+  const transfers: SettlementTransfer[] = [];
+
+  for (const debtor of debtors) {
+    if (debtor.amount <= 0) continue;
+    const exactCreditor = creditors.find(
+      (c) => c.amount > 0 && c.amount === debtor.amount,
+    );
+    if (exactCreditor) {
+      transfers.push({
+        fromUserId: debtor.userId,
+        fromUserName: debtor.userName,
+        toUserId: exactCreditor.userId,
+        toUserName: exactCreditor.userName,
+        amountMinor: debtor.amount,
+      });
+      debtor.amount = 0;
+      exactCreditor.amount = 0;
+    }
+  }
+
+  const remainingDebtors = debtors
+    .filter((d) => d.amount > 0)
+    .sort((a, b) => b.amount - a.amount || a.userId.localeCompare(b.userId));
+  const remainingCreditors = creditors
+    .filter((c) => c.amount > 0)
+    .sort((a, b) => b.amount - a.amount || a.userId.localeCompare(b.userId));
+
+  let dIdx = 0;
+  let cIdx = 0;
+
+  while (dIdx < remainingDebtors.length && cIdx < remainingCreditors.length) {
+    const debtor = remainingDebtors[dIdx]!;
+    const creditor = remainingCreditors[cIdx]!;
+    const transferAmount = Math.min(debtor.amount, creditor.amount);
+
+    if (transferAmount > 0) {
+      transfers.push({
+        fromUserId: debtor.userId,
+        fromUserName: debtor.userName,
+        toUserId: creditor.userId,
+        toUserName: creditor.userName,
+        amountMinor: transferAmount,
+      });
+      debtor.amount -= transferAmount;
+      creditor.amount -= transferAmount;
+    }
+
+    if (debtor.amount === 0) {
+      dIdx += 1;
+    }
+    if (creditor.amount === 0) {
+      cIdx += 1;
+    }
+  }
+
+  return transfers;
+}
+
+/**
+ * Computes per-currency net balances and minimum-transfer suggestions,
+ * strictly excluding `isPersonal` expenses and deducting recorded `settlements`
+ * per original currency.
+ */
+export function computePerCurrencySettlements(params: {
+  members: Array<{ userId: string; userName: string }>;
+  baseCurrency: string;
+  expenses: Array<{
+    currency: string;
+    amountMinor: number;
+    taxOrServiceMinor?: number;
+    isPersonal?: boolean;
+    payers: Array<{ userId: string; amountMinor: number }>;
+    splits: Array<{ userId: string; shareMinor: number }>;
+  }>;
+  settlements: Array<{
+    fromUserId: string;
+    toUserId: string;
+    amountMinor: number;
+    currency: string;
+  }>;
+  lockedFxRates?: Record<string, number> | null;
+  liveRatesToBase?: Record<string, number> | null;
+  extraUserNames?: Record<string, string>;
+}): CurrencySettlementGroup[] {
+  const normalizedBase = params.baseCurrency.trim().toUpperCase();
+  const sharedExpenses = params.expenses.filter((e) => !e.isPersonal);
+
+  const currencies = new Set<string>();
+  for (const exp of sharedExpenses) {
+    currencies.add(exp.currency.trim().toUpperCase());
+  }
+  for (const s of params.settlements) {
+    currencies.add(s.currency.trim().toUpperCase());
+  }
+
+  const orderedCurrencies = Array.from(currencies).sort((a, b) => {
+    if (a === normalizedBase) return -1;
+    if (b === normalizedBase) return 1;
+    return a.localeCompare(b);
+  });
+
+  return orderedCurrencies.map((currency) => {
+    const balanceMap = new Map<
+      string,
+      {
+        userId: string;
+        userName: string;
+        paidMinor: number;
+        shareMinor: number;
+        settledOutMinor: number;
+        settledInMinor: number;
+      }
+    >();
+
+    function ensureUser(userId: string) {
+      const existing = balanceMap.get(userId);
+      if (existing) {
+        return existing;
+      }
+      const created = {
+        userId,
+        userName: params.extraUserNames?.[userId] ?? "已退出成員",
+        paidMinor: 0,
+        shareMinor: 0,
+        settledOutMinor: 0,
+        settledInMinor: 0,
+      };
+      balanceMap.set(userId, created);
+      return created;
+    }
+
+    for (const member of params.members) {
+      balanceMap.set(member.userId, {
+        userId: member.userId,
+        userName: member.userName,
+        paidMinor: 0,
+        shareMinor: 0,
+        settledOutMinor: 0,
+        settledInMinor: 0,
+      });
+    }
+
+    let totalMinor = 0;
+    for (const exp of sharedExpenses) {
+      if (exp.currency.trim().toUpperCase() !== currency) continue;
+      totalMinor += exp.amountMinor + (exp.taxOrServiceMinor ?? 0);
+
+      for (const payer of exp.payers) {
+        const entry = ensureUser(payer.userId);
+        entry.paidMinor += payer.amountMinor;
+      }
+      for (const split of exp.splits) {
+        const entry = ensureUser(split.userId);
+        entry.shareMinor += split.shareMinor;
+      }
+    }
+
+    let settledTotalMinor = 0;
+    for (const s of params.settlements) {
+      if (s.currency.trim().toUpperCase() !== currency) continue;
+      settledTotalMinor += s.amountMinor;
+      const fromEntry = ensureUser(s.fromUserId);
+      fromEntry.settledOutMinor += s.amountMinor;
+      const toEntry = ensureUser(s.toUserId);
+      toEntry.settledInMinor += s.amountMinor;
+    }
+
+    const balances: CurrencyMemberBalance[] = Array.from(balanceMap.values()).map(
+      (entry) => {
+        const expenseNetMinor = entry.paidMinor - entry.shareMinor;
+        const netMinor =
+          expenseNetMinor + entry.settledOutMinor - entry.settledInMinor;
+        const isOverSettled =
+          (expenseNetMinor < 0 && netMinor > 0) ||
+          (expenseNetMinor > 0 && netMinor < 0) ||
+          (expenseNetMinor === 0 &&
+            (entry.settledOutMinor > 0 || entry.settledInMinor > 0) &&
+            netMinor !== 0);
+
+        return {
+          ...entry,
+          expenseNetMinor,
+          netMinor,
+          isOverSettled,
+        };
+      },
+    );
+
+    const isOverSettled = balances.some((b) => b.isOverSettled);
+    const fx = resolveEffectiveFxRate({
+      currency,
+      baseCurrency: normalizedBase,
+      tripLockedRates: params.lockedFxRates,
+      liveRatesToBase: params.liveRatesToBase,
+    });
+
+    const rawTransfers = minimizeTransfersFromNetBalances(balances);
+    const transfers: CurrencySettlementTransfer[] = rawTransfers.map((t) => ({
+      ...t,
+      currency,
+      referenceBaseMinor:
+        fx.rate !== null
+          ? convertMinorByRate(t.amountMinor, currency, normalizedBase, fx.rate)
+          : null,
+      referenceRate: fx.rate,
+      referenceRateSource: fx.source,
+      rateUnavailable: fx.rateUnavailable,
+    }));
+
+    return {
+      currency,
+      totalMinor,
+      settledTotalMinor,
+      balances,
+      transfers,
+      isOverSettled,
+      referenceBaseMinor:
+        fx.rate !== null
+          ? convertMinorByRate(totalMinor, currency, normalizedBase, fx.rate)
+          : null,
+      referenceRate: fx.rate,
+      referenceRateSource: fx.source,
+      rateUnavailable: fx.rateUnavailable,
+    };
+  });
+}
+
+export function computeTripFinanceAnalytics(params: {
+  currentUserId: string;
+  baseCurrency: string;
+  budgetLimitMinor: number | null;
+  expenses: Array<{
+    currency: string;
+    category: ItineraryCategory;
+    expenseDate: string;
+    amountMinor: number;
+    taxOrServiceMinor?: number;
+    isPersonal?: boolean;
+    createdByUserId: string;
+    exchangeRateOverride?: number | null;
+    splits: Array<{ userId: string; shareMinor: number }>;
+  }>;
+  lockedFxRates?: Record<string, number> | null;
+  liveRatesToBase?: Record<string, number> | null;
+}): TripFinanceAnalytics {
+  const normalizedBase = params.baseCurrency.trim().toUpperCase();
+  let groupTotalBaseMinor = 0;
+  let mySharedPortionBaseMinor = 0;
+  let myPersonalPortionBaseMinor = 0;
+  let groupExpenseCount = 0;
+  let personalExpenseCount = 0;
+  let groupRateUnavailableCount = 0;
+  let myRateUnavailableCount = 0;
+  const unconvertedSet = new Set<string>();
+
+  const categoryMap = new Map<
+    ItineraryCategory,
+    { groupBaseMinor: number; personalBaseMinor: number; count: number }
+  >();
+  const dateMap = new Map<
+    string,
+    { groupBaseMinor: number; personalBaseMinor: number; count: number }
+  >();
+
+  for (const exp of params.expenses) {
+    const currency = exp.currency.trim().toUpperCase();
+    const grandTotalMinor = exp.amountMinor + (exp.taxOrServiceMinor ?? 0);
+    const fx = resolveEffectiveFxRate({
+      currency,
+      baseCurrency: normalizedBase,
+      expenseOverrideRate: exp.exchangeRateOverride,
+      tripLockedRates: params.lockedFxRates,
+      liveRatesToBase: params.liveRatesToBase,
+    });
+
+    const isPersonal = Boolean(exp.isPersonal);
+    if (isPersonal && exp.createdByUserId !== params.currentUserId) {
+      continue;
+    }
+
+    const catEntry = categoryMap.get(exp.category) ?? {
+      groupBaseMinor: 0,
+      personalBaseMinor: 0,
+      count: 0,
+    };
+    const dateEntry = dateMap.get(exp.expenseDate) ?? {
+      groupBaseMinor: 0,
+      personalBaseMinor: 0,
+      count: 0,
+    };
+
+    if (isPersonal) {
+      personalExpenseCount += 1;
+      catEntry.count += 1;
+      dateEntry.count += 1;
+
+      if (fx.rate === null) {
+        myRateUnavailableCount += 1;
+        unconvertedSet.add(currency);
+      } else {
+        const baseAmt = convertMinorByRate(
+          grandTotalMinor,
+          currency,
+          normalizedBase,
+          fx.rate,
+        );
+        myPersonalPortionBaseMinor += baseAmt;
+        catEntry.personalBaseMinor += baseAmt;
+        dateEntry.personalBaseMinor += baseAmt;
+      }
+    } else {
+      groupExpenseCount += 1;
+      catEntry.count += 1;
+      dateEntry.count += 1;
+
+      const userParticipates = exp.splits.some(
+        (s) => s.userId === params.currentUserId && s.shareMinor > 0,
+      );
+
+      if (fx.rate === null) {
+        groupRateUnavailableCount += 1;
+        if (userParticipates) {
+          myRateUnavailableCount += 1;
+        }
+        unconvertedSet.add(currency);
+      } else {
+        const baseAmt = convertMinorByRate(
+          grandTotalMinor,
+          currency,
+          normalizedBase,
+          fx.rate,
+        );
+        groupTotalBaseMinor += baseAmt;
+        catEntry.groupBaseMinor += baseAmt;
+        dateEntry.groupBaseMinor += baseAmt;
+
+        if (exp.splits.length > 0) {
+          const allocatedBase = allocateBaseSplitsMinor(
+            exp.splits.map((s) => s.shareMinor),
+            baseAmt,
+          );
+          const myIdx = exp.splits.findIndex(
+            (s) => s.userId === params.currentUserId,
+          );
+          if (myIdx >= 0) {
+            mySharedPortionBaseMinor += allocatedBase[myIdx] ?? 0;
+          }
+        }
+      }
+    }
+
+    categoryMap.set(exp.category, catEntry);
+    dateMap.set(exp.expenseDate, dateEntry);
+  }
+
+  const byCategory: CategorySpendingPoint[] = Array.from(categoryMap.entries())
+    .map(([category, val]) => ({
+      category,
+      groupBaseMinor: val.groupBaseMinor,
+      personalBaseMinor: val.personalBaseMinor,
+      totalBaseMinor: val.groupBaseMinor + val.personalBaseMinor,
+      count: val.count,
+      groupPercent:
+        groupTotalBaseMinor > 0
+          ? Math.round((val.groupBaseMinor / groupTotalBaseMinor) * 1000) / 10
+          : 0,
+    }))
+    .sort((a, b) => b.totalBaseMinor - a.totalBaseMinor);
+
+  const byDate: DailySpendingPoint[] = Array.from(dateMap.entries())
+    .map(([date, val]) => ({
+      date,
+      groupBaseMinor: val.groupBaseMinor,
+      personalBaseMinor: val.personalBaseMinor,
+      totalBaseMinor: val.groupBaseMinor + val.personalBaseMinor,
+      count: val.count,
+    }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const budgetLimitMinor = params.budgetLimitMinor;
+  const budgetRemainingMinor =
+    budgetLimitMinor !== null ? budgetLimitMinor - groupTotalBaseMinor : null;
+  const budgetUsagePercent =
+    budgetLimitMinor !== null && budgetLimitMinor > 0
+      ? Math.round((groupTotalBaseMinor / budgetLimitMinor) * 1000) / 10
+      : budgetLimitMinor === 0 && groupTotalBaseMinor > 0
+        ? 100
+        : null;
+  const isOverBudget =
+    budgetLimitMinor !== null && groupTotalBaseMinor > budgetLimitMinor;
+
+  return {
+    baseCurrency: normalizedBase,
+    budgetLimitMinor,
+    groupTotalBaseMinor,
+    mySharedPortionBaseMinor,
+    myPersonalPortionBaseMinor,
+    myTotalBaseMinor: mySharedPortionBaseMinor + myPersonalPortionBaseMinor,
+    budgetRemainingMinor,
+    budgetUsagePercent,
+    isOverBudget,
+    groupExpenseCount,
+    personalExpenseCount,
+    groupRateUnavailableCount,
+    myRateUnavailableCount,
+    unconvertedCurrencies: Array.from(unconvertedSet).sort(),
+    byCategory,
+    byDate,
+  };
 }

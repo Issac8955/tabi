@@ -12,6 +12,7 @@ import {
   Luggage,
   Printer,
   Receipt,
+  Search,
   Settings,
   ShieldAlert,
   ShoppingBag,
@@ -23,6 +24,7 @@ import {
   EmergencyCardDialog,
   type EmergencyModalTab,
 } from "@/components/trips/emergency-card-dialog";
+import { TripSearchDialog } from "@/components/trips/trip-search-dialog";
 import { Button } from "@/components/ui/button";
 import type { EmergencyInfo, QuickLinkItem } from "@/db/schema";
 import { useOnlineStatus } from "@/hooks/use-online-status";
@@ -80,6 +82,7 @@ export function TripTabsNav({
   const [emergencyInitialTab, setEmergencyInitialTab] =
     useState<EmergencyModalTab>("emergency");
   const [activityLogOpen, setActivityLogOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
 
   const [indicator, setIndicator] = useState<IndicatorState>({
     left: 0,
@@ -259,6 +262,22 @@ export function TripTabsNav({
                 type="button"
                 variant="outline"
                 size="sm"
+                data-testid="trip-search-trigger"
+                aria-label="搜尋旅程內容（Cmd+K）"
+                onClick={() => setSearchOpen(true)}
+                className="h-7 gap-1 bg-surface px-2 text-xs sm:px-2.5"
+              >
+                <Search className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">搜尋</span>
+                <kbd className="hidden rounded border border-border bg-card px-1 font-mono text-[10px] text-muted-foreground sm:inline">
+                  ⌘K
+                </kbd>
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
                 onClick={() => {
                   setEmergencyInitialTab("emergency");
                   setEmergencyOpen(true);
@@ -381,6 +400,16 @@ export function TripTabsNav({
         tripId={tripId}
         open={activityLogOpen}
         onOpenChange={setActivityLogOpen}
+      />
+
+      <TripSearchDialog
+        tripId={tripId}
+        open={searchOpen}
+        onOpenChange={setSearchOpen}
+        onOpenEmergency={() => {
+          setEmergencyInitialTab("emergency");
+          setEmergencyOpen(true);
+        }}
       />
     </>
   );

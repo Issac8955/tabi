@@ -79,6 +79,7 @@ export function TicketPassCard({
 
   return (
     <article
+      id={`ticket-${ticket.id}`}
       data-testid={`ticket-card-${ticket.id}`}
       className="flex overflow-hidden rounded-md border border-border bg-surface"
     >

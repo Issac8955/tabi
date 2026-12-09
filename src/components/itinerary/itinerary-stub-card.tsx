@@ -105,6 +105,7 @@ export function ItineraryStubCard({
   return (
     <>
       <article
+        id={`item-${item.id}`}
         data-testid="itinerary-stub-card"
         className={cn(
           "flex overflow-hidden rounded-md border border-border bg-surface transition-colors",

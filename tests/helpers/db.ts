@@ -25,7 +25,7 @@ export async function truncateAllTables(): Promise<void> {
   assertSafeTestDatabaseUrl(process.env);
   const db = getDb();
   await db.execute(
-    'TRUNCATE TABLE settlements, expense_payers, trip_expense_splits, trip_expenses, trip_exchange_rates, packing_items, trip_pins, itinerary_item_votes, trip_invitations, itinerary_items, trip_days, trip_members, trips, rate_limit, verification, account, session, "user" RESTART IDENTITY CASCADE;',
+    'TRUNCATE TABLE shopping_items, settlements, expense_payers, trip_expense_splits, trip_expenses, trip_exchange_rates, packing_items, trip_pins, itinerary_item_votes, trip_invitations, itinerary_items, trip_days, trip_members, trips, rate_limit, verification, account, session, "user" RESTART IDENTITY CASCADE;',
   );
 }
 

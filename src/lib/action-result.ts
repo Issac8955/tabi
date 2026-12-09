@@ -3,6 +3,7 @@ export type ActionErrorCode =
   | "FORBIDDEN"
   | "NOT_FOUND"
   | "VALIDATION_ERROR"
+  | "CONFLICT"
   | "INTERNAL_ERROR";
 
 export type ActionResult<T> =

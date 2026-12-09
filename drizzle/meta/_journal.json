@@ -71,6 +71,13 @@
       "when": 1796812841563,
       "tag": "0009_m2_fx_splits_settlements",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796814979953,
+      "tag": "0010_m2_shopping_items",
+      "breakpoints": true
     }
   ]
 }

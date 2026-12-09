@@ -452,8 +452,9 @@ export function TripExpensesWorkspace({
                 return (
                   <article
                     key={expense.id}
+                    id={`expense-${expense.id}`}
                     data-testid={`expense-card-${expense.id}`}
-                    className="flex overflow-hidden rounded-md border border-border bg-surface"
+                    className="flex scroll-mt-24 overflow-hidden rounded-md border border-border bg-surface"
                   >
                     {/* Left Date & Split Mode Stub */}
                     <div className="flex w-[78px] shrink-0 flex-col justify-between bg-card px-2 py-3 text-center sm:w-24">

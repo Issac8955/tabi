@@ -146,7 +146,12 @@ describe("M2 PR #5: FX, multi-payer splits, personal isolation, per-currency set
     expect(created.grandTotalMinor).toBe(5500);
     expect(created.baseAmountMinor).toBe(27500); // 5500 * 0.05 = 275 HKD
     expect(created.payers).toHaveLength(2);
-    expect(created.splits.map((s) => s.shareMinor)).toEqual([2750, 1375, 1375]);
+    const createdSplitByUser = new Map(
+      created.splits.map((s) => [s.userId, s.shareMinor]),
+    );
+    expect(createdSplitByUser.get(owner.userId)).toBe(2750);
+    expect(createdSplitByUser.get(editor.userId)).toBe(1375);
+    expect(createdSplitByUser.get(viewer.userId)).toBe(1375);
 
     const payerRows = await db
       .select()

@@ -147,6 +147,12 @@ export const PACKING_CATEGORIES = [
 ] as const;
 export type PackingCategory = (typeof PACKING_CATEGORIES)[number];
 
+export const SHOPPING_SCOPES = ["personal", "shared"] as const;
+export type ShoppingScope = (typeof SHOPPING_SCOPES)[number];
+
+export const SHOPPING_STATUSES = ["planned", "purchased", "skipped"] as const;
+export type ShoppingStatus = (typeof SHOPPING_STATUSES)[number];
+
 // ---------------------------------------------------------------------------
 // Better Auth Tables
 // ---------------------------------------------------------------------------
@@ -876,5 +882,77 @@ export const packingItems = pgTable(
       sql`${table.category} IN ('clothing', 'electronics', 'documents', 'medicine', 'toiletries', 'gear', 'general')`,
     ),
     check("packing_items_quantity_check", sql`${table.quantity} >= 1`),
+  ],
+);
+
+export const shoppingItems = pgTable(
+  "shopping_items",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    tripId: text("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    ownerUserId: text("owner_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    scope: text("scope")
+      .$type<ShoppingScope>()
+      .default("personal")
+      .notNull(),
+    title: text("title").notNull(),
+    targetStore: text("target_store"),
+    recipientName: text("recipient_name"),
+    currency: text("currency").notNull(),
+    budgetMinor: bigint("budget_minor", { mode: "number" }),
+    actualMinor: bigint("actual_minor", { mode: "number" }),
+    quantity: integer("quantity").default(1).notNull(),
+    taxFreeEligible: boolean("tax_free_eligible").default(false).notNull(),
+    status: text("status")
+      .$type<ShoppingStatus>()
+      .default("planned")
+      .notNull(),
+    note: text("note"),
+    linkedExpenseId: text("linked_expense_id")
+      .unique()
+      .references(() => tripExpenses.id, { onDelete: "set null" }),
+    sortOrder: integer("sort_order").default(0).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("shopping_items_trip_scope_owner_idx").on(
+      table.tripId,
+      table.scope,
+      table.ownerUserId,
+    ),
+    index("shopping_items_trip_status_idx").on(table.tripId, table.status),
+    check(
+      "shopping_items_scope_check",
+      sql`${table.scope} IN ('personal', 'shared')`,
+    ),
+    check(
+      "shopping_items_status_check",
+      sql`${table.status} IN ('planned', 'purchased', 'skipped')`,
+    ),
+    check(
+      "shopping_items_currency_format",
+      sql`${table.currency} ~ '^[A-Z]{3}$'`,
+    ),
+    check(
+      "shopping_items_budget_non_negative",
+      sql`(${table.budgetMinor} IS NULL OR ${table.budgetMinor} >= 0)`,
+    ),
+    check(
+      "shopping_items_actual_non_negative",
+      sql`(${table.actualMinor} IS NULL OR ${table.actualMinor} >= 0)`,
+    ),
+    check("shopping_items_quantity_check", sql`${table.quantity} >= 1`),
   ],
 );

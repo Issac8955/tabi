@@ -13,6 +13,7 @@ import {
   Receipt,
   Settings,
   ShieldAlert,
+  ShoppingBag,
   Ticket,
 } from "lucide-react";
 import { ThemeSwitcher } from "@/components/theme/theme-switcher";
@@ -38,6 +39,7 @@ type TripTabKey =
   | "itinerary"
   | "today"
   | "expenses"
+  | "shopping"
   | "tickets"
   | "packing"
   | "settings";
@@ -64,6 +66,7 @@ export function TripTabsNav({
     itinerary: null,
     today: null,
     expenses: null,
+    shopping: null,
     tickets: null,
     packing: null,
     settings: null,
@@ -84,7 +87,8 @@ export function TripTabsNav({
 
   const isPrintRoute = pathname
     ? pathname === `/trips/${tripId}/print` ||
-      pathname.startsWith(`/trips/${tripId}/print/`)
+      pathname.startsWith(`/trips/${tripId}/print/`) ||
+      pathname === `/trips/${tripId}/expenses/print`
     : false;
 
   const activeKey: TripTabKey =
@@ -92,13 +96,15 @@ export function TripTabsNav({
       ? "today"
       : pathname === `/trips/${tripId}/expenses`
         ? "expenses"
-        : pathname === `/trips/${tripId}/tickets`
-          ? "tickets"
-          : pathname === `/trips/${tripId}/packing`
-            ? "packing"
-            : pathname === `/trips/${tripId}/settings`
-              ? "settings"
-              : "itinerary";
+        : pathname === `/trips/${tripId}/shopping`
+          ? "shopping"
+          : pathname === `/trips/${tripId}/tickets`
+            ? "tickets"
+            : pathname === `/trips/${tripId}/packing`
+              ? "packing"
+              : pathname === `/trips/${tripId}/settings`
+                ? "settings"
+                : "itinerary";
 
   const tabs: Array<{
     key: TripTabKey;
@@ -123,6 +129,12 @@ export function TripTabsNav({
       label: "記帳分帳",
       href: `/trips/${tripId}/expenses`,
       icon: Receipt,
+    },
+    {
+      key: "shopping",
+      label: "購物代購",
+      href: `/trips/${tripId}/shopping`,
+      icon: ShoppingBag,
     },
     {
       key: "tickets",

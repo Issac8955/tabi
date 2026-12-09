@@ -370,6 +370,7 @@ export function TripShoppingWorkspace({
               return (
                 <article
                   key={item.id}
+                  id={`shopping-${item.id}`}
                   data-testid={`shopping-card-${item.id}`}
                   className="flex overflow-hidden rounded-md border border-border bg-surface"
                 >

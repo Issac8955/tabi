@@ -552,6 +552,7 @@ export function TripPackingWorkspace({ overview }: TripPackingWorkspaceProps) {
               return (
                 <div
                   key={item.id}
+                  id={`packing-${item.id}`}
                   data-testid={`packing-item-${item.id}`}
                   className="flex flex-wrap items-center justify-between gap-2 px-4 py-3"
                 >

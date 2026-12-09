@@ -8,6 +8,7 @@ const ERROR_STATUS_MAP: Record<ActionErrorCode, number> = {
   FORBIDDEN: 403,
   NOT_FOUND: 404,
   VALIDATION_ERROR: 400,
+  CONFLICT: 409,
   INTERNAL_ERROR: 500,
 };
 

@@ -161,7 +161,11 @@ export interface TripExpensesOverview {
   analytics: TripFinanceAnalytics;
 }
 
-type DbExecutor = Pick<Database, "select" | "insert" | "update" | "delete">;
+export type ExpenseDbExecutor = Pick<
+  Database,
+  "select" | "insert" | "update" | "delete"
+>;
+type DbExecutor = ExpenseDbExecutor;
 
 function parseWithSchema<T>(
   schema: {
@@ -994,6 +998,126 @@ export async function getTripExpensesOverview(
   };
 }
 
+/**
+ * Inserts an expense along with `expense_payers`, `trip_expense_splits`, and
+ * optional locked FX snapshot inside an existing Drizzle transaction.
+ * Caller is responsible for RBAC (`requireTripRole`) before invoking.
+ */
+export async function insertExpenseInTx(
+  tx: DbExecutor,
+  params: {
+    userId: string;
+    tripId: string;
+    input: ParsedExpenseInput;
+    liveRatesToBase: Record<string, number> | null;
+  },
+): Promise<ExpenseDetail> {
+  const { userId, tripId, input, liveRatesToBase } = params;
+  const tripCtx = await resolveTripFinancialContext(tx, tripId);
+
+  if (input.itineraryItemId) {
+    await assertItineraryItemOwned(tx, tripId, input.itineraryItemId);
+  }
+
+  const { primaryPaidByUserId, payers, splitMode, splits, grandTotalMinor } =
+    resolveNormalizedPayersAndSplits(userId, input);
+
+  const allowedUsers = await resolveAllowedUserIds(tx, tripId, new Set());
+  for (const payer of payers) {
+    if (!allowedUsers.has(payer.userId)) {
+      throw new AppError("VALIDATION_ERROR", "付款人必須為此旅程的成員");
+    }
+  }
+  for (const split of splits) {
+    if (!allowedUsers.has(split.userId)) {
+      throw new AppError("VALIDATION_ERROR", "所有分攤成員必須為此旅程的成員");
+    }
+  }
+
+  const fxInfo = await resolveAndPersistExpenseFx({
+    tx,
+    tripId,
+    currency: input.currency,
+    baseCurrency: tripCtx.baseCurrency,
+    tripLockedFxRates: tripCtx.lockedFxRates,
+    inputOverrideRate: input.exchangeRateOverride,
+    inputRateMicros: input.exchangeRateMicros,
+    saveExchangeRate: input.saveExchangeRate,
+    liveRatesToBase,
+  });
+
+  const baseAmountMinor =
+    fxInfo.effectiveFxRate === null
+      ? 0
+      : fxInfo.exchangeRateMicros !== null &&
+          fxInfo.exchangeRateOverride === null
+        ? convertToBaseMinor(
+            grandTotalMinor,
+            input.currency,
+            tripCtx.baseCurrency,
+            fxInfo.exchangeRateMicros,
+          )
+        : convertMinorByRate(
+            grandTotalMinor,
+            input.currency,
+            tripCtx.baseCurrency,
+            fxInfo.effectiveFxRate,
+          );
+
+  const [created] = await tx
+    .insert(tripExpenses)
+    .values({
+      tripId,
+      itineraryItemId: input.itineraryItemId,
+      paidByUserId: primaryPaidByUserId,
+      createdByUserId: userId,
+      title: input.title,
+      category: input.category,
+      expenseDate: input.expenseDate,
+      currency: input.currency,
+      amountMinor: input.amountMinor,
+      taxOrServiceMinor: input.taxOrServiceMinor,
+      exchangeRateMicros: fxInfo.exchangeRateMicros,
+      exchangeRateOverride: fxInfo.exchangeRateOverride,
+      baseAmountMinor,
+      isPersonal: input.isPersonal,
+      splitMode,
+      notes: input.notes,
+    })
+    .returning();
+
+  if (!created) {
+    throw new AppError("INTERNAL_ERROR", "建立支出紀錄失敗");
+  }
+
+  await tx.insert(expensePayers).values(
+    payers.map((p) => ({
+      expenseId: created.id,
+      userId: p.userId,
+      amountMinor: p.amountMinor,
+    })),
+  );
+
+  const baseShares = allocateBaseSplitsMinor(
+    splits.map((s) => s.shareMinor),
+    baseAmountMinor,
+  );
+
+  await tx.insert(tripExpenseSplits).values(
+    splits.map((split, index) => ({
+      tripId,
+      expenseId: created.id,
+      userId: split.userId,
+      shareMinor: split.shareMinor,
+      baseShareMinor: baseShares[index] ?? 0,
+      splitWeight: split.splitWeight,
+    })),
+  );
+
+  await touchTripUpdatedAt(tx, tripId);
+  return loadExpenseDetailById(tx, tripId, created.id, liveRatesToBase);
+}
+
 export async function createExpense(
   userId: string,
   tripId: string,
@@ -1019,116 +1143,14 @@ export async function createExpense(
     ? await fetchFrankfurterRates(tripCtxPre.baseCurrency, deps)
     : null;
 
-  return db.transaction(async (tx) => {
-    const tripCtx = await resolveTripFinancialContext(tx, tripId);
-
-    if (input.itineraryItemId) {
-      await assertItineraryItemOwned(tx, tripId, input.itineraryItemId);
-    }
-
-    const { primaryPaidByUserId, payers, splitMode, splits, grandTotalMinor } =
-      resolveNormalizedPayersAndSplits(userId, input);
-
-    const allowedUsers = await resolveAllowedUserIds(tx, tripId, new Set());
-    for (const payer of payers) {
-      if (!allowedUsers.has(payer.userId)) {
-        throw new AppError("VALIDATION_ERROR", "付款人必須為此旅程的成員");
-      }
-    }
-    for (const split of splits) {
-      if (!allowedUsers.has(split.userId)) {
-        throw new AppError("VALIDATION_ERROR", "所有分攤成員必須為此旅程的成員");
-      }
-    }
-
-    const fxInfo = await resolveAndPersistExpenseFx({
-      tx,
+  return db.transaction((tx) =>
+    insertExpenseInTx(tx, {
+      userId,
       tripId,
-      currency: input.currency,
-      baseCurrency: tripCtx.baseCurrency,
-      tripLockedFxRates: tripCtx.lockedFxRates,
-      inputOverrideRate: input.exchangeRateOverride,
-      inputRateMicros: input.exchangeRateMicros,
-      saveExchangeRate: input.saveExchangeRate,
+      input,
       liveRatesToBase: liveSnapshot?.ratesToBase ?? null,
-    });
-
-    const baseAmountMinor =
-      fxInfo.effectiveFxRate === null
-        ? 0
-        : fxInfo.exchangeRateMicros !== null &&
-            fxInfo.exchangeRateOverride === null
-          ? convertToBaseMinor(
-              grandTotalMinor,
-              input.currency,
-              tripCtx.baseCurrency,
-              fxInfo.exchangeRateMicros,
-            )
-          : convertMinorByRate(
-              grandTotalMinor,
-              input.currency,
-              tripCtx.baseCurrency,
-              fxInfo.effectiveFxRate,
-            );
-
-    const [created] = await tx
-      .insert(tripExpenses)
-      .values({
-        tripId,
-        itineraryItemId: input.itineraryItemId,
-        paidByUserId: primaryPaidByUserId,
-        createdByUserId: userId,
-        title: input.title,
-        category: input.category,
-        expenseDate: input.expenseDate,
-        currency: input.currency,
-        amountMinor: input.amountMinor,
-        taxOrServiceMinor: input.taxOrServiceMinor,
-        exchangeRateMicros: fxInfo.exchangeRateMicros,
-        exchangeRateOverride: fxInfo.exchangeRateOverride,
-        baseAmountMinor,
-        isPersonal: input.isPersonal,
-        splitMode,
-        notes: input.notes,
-      })
-      .returning();
-
-    if (!created) {
-      throw new AppError("INTERNAL_ERROR", "建立支出紀錄失敗");
-    }
-
-    await tx.insert(expensePayers).values(
-      payers.map((p) => ({
-        expenseId: created.id,
-        userId: p.userId,
-        amountMinor: p.amountMinor,
-      })),
-    );
-
-    const baseShares = allocateBaseSplitsMinor(
-      splits.map((s) => s.shareMinor),
-      baseAmountMinor,
-    );
-
-    await tx.insert(tripExpenseSplits).values(
-      splits.map((split, index) => ({
-        tripId,
-        expenseId: created.id,
-        userId: split.userId,
-        shareMinor: split.shareMinor,
-        baseShareMinor: baseShares[index] ?? 0,
-        splitWeight: split.splitWeight,
-      })),
-    );
-
-    await touchTripUpdatedAt(tx, tripId);
-    return loadExpenseDetailById(
-      tx,
-      tripId,
-      created.id,
-      liveSnapshot?.ratesToBase ?? null,
-    );
-  });
+    }),
+  );
 }
 
 export async function updateExpense(

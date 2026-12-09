@@ -14,6 +14,7 @@ import {
   type CreatePackingItemInput,
   type UpdatePackingItemInput,
 } from "@/lib/validations/packing";
+import { recordTripActivity } from "./activity-log";
 import { AppError } from "./errors";
 import { requireTripRole } from "./permissions";
 import type { TripRecord } from "./trips";
@@ -273,6 +274,14 @@ export async function createPackingItem(
     }
 
     await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "packing.created",
+      entityType: "packing",
+      entitySummary: `新增共用準備項目「${created.title}」`,
+      isPrivate: created.scope === "personal",
+    });
     return loadPackingItemDetail(tx, tripId, created.id);
   });
 }
@@ -366,6 +375,14 @@ export async function updatePackingItem(
       .where(and(eq(packingItems.id, itemId), eq(packingItems.tripId, tripId)));
 
     await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "packing.updated",
+      entityType: "packing",
+      entitySummary: `更新共用準備項目「${input.title ?? existing.title}」`,
+      isPrivate: existing.scope === "personal",
+    });
     return loadPackingItemDetail(tx, tripId, itemId);
   });
 }
@@ -418,6 +435,14 @@ export async function togglePackingItem(
       .where(and(eq(packingItems.id, itemId), eq(packingItems.tripId, tripId)));
 
     await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "packing.toggled",
+      entityType: "packing",
+      entitySummary: `${nextChecked ? "完成" : "取消勾選"}共用準備項目「${existing.title}」`,
+      isPrivate: existing.scope === "personal",
+    });
     return loadPackingItemDetail(tx, tripId, itemId);
   });
 }
@@ -458,6 +483,14 @@ export async function deletePackingItem(
       .where(and(eq(packingItems.id, itemId), eq(packingItems.tripId, tripId)));
 
     await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "packing.deleted",
+      entityType: "packing",
+      entitySummary: `刪除共用準備項目「${existing.title}」`,
+      isPrivate: existing.scope === "personal",
+    });
     return { deletedItemId: itemId };
   });
 }

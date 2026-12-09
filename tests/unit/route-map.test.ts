@@ -51,6 +51,7 @@ function makeItem(
     transitMeta: null,
     sortOrder: 0,
     notes: null,
+    version: 1,
     createdAt: now,
     updatedAt: now,
     voteCount: 0,

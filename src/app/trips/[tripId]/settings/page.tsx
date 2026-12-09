@@ -5,6 +5,7 @@ import { TripMembersPanel } from "@/components/collaboration/trip-members-panel"
 import { FxBudgetSettingsCard } from "@/components/expenses/fx-budget-settings-card";
 import { TripPublicSharePanel } from "@/components/share/trip-public-share-panel";
 import { DeleteTripCard } from "@/components/trips/delete-trip-card";
+import { TripJsonBackupCard } from "@/components/trips/trip-json-backup-card";
 import { TripRoleBadge } from "@/components/trips/trip-role-badge";
 import { TripSettingsForm } from "@/components/trips/trip-settings-form";
 import { Card } from "@/components/ui/card";
@@ -84,6 +85,7 @@ export default async function TripSettingsPage({
 
           <TripSettingsForm
             tripId={trip.id}
+            initialVersion={trip.version}
             initialValues={{
               title: trip.title,
               destination: trip.destination,
@@ -185,6 +187,9 @@ export default async function TripSettingsPage({
           </div>
         </Card>
       ) : null}
+
+      {/* Full JSON Backup (Owner Only) */}
+      {isOwner ? <TripJsonBackupCard tripId={trip.id} /> : null}
 
       {/* Danger Zone (Owner Only) */}
       {isOwner ? (

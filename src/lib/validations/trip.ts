@@ -194,10 +194,17 @@ export const budgetLimitMinorSchema = z
   .max(MAX_AMOUNT_MINOR, "預算上限超出系統上限")
   .nullable();
 
+export const expectedTripVersionSchema = z
+  .number({ message: "旅程版本號須為正整數" })
+  .int("旅程版本號須為正整數")
+  .min(1, "旅程版本號須為正整數")
+  .optional();
+
 export const updateTripFinanceSettingsSchema = z
   .object({
     lockedFxRates: lockedFxRatesSchema.optional(),
     budgetLimitMinor: budgetLimitMinorSchema.optional(),
+    expectedTripVersion: expectedTripVersionSchema,
   })
   .refine(
     (data) =>
@@ -293,7 +300,11 @@ function validateTripDateRange(
 }
 
 export const createTripSchema = tripBaseSchema.superRefine(validateTripDateRange);
-export const updateTripSchema = tripBaseSchema.superRefine(validateTripDateRange);
+export const updateTripSchema = tripBaseSchema
+  .extend({
+    expectedTripVersion: expectedTripVersionSchema,
+  })
+  .superRefine(validateTripDateRange);
 
 export const deleteTripConfirmSchema = z.object({
   confirmTitle: z.string().trim().min(1, "請輸入旅程名稱以確認刪除"),
@@ -302,6 +313,7 @@ export const deleteTripConfirmSchema = z.object({
 export type CreateTripInput = z.input<typeof createTripSchema>;
 export type UpdateTripInput = z.input<typeof updateTripSchema>;
 export type ParsedTripInput = z.output<typeof createTripSchema>;
+export type ParsedUpdateTripInput = z.output<typeof updateTripSchema>;
 export type UpdateTripFinanceSettingsInput = z.input<
   typeof updateTripFinanceSettingsSchema
 >;

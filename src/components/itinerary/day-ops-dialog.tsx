@@ -31,6 +31,7 @@ interface DayOpsDialogProps {
   mode: DayOpsMode;
   onOpenChange: (open: boolean) => void;
   tripId: string;
+  tripVersion: number;
   tripStartDate: string;
   days: TripDayRecord[];
   sourceDay: TripDayRecord | null;
@@ -42,6 +43,7 @@ export function DayOpsDialog({
   mode,
   onOpenChange,
   tripId,
+  tripVersion,
   tripStartDate,
   days,
   sourceDay,
@@ -77,14 +79,20 @@ export function DayOpsDialog({
         ? await swapTripDaysAction(tripId, {
             sourceDayId: sourceDay.id,
             targetDayId,
+            expectedTripVersion: tripVersion,
           })
         : await copyTripDayAction(tripId, {
             sourceDayId: sourceDay.id,
             targetDayId,
+            expectedTripVersion: tripVersion,
           });
 
       if (!result.ok) {
         toast.error(result.message);
+        if (result.code === "CONFLICT") {
+          onOpenChange(false);
+          onCompleted();
+        }
         return;
       }
 

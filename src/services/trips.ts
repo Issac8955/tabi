@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   itineraryItems,
@@ -23,8 +23,10 @@ import {
   updateTripSchema,
   type CreateTripInput,
   type ParsedTripInput,
+  type ParsedUpdateTripInput,
   type UpdateTripInput,
 } from "@/lib/validations/trip";
+import { recordTripActivity } from "./activity-log";
 import { AppError } from "./errors";
 import { requireTripRole } from "./permissions";
 
@@ -45,6 +47,7 @@ export interface TripSummary {
   quickLinks: QuickLinkItem[] | null;
   lockedFxRates: Record<string, number> | null;
   budgetLimitMinor: number | null;
+  version: number;
   createdAt: Date;
   updatedAt: Date;
   role: TripRole;
@@ -350,13 +353,43 @@ export async function updateTripFinanceSettings(
 
     const [updated] = await tx
       .update(trips)
-      .set(updateValues)
-      .where(eq(trips.id, tripId))
+      .set({
+        ...updateValues,
+        version: sql`${trips.version} + 1`,
+      })
+      .where(
+        parsed.data.expectedTripVersion !== undefined
+          ? and(
+              eq(trips.id, tripId),
+              eq(trips.version, parsed.data.expectedTripVersion),
+            )
+          : eq(trips.id, tripId),
+      )
       .returning();
 
     if (!updated) {
-      throw new AppError("NOT_FOUND", "找不到旅程");
+      const [latest] = await tx
+        .select()
+        .from(trips)
+        .where(eq(trips.id, tripId))
+        .limit(1);
+      if (!latest) {
+        throw new AppError("NOT_FOUND", "找不到旅程");
+      }
+      throw new AppError(
+        "CONFLICT",
+        "另一位旅伴剛更新了旅程財務設定，請先檢視最新版或選擇覆蓋",
+        { details: { latest } },
+      );
     }
+
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "trip.finance_updated",
+      entityType: "trip",
+      entitySummary: "更新旅程預算與鎖定匯率設定",
+    });
 
     return updated;
   });
@@ -421,19 +454,36 @@ export async function updateTrip(
   movedToWishlistCount: number;
 }> {
   await requireTripRole(userId, tripId, ["owner", "editor"]);
-  const input = parseTripInput(updateTripSchema, rawInput);
+  const parsed = updateTripSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    const firstMessage =
+      parsed.error.issues[0]?.message ?? "旅程輸入資料格式無效";
+    throw new AppError("VALIDATION_ERROR", firstMessage);
+  }
+  const input: ParsedUpdateTripInput = parsed.data;
   const newDayCount = calculateTripDayCount(input.startDate, input.endDate);
   const db = getDb();
 
   return db.transaction(async (tx) => {
     const [existingTrip] = await tx
-      .select({ baseCurrency: trips.baseCurrency })
+      .select()
       .from(trips)
       .where(eq(trips.id, tripId))
       .limit(1);
 
     if (!existingTrip) {
       throw new AppError("NOT_FOUND", "找不到旅程");
+    }
+
+    if (
+      input.expectedTripVersion !== undefined &&
+      existingTrip.version !== input.expectedTripVersion
+    ) {
+      throw new AppError(
+        "CONFLICT",
+        "另一位旅伴剛更新了旅程設定，請先檢視最新版或選擇覆蓋",
+        { details: { latest: existingTrip } },
+      );
     }
 
     if (input.baseCurrency !== existingTrip.baseCurrency) {
@@ -489,13 +539,33 @@ export async function updateTrip(
         ...(input.budgetLimitMinor !== undefined
           ? { budgetLimitMinor: input.budgetLimitMinor }
           : {}),
+        version: sql`${trips.version} + 1`,
         updatedAt: new Date(),
       })
-      .where(eq(trips.id, tripId))
+      .where(
+        input.expectedTripVersion !== undefined
+          ? and(
+              eq(trips.id, tripId),
+              eq(trips.version, input.expectedTripVersion),
+            )
+          : eq(trips.id, tripId),
+      )
       .returning();
 
     if (!updatedTrip) {
-      throw new AppError("NOT_FOUND", "找不到旅程");
+      const [latest] = await tx
+        .select()
+        .from(trips)
+        .where(eq(trips.id, tripId))
+        .limit(1);
+      if (!latest) {
+        throw new AppError("NOT_FOUND", "找不到旅程");
+      }
+      throw new AppError(
+        "CONFLICT",
+        "另一位旅伴剛更新了旅程設定，請先檢視最新版或選擇覆蓋",
+        { details: { latest } },
+      );
     }
 
     const currentMaxDay =
@@ -560,6 +630,14 @@ export async function updateTrip(
       .from(tripDays)
       .where(eq(tripDays.tripId, tripId))
       .orderBy(asc(tripDays.dayNumber));
+
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "trip.updated",
+      entityType: "trip",
+      entitySummary: `更新旅程設定「${updatedTrip.title}」（${updatedTrip.startDate}～${updatedTrip.endDate}）`,
+    });
 
     return {
       trip: updatedTrip,

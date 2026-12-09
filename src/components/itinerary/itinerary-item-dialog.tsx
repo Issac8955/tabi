@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import dynamic from "next/dynamic";
-import { Compass, Eraser, Loader2, MapPin } from "lucide-react";
+import { AlertTriangle, Compass, Eraser, Loader2, MapPin, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import {
   createItineraryItemAction,
@@ -193,6 +193,11 @@ export function ItineraryItemDialog({
   const [form, setForm] = useState<ItemFormState>(() =>
     buildInitialState(defaultTripDayId, defaultIsPlanB, editingItem),
   );
+  const [currentVersion, setCurrentVersion] = useState<number | undefined>(
+    editingItem?.version,
+  );
+  const [conflictLatest, setConflictLatest] =
+    useState<ItineraryItemRecord | null>(null);
   const [showMapPicker, setShowMapPicker] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -200,7 +205,9 @@ export function ItineraryItemDialog({
   useEffect(() => {
     if (open) {
       setErrorMessage(null);
+      setConflictLatest(null);
       setShowMapPicker(false);
+      setCurrentVersion(editingItem?.version);
       setForm(buildInitialState(defaultTripDayId, defaultIsPlanB, editingItem));
     }
   }, [open, defaultTripDayId, defaultIsPlanB, editingItem]);
@@ -252,8 +259,7 @@ export function ItineraryItemDialog({
     }));
   }
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function submitForm(expectedVersionOverride?: number) {
     setErrorMessage(null);
 
     if ((trimmedLat.length > 0) !== (trimmedLng.length > 0)) {
@@ -352,6 +358,9 @@ export function ItineraryItemDialog({
       lng: trimmedLng.length > 0 ? Number(trimmedLng) : null,
       transitMeta: builtTransitMeta,
       notes: form.notes || null,
+      ...(editingItem
+        ? { expectedVersion: expectedVersionOverride ?? currentVersion }
+        : {}),
     };
 
     try {
@@ -360,11 +369,25 @@ export function ItineraryItemDialog({
         : await createItineraryItemAction(tripId, payload);
 
       if (!result.ok) {
+        if (
+          result.code === "CONFLICT" &&
+          result.details &&
+          typeof result.details === "object" &&
+          "latest" in result.details
+        ) {
+          const latest = (result.details as { latest: ItineraryItemRecord })
+            .latest;
+          setConflictLatest(latest);
+          setErrorMessage(result.message);
+          toast.error(result.message);
+          return;
+        }
         setErrorMessage(result.message);
         toast.error(result.message);
         return;
       }
 
+      setConflictLatest(null);
       toast.success(isEdit ? "已更新行程項目" : "已新增行程項目");
       onOpenChange(false);
       onSaved();
@@ -375,6 +398,26 @@ export function ItineraryItemDialog({
     } finally {
       setIsSubmitting(false);
     }
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await submitForm();
+  }
+
+  function handleLoadLatestVersion() {
+    if (!conflictLatest) return;
+    setForm(
+      buildInitialState(
+        conflictLatest.tripDayId,
+        Boolean(conflictLatest.isPlanB),
+        conflictLatest,
+      ),
+    );
+    setCurrentVersion(conflictLatest.version);
+    setConflictLatest(null);
+    setErrorMessage(null);
+    toast.success("已載入旅伴最新儲存的行程項目內容");
   }
 
   return (
@@ -388,7 +431,57 @@ export function ItineraryItemDialog({
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {errorMessage ? (
+          {conflictLatest ? (
+            <div
+              role="alert"
+              data-testid="item-conflict-banner"
+              style={{
+                borderColor: "color-mix(in srgb, var(--stamp-attraction) 45%, transparent)",
+                backgroundColor: "color-mix(in srgb, var(--stamp-attraction) 10%, transparent)",
+              }}
+              className="space-y-2.5 rounded-sm border p-3.5 text-xs"
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[color:var(--stamp-attraction)]"
+                  aria-hidden="true"
+                />
+                <div className="space-y-1">
+                  <p className="font-semibold text-foreground">
+                    另一位旅伴剛更新了此項目（最新版：{conflictLatest.title}
+                    {conflictLatest.startTime ? ` · ${conflictLatest.startTime}` : ""}）
+                  </p>
+                  <p className="text-muted-foreground">
+                    你尚未儲存的草稿內容已完整保留，請選擇檢視最新版或仍以你的修改覆蓋：
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={isSubmitting}
+                  onClick={handleLoadLatestVersion}
+                  className="h-8 bg-surface text-xs"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>檢視並載入最新版</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={isSubmitting}
+                  onClick={() => void submitForm(conflictLatest.version)}
+                  className="h-8 text-xs"
+                >
+                  <span>仍以我的修改覆蓋</span>
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {errorMessage && !conflictLatest ? (
             <div
               role="alert"
               className="rounded-sm border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive"

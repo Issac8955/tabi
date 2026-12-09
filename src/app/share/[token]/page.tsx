@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { ArrowLeft, Globe, MapPin, Ticket } from "lucide-react";
 import { PlanBDrawer } from "@/components/itinerary/plan-b-drawer";
@@ -7,17 +8,25 @@ import {
   type SpanBannerDisplayItem,
 } from "@/components/itinerary/span-banner-strip";
 import { PublicShareCloneBar } from "@/components/share/public-share-clone-bar";
+import { PublicShareCompanionView } from "@/components/share/public-share-companion-view";
 import { PublicShareEmergencyTickets } from "@/components/share/public-share-emergency-tickets";
 import { PublicShareItemCard } from "@/components/share/public-share-item-card";
 import { PublicShareViewContainer } from "@/components/share/public-share-map-panel";
+import { PublicSharePasswordGate } from "@/components/share/public-share-password-gate";
 import { ThemeSwitcher } from "@/components/theme/theme-switcher";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import type { ShareViewMode } from "@/db/schema";
 import { getServerSession } from "@/lib/auth-session";
 import { computeSpanBannersByDayNumber } from "@/lib/itinerary-ops";
+import { SHARE_UNLOCK_COOKIE_NAME } from "@/lib/share-auth";
+import { cn } from "@/lib/utils";
 import { buildDefaultCloneTitle } from "@/lib/validations/share";
 import { AppError } from "@/services/errors";
-import { getPublicSharedTripByToken } from "@/services/public-share";
+import {
+  getPublicSharedTripByToken,
+  getPublicShareGateInfo,
+} from "@/services/public-share";
 
 export const dynamic = "force-dynamic";
 
@@ -31,61 +40,133 @@ export const metadata: Metadata = {
 
 interface PublicSharePageProps {
   params: Promise<{ token: string }>;
+  searchParams: Promise<{ mode?: string }>;
 }
 
-export default async function PublicSharePage({ params }: PublicSharePageProps) {
-  const { token } = await params;
+function renderShareErrorCard(params: {
+  statusLabel: string;
+  heading: string;
+  description: string;
+}) {
+  return (
+    <main className="tabi-page-enter mx-auto flex min-h-screen w-full max-w-xl flex-col justify-center px-4 py-10">
+      <div className="mb-3 flex justify-end">
+        <ThemeSwitcher compact />
+      </div>
+      <Card className="overflow-hidden border-border bg-card">
+        <div className="flex items-center justify-between border-b border-border bg-secondary/50 px-5 py-3">
+          <div className="flex items-center gap-2">
+            <Ticket className="h-4 w-4 text-foreground" aria-hidden="true" />
+            <span className="font-mono text-xs font-semibold tracking-widest uppercase">
+              TABI · PUBLIC TEMPLATE
+            </span>
+          </div>
+          <span className="font-mono text-xs text-muted-foreground">
+            {params.statusLabel}
+          </span>
+        </div>
 
-  let sharedData = null;
+        <div className="space-y-4 bg-surface p-6">
+          <h1 className="text-xl font-bold text-foreground">{params.heading}</h1>
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            {params.description}
+          </p>
+          <Button asChild variant="outline" size="sm" className="bg-card">
+            <Link href="/">
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>返回 Tabi 首頁</span>
+            </Link>
+          </Button>
+        </div>
+      </Card>
+    </main>
+  );
+}
+
+export default async function PublicSharePage({
+  params,
+  searchParams,
+}: PublicSharePageProps) {
+  const { token } = await params;
+  const { mode } = await searchParams;
+  const requestedViewMode: ShareViewMode | undefined =
+    mode === "standard" || mode === "companion" ? mode : undefined;
+
+  const cookieStore = await cookies();
+  const unlockCookieValue =
+    cookieStore.get(SHARE_UNLOCK_COOKIE_NAME)?.value ?? null;
+
+  let gateInfo = null;
+  let gateStatus: "ok" | "not_found" | "gone" = "ok";
+
   try {
-    sharedData = await getPublicSharedTripByToken(token);
+    gateInfo = await getPublicShareGateInfo(token, unlockCookieValue);
   } catch (error) {
-    if (!(error instanceof AppError && error.code === "NOT_FOUND")) {
+    if (error instanceof AppError && error.code === "NOT_FOUND") {
+      gateStatus = "not_found";
+    } else if (error instanceof AppError && error.code === "GONE") {
+      gateStatus = "gone";
+    } else {
       throw error;
     }
   }
 
-  if (!sharedData) {
-    return (
-      <main className="tabi-page-enter mx-auto flex min-h-screen w-full max-w-xl flex-col justify-center px-4 py-10">
-        <div className="mb-3 flex justify-end">
-          <ThemeSwitcher compact />
-        </div>
-        <Card className="overflow-hidden border-border bg-card">
-          <div className="flex items-center justify-between border-b border-border bg-secondary/50 px-5 py-3">
-            <div className="flex items-center gap-2">
-              <Ticket className="h-4 w-4 text-foreground" aria-hidden="true" />
-              <span className="font-mono text-xs font-semibold tracking-widest uppercase">
-                TABI · PUBLIC TEMPLATE
-              </span>
-            </div>
-            <span className="font-mono text-xs text-muted-foreground">
-              UNAVAILABLE
-            </span>
-          </div>
+  if (gateStatus === "not_found" || !gateInfo) {
+    return renderShareErrorCard({
+      statusLabel: "UNAVAILABLE",
+      heading: "此公開行程連結無效或已停用",
+      description:
+        "連結可能已被旅程擁有者停用、重置為新網址，或連結字串不完整。",
+    });
+  }
 
-          <div className="space-y-4 bg-surface p-6">
-            <h1 className="text-xl font-bold text-foreground">
-              此公開行程連結無效或已停用
-            </h1>
-            <p className="text-sm leading-relaxed text-muted-foreground">
-              連結可能已被旅程擁有者停用、重置為新網址，或連結字串不完整。
-            </p>
-            <Button asChild variant="outline" size="sm" className="bg-card">
-              <Link href="/">
-                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>返回 Tabi 首頁</span>
-              </Link>
-            </Button>
-          </div>
-        </Card>
-      </main>
-    );
+  if (gateStatus === "gone") {
+    return renderShareErrorCard({
+      statusLabel: "EXPIRED",
+      heading: "此分享連結已過期",
+      description:
+        "旅程擁有者設定的公開存取期限已屆滿；如需繼續瀏覽，請聯繫擁有者延長期限或產生新連結。",
+    });
+  }
+
+  if (gateInfo.requiresPassword && !gateInfo.isUnlocked) {
+    return <PublicSharePasswordGate rawToken={token} />;
+  }
+
+  let sharedData = null;
+  try {
+    sharedData = await getPublicSharedTripByToken(token, {
+      unlockCookieValue,
+      viewMode: requestedViewMode,
+    });
+  } catch (error) {
+    if (error instanceof AppError && error.code === "NOT_FOUND") {
+      return renderShareErrorCard({
+        statusLabel: "UNAVAILABLE",
+        heading: "此公開行程連結無效或已停用",
+        description:
+          "連結可能已被旅程擁有者停用、重置為新網址，或連結字串不完整。",
+      });
+    }
+    if (error instanceof AppError && error.code === "GONE") {
+      return renderShareErrorCard({
+        statusLabel: "EXPIRED",
+        heading: "此分享連結已過期",
+        description:
+          "旅程擁有者設定的公開存取期限已屆滿；如需繼續瀏覽，請聯繫擁有者延長期限或產生新連結。",
+      });
+    }
+    if (error instanceof AppError && error.code === "UNAUTHORIZED") {
+      return <PublicSharePasswordGate rawToken={token} />;
+    }
+    throw error;
   }
 
   const session = await getServerSession();
   const isSignedIn = Boolean(session);
-  const { trip, days, items, pins, sharedTickets, cloneCount } = sharedData;
+  const { trip, days, items, pins, sharedTickets, cloneCount, shareConfig } =
+    sharedData;
+  const isCompanionMode = shareConfig.effectiveViewMode === "companion";
 
   const itemsByDayNumber = new Map<number, typeof items>();
   const planBByDayNumber = new Map<number, typeof items>();
@@ -122,6 +203,35 @@ export default async function PublicSharePage({ params }: PublicSharePageProps) 
         </Button>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="切換閱讀模式"
+            className="inline-flex items-center rounded-sm border border-border bg-card p-0.5 text-xs"
+          >
+            <Link
+              href={`/share/${encodeURIComponent(token)}?mode=companion`}
+              className={cn(
+                "rounded-sm px-2 py-1 font-medium transition-colors",
+                isCompanionMode
+                  ? "bg-foreground text-background"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              同行者大字版
+            </Link>
+            <Link
+              href={`/share/${encodeURIComponent(token)}?mode=standard`}
+              className={cn(
+                "rounded-sm px-2 py-1 font-medium transition-colors",
+                !isCompanionMode
+                  ? "bg-foreground text-background"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              標準版
+            </Link>
+          </div>
+
           <ThemeSwitcher compact />
           <span className="inline-flex items-center gap-1.5 rounded-sm border border-border bg-surface px-2.5 py-1 font-mono text-xs text-muted-foreground">
             <Globe className="h-3.5 w-3.5" aria-hidden="true" />
@@ -181,111 +291,117 @@ export default async function PublicSharePage({ params }: PublicSharePageProps) 
         </div>
       </Card>
 
-      {/* One-Click Clone Bar */}
-      <PublicShareCloneBar
-        rawToken={token}
-        defaultCloneTitle={buildDefaultCloneTitle(trip.title)}
-        dayCount={trip.dayCount}
-        isSignedIn={isSignedIn}
-      />
+      {isCompanionMode ? (
+        <PublicShareCompanionView data={sharedData} />
+      ) : (
+        <>
+          {/* One-Click Clone Bar */}
+          <PublicShareCloneBar
+            rawToken={token}
+            defaultCloneTitle={buildDefaultCloneTitle(trip.title)}
+            dayCount={trip.dayCount}
+            isSignedIn={isSignedIn}
+          />
 
-      {/* Read-Only Shared Emergency Info, Quick Links & Shared Team Tickets */}
-      <PublicShareEmergencyTickets
-        destination={trip.destination}
-        emergencyInfo={trip.emergencyInfo}
-        quickLinks={trip.quickLinks}
-        sharedTickets={sharedTickets}
-      />
+          {/* Read-Only Shared Emergency Info, Quick Links & Shared Team Tickets */}
+          <PublicShareEmergencyTickets
+            destination={trip.destination}
+            emergencyInfo={trip.emergencyInfo}
+            quickLinks={trip.quickLinks}
+            sharedTickets={sharedTickets}
+          />
 
-      {/* Day Jump Bar */}
-      {days.length > 1 ? (
-        <nav aria-label="快速跳轉天數" className="flex flex-wrap gap-1.5">
-          {days.map((day) => (
-            <a
-              key={day.dayNumber}
-              href={`#share-day-${day.dayNumber}`}
-              className="rounded-sm border border-border bg-surface px-2.5 py-1 font-mono text-xs text-muted-foreground tabular-nums hover:border-foreground hover:text-foreground"
-            >
-              DAY {String(day.dayNumber).padStart(2, "0")}
-            </a>
-          ))}
-        </nav>
-      ) : null}
-
-      {/* Day-by-Day Read-Only Schedule & Multi-Day Map */}
-      <PublicShareViewContainer
-        trip={trip}
-        days={days}
-        items={items}
-        pins={pins}
-        listContent={
-          <div className="space-y-5">
-            {days.map((day) => {
-              const dayItems = itemsByDayNumber.get(day.dayNumber) ?? [];
-              const dayPlanBItems = planBByDayNumber.get(day.dayNumber) ?? [];
-              const rawSpanBanners =
-                spanBannersByDayNumber.get(day.dayNumber) ?? [];
-              const daySpanBanners = rawSpanBanners.map((entry) => ({
-                ...entry,
-                item: entry.item as typeof entry.item & SpanBannerDisplayItem,
-              }));
-
-              return (
-                <section
+          {/* Day Jump Bar */}
+          {days.length > 1 ? (
+            <nav aria-label="快速跳轉天數" className="flex flex-wrap gap-1.5">
+              {days.map((day) => (
+                <a
                   key={day.dayNumber}
-                  id={`share-day-${day.dayNumber}`}
-                  className="space-y-2.5"
+                  href={`#share-day-${day.dayNumber}`}
+                  className="rounded-sm border border-border bg-surface px-2.5 py-1 font-mono text-xs text-muted-foreground tabular-nums hover:border-foreground hover:text-foreground"
                 >
-                  <Card className="overflow-hidden border-border bg-card">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/45 px-4 py-2.5">
-                      <span className="font-mono text-xs font-semibold tracking-wider text-foreground tabular-nums">
-                        DAY {String(day.dayNumber).padStart(2, "0")}
-                      </span>
-                      <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                        {dayItems.length} 個行程
-                      </span>
-                    </div>
+                  DAY {String(day.dayNumber).padStart(2, "0")}
+                </a>
+              ))}
+            </nav>
+          ) : null}
 
-                    {day.title ? (
-                      <div className="bg-surface px-4 py-2.5 text-sm font-medium text-foreground">
-                        {day.title}
-                      </div>
-                    ) : null}
-                  </Card>
+          {/* Day-by-Day Read-Only Schedule & Multi-Day Map */}
+          <PublicShareViewContainer
+            trip={trip}
+            days={days}
+            items={items}
+            pins={pins}
+            listContent={
+              <div className="space-y-5">
+                {days.map((day) => {
+                  const dayItems = itemsByDayNumber.get(day.dayNumber) ?? [];
+                  const dayPlanBItems = planBByDayNumber.get(day.dayNumber) ?? [];
+                  const rawSpanBanners =
+                    spanBannersByDayNumber.get(day.dayNumber) ?? [];
+                  const daySpanBanners = rawSpanBanners.map((entry) => ({
+                    ...entry,
+                    item: entry.item as typeof entry.item & SpanBannerDisplayItem,
+                  }));
 
-                  <SpanBannerStrip
-                    banners={daySpanBanners}
-                    destination={trip.destination}
-                  />
+                  return (
+                    <section
+                      key={day.dayNumber}
+                      id={`share-day-${day.dayNumber}`}
+                      className="space-y-2.5"
+                    >
+                      <Card className="overflow-hidden border-border bg-card">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/45 px-4 py-2.5">
+                          <span className="font-mono text-xs font-semibold tracking-wider text-foreground tabular-nums">
+                            DAY {String(day.dayNumber).padStart(2, "0")}
+                          </span>
+                          <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                            {dayItems.length} 個行程
+                          </span>
+                        </div>
 
-                  {dayItems.length === 0 ? (
-                    <div className="rounded-md border border-dashed border-border bg-card/70 px-4 py-5 text-center text-xs text-muted-foreground">
-                      此日尚未公開已排程項目。
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {dayItems.map((item, idx) => (
-                        <PublicShareItemCard
-                          key={`${day.dayNumber}-${item.sortOrder}-${idx}`}
-                          item={item}
-                          destination={trip.destination}
-                        />
-                      ))}
-                    </div>
-                  )}
+                        {day.title ? (
+                          <div className="bg-surface px-4 py-2.5 text-sm font-medium text-foreground">
+                            {day.title}
+                          </div>
+                        ) : null}
+                      </Card>
 
-                  <PlanBDrawer
-                    dayNumber={day.dayNumber}
-                    destination={trip.destination}
-                    planBItems={dayPlanBItems}
-                    defaultOpen={false}
-                  />
-                </section>
-              );
-            })}
-          </div>
-        }
-      />
+                      <SpanBannerStrip
+                        banners={daySpanBanners}
+                        destination={trip.destination}
+                      />
+
+                      {dayItems.length === 0 ? (
+                        <div className="rounded-md border border-dashed border-border bg-card/70 px-4 py-5 text-center text-xs text-muted-foreground">
+                          此日尚未公開已排程項目。
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {dayItems.map((item, idx) => (
+                            <PublicShareItemCard
+                              key={`${day.dayNumber}-${item.sortOrder}-${idx}`}
+                              item={item}
+                              destination={trip.destination}
+                            />
+                          ))}
+                        </div>
+                      )}
+
+                      <PlanBDrawer
+                        dayNumber={day.dayNumber}
+                        destination={trip.destination}
+                        planBItems={dayPlanBItems}
+                        defaultOpen={false}
+                      />
+                    </section>
+                  );
+                })}
+              </div>
+            }
+          />
+        </>
+      )}
     </main>
   );
 }

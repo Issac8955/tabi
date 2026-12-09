@@ -105,6 +105,7 @@ export interface WeatherServiceDeps {
   cache?: WeatherCacheStore;
   now?: Date;
   timeoutMs?: number;
+  forceRefresh?: boolean;
 }
 
 interface OpenMeteoRawResponse {
@@ -153,7 +154,10 @@ export async function fetchOpenMeteoRange(
     endDate: string;
     timezone: string;
   },
-  deps?: Pick<WeatherServiceDeps, "fetchFn" | "cache" | "timeoutMs">,
+  deps?: Pick<
+    WeatherServiceDeps,
+    "fetchFn" | "cache" | "timeoutMs" | "forceRefresh"
+  >,
 ): Promise<OpenMeteoRangeData | null> {
   const cache = deps?.cache ?? getDefaultWeatherCache();
   const roundedLat = roundCoord10km(params.lat);
@@ -167,7 +171,7 @@ export async function fetchOpenMeteoRange(
     timezone: params.timezone,
   });
 
-  const cached = cache.get(cacheKey);
+  const cached = deps?.forceRefresh ? null : cache.get(cacheKey);
   if (cached) {
     return cached;
   }

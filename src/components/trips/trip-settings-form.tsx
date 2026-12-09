@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Loader2, Save } from "lucide-react";
+import { AlertTriangle, Loader2, RefreshCw, Save } from "lucide-react";
 import { toast } from "sonner";
 import { updateTripAction } from "@/actions/trips";
 import {
@@ -13,24 +13,46 @@ import {
 } from "@/components/trips/trip-form-fields";
 import { Button } from "@/components/ui/button";
 import { calculateTripDayCount } from "@/lib/date";
+import type { TripRecord } from "@/services/trips";
 
 interface TripSettingsFormProps {
   tripId: string;
+  initialVersion?: number;
   initialValues: TripFormValues;
   canEdit: boolean;
   scheduledCountByDayNumber: Record<number, number>;
 }
 
+function mapTripToFormValues(trip: TripRecord): TripFormValues {
+  return {
+    title: trip.title,
+    destination: trip.destination,
+    startDate: trip.startDate,
+    endDate: trip.endDate,
+    timezone: trip.timezone,
+    baseCurrency: trip.baseCurrency,
+    centerLat: trip.centerLat !== null ? String(trip.centerLat) : "",
+    centerLng: trip.centerLng !== null ? String(trip.centerLng) : "",
+  };
+}
+
 export function TripSettingsForm({
   tripId,
+  initialVersion = 1,
   initialValues,
   canEdit,
   scheduledCountByDayNumber,
 }: TripSettingsFormProps) {
   const router = useRouter();
   const [values, setValues] = useState<TripFormValues>(initialValues);
+  const [currentVersion, setCurrentVersion] = useState(initialVersion);
+  const [conflictLatest, setConflictLatest] = useState<TripRecord | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCurrentVersion(initialVersion);
+  }, [initialVersion]);
 
   const initialDayCount = calculateTripDayCount(
     initialValues.startDate,
@@ -48,8 +70,7 @@ export function TripSettingsForm({
       )
     : 0;
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function submitUpdate(expectedVersionOverride?: number) {
     if (!canEdit) {
       return;
     }
@@ -75,12 +96,28 @@ export function TripSettingsForm({
         baseCurrency: values.baseCurrency,
         centerLat: centerCheck.centerLat,
         centerLng: centerCheck.centerLng,
+        expectedTripVersion: expectedVersionOverride ?? currentVersion,
       });
       if (!result.ok) {
+        if (
+          result.code === "CONFLICT" &&
+          result.details &&
+          typeof result.details === "object" &&
+          "latest" in result.details
+        ) {
+          const latest = (result.details as { latest: TripRecord }).latest;
+          setConflictLatest(latest);
+          setErrorMessage(result.message);
+          toast.error(result.message);
+          return;
+        }
         setErrorMessage(result.message);
         toast.error(result.message);
         return;
       }
+
+      setConflictLatest(null);
+      setCurrentVersion(result.data.trip.version);
 
       if (result.data.movedToWishlistCount > 0) {
         toast.success(
@@ -100,6 +137,20 @@ export function TripSettingsForm({
     }
   }
 
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await submitUpdate();
+  }
+
+  function handleLoadLatest() {
+    if (!conflictLatest) return;
+    setValues(mapTripToFormValues(conflictLatest));
+    setCurrentVersion(conflictLatest.version);
+    setConflictLatest(null);
+    setErrorMessage(null);
+    toast.success("已載入旅伴最新儲存的旅程設定");
+  }
+
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       {!canEdit ? (
@@ -108,7 +159,56 @@ export function TripSettingsForm({
         </div>
       ) : null}
 
-      {errorMessage ? (
+      {conflictLatest ? (
+        <div
+          role="alert"
+          data-testid="trip-conflict-banner"
+          style={{
+            borderColor: "color-mix(in srgb, var(--stamp-attraction) 45%, transparent)",
+            backgroundColor: "color-mix(in srgb, var(--stamp-attraction) 10%, transparent)",
+          }}
+          className="space-y-2.5 rounded-sm border p-3.5 text-xs"
+        >
+          <div className="flex items-start gap-2">
+            <AlertTriangle
+              className="mt-0.5 h-4 w-4 shrink-0 text-[color:var(--stamp-attraction)]"
+              aria-hidden="true"
+            />
+            <div className="space-y-1">
+              <p className="font-semibold text-foreground">
+                另一位旅伴剛更新了旅程設定（最新版：{conflictLatest.title}，{conflictLatest.startDate}～{conflictLatest.endDate}）
+              </p>
+              <p className="text-muted-foreground">
+                你目前未儲存的修改已保留在表單中，請選擇要載入最新版或以你的修改覆蓋：
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={isSubmitting}
+              onClick={handleLoadLatest}
+              className="h-8 bg-surface text-xs"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>檢視並載入最新版</span>
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={isSubmitting}
+              onClick={() => void submitUpdate(conflictLatest.version)}
+              className="h-8 text-xs"
+            >
+              <span>仍以我的修改覆蓋</span>
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {errorMessage && !conflictLatest ? (
         <div
           role="alert"
           className="rounded-sm border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive"

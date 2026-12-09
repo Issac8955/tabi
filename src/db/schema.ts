@@ -153,6 +153,22 @@ export type ShoppingScope = (typeof SHOPPING_SCOPES)[number];
 export const SHOPPING_STATUSES = ["planned", "purchased", "skipped"] as const;
 export type ShoppingStatus = (typeof SHOPPING_STATUSES)[number];
 
+export const SHARE_VIEW_MODES = ["standard", "companion"] as const;
+export type ShareViewMode = (typeof SHARE_VIEW_MODES)[number];
+
+export const ACTIVITY_ENTITY_TYPES = [
+  "trip",
+  "item",
+  "ticket",
+  "expense",
+  "settlement",
+  "packing",
+  "shopping",
+  "member",
+  "share",
+] as const;
+export type ActivityEntityType = (typeof ACTIVITY_ENTITY_TYPES)[number];
+
 // ---------------------------------------------------------------------------
 // Better Auth Tables
 // ---------------------------------------------------------------------------
@@ -270,6 +286,7 @@ export const trips = pgTable(
     quickLinks: jsonb("quick_links").$type<QuickLinkItem[] | null>(),
     lockedFxRates: jsonb("locked_fx_rates").$type<LockedFxRates | null>(),
     budgetLimitMinor: bigint("budget_limit_minor", { mode: "number" }),
+    version: integer("version").default(1).notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -294,6 +311,7 @@ export const trips = pgTable(
       "trips_budget_limit_non_negative",
       sql`(${table.budgetLimitMinor} IS NULL OR ${table.budgetLimitMinor} >= 0)`,
     ),
+    check("trips_version_positive_check", sql`${table.version} >= 1`),
   ],
 );
 
@@ -379,6 +397,7 @@ export const itineraryItems = pgTable(
     transitMeta: jsonb("transit_meta").$type<TransitMeta | null>(),
     sortOrder: integer("sort_order").default(0).notNull(),
     notes: text("notes"),
+    version: integer("version").default(1).notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -415,6 +434,10 @@ export const itineraryItems = pgTable(
     check(
       "itinerary_items_plan_b_consistency",
       sql`NOT (${table.isPlanB} = true AND (${table.tripDayId} IS NULL OR ${table.spanEndDayId} IS NOT NULL))`,
+    ),
+    check(
+      "itinerary_items_version_positive_check",
+      sql`${table.version} >= 1`,
     ),
   ],
 );
@@ -770,6 +793,13 @@ export const tripPublicShares = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull().unique(),
+    passwordHash: text("password_hash"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    defaultViewMode: text("default_view_mode")
+      .$type<ShareViewMode>()
+      .default("standard")
+      .notNull(),
+    showSharedTickets: boolean("show_shared_tickets").default(false).notNull(),
     revokedAt: timestamp("revoked_at"),
     cloneCount: integer("clone_count").default(0).notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -786,6 +816,10 @@ export const tripPublicShares = pgTable(
     check(
       "trip_public_shares_clone_count_non_negative",
       sql`${table.cloneCount} >= 0`,
+    ),
+    check(
+      "trip_public_shares_default_view_mode_check",
+      sql`${table.defaultViewMode} IN ('standard', 'companion')`,
     ),
   ],
 );
@@ -954,5 +988,48 @@ export const shoppingItems = pgTable(
       sql`(${table.actualMinor} IS NULL OR ${table.actualMinor} >= 0)`,
     ),
     check("shopping_items_quantity_check", sql`${table.quantity} >= 1`),
+  ],
+);
+
+export const tripActivityLogs = pgTable(
+  "trip_activity_logs",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    tripId: text("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    actorUserId: text("actor_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    actionType: text("action_type").notNull(),
+    entityType: text("entity_type").$type<ActivityEntityType>().notNull(),
+    entitySummary: text("entity_summary").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index("trip_activity_logs_trip_created_idx").on(
+      table.tripId,
+      table.createdAt.desc(),
+    ),
+    check(
+      "trip_activity_logs_entity_type_check",
+      sql`${table.entityType} IN ('trip', 'item', 'ticket', 'expense', 'settlement', 'packing', 'shopping', 'member', 'share')`,
+    ),
+  ],
+);
+
+export const rateLimitEntries = pgTable(
+  "rate_limit_entries",
+  {
+    key: text("key").primaryKey(),
+    count: integer("count").default(1).notNull(),
+    windowResetAt: timestamp("window_reset_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    index("rate_limit_entries_window_reset_idx").on(table.windowResetAt),
   ],
 );

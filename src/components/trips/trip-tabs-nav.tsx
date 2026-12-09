@@ -8,6 +8,7 @@ import {
   BookOpen,
   Compass,
   Download,
+  History,
   Luggage,
   Printer,
   Receipt,
@@ -17,6 +18,7 @@ import {
   Ticket,
 } from "lucide-react";
 import { ThemeSwitcher } from "@/components/theme/theme-switcher";
+import { ActivityLogDrawer } from "@/components/trips/activity-log-drawer";
 import {
   EmergencyCardDialog,
   type EmergencyModalTab,
@@ -77,6 +79,7 @@ export function TripTabsNav({
   const [emergencyOpen, setEmergencyOpen] = useState(false);
   const [emergencyInitialTab, setEmergencyInitialTab] =
     useState<EmergencyModalTab>("emergency");
+  const [activityLogOpen, setActivityLogOpen] = useState(false);
 
   const [indicator, setIndicator] = useState<IndicatorState>({
     left: 0,
@@ -271,6 +274,17 @@ export function TripTabsNav({
                 <span>緊急小卡</span>
               </Button>
 
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setActivityLogOpen(true)}
+                className="h-7 gap-1 bg-surface px-2 text-xs sm:px-2.5"
+              >
+                <History className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>近期異動</span>
+              </Button>
+
               <ThemeSwitcher compact />
 
               <Button
@@ -361,6 +375,12 @@ export function TripTabsNav({
         isOnline={isOnline}
         emergencyInfo={emergencyInfo}
         quickLinks={quickLinks}
+      />
+
+      <ActivityLogDrawer
+        tripId={tripId}
+        open={activityLogOpen}
+        onOpenChange={setActivityLogOpen}
       />
     </>
   );

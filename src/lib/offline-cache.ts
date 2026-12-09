@@ -144,6 +144,12 @@ export function sanitizeTripRecord(raw: TripRecord): TripRecord {
       raw.budgetLimitMinor >= 0
         ? raw.budgetLimitMinor
         : null,
+    version:
+      typeof raw.version === "number" &&
+      Number.isInteger(raw.version) &&
+      raw.version >= 1
+        ? raw.version
+        : 1,
     createdAt: toValidDate(raw.createdAt),
     updatedAt: toValidDate(raw.updatedAt),
   };
@@ -199,6 +205,12 @@ export function sanitizeItineraryItemRecord(
     transitMeta: sanitizeTransitMeta(raw.transitMeta),
     sortOrder: Number(raw.sortOrder),
     notes: raw.notes ?? null,
+    version:
+      typeof raw.version === "number" &&
+      Number.isInteger(raw.version) &&
+      raw.version >= 1
+        ? raw.version
+        : 1,
     createdAt: toValidDate(raw.createdAt),
     updatedAt: toValidDate(raw.updatedAt),
   };

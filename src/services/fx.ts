@@ -74,6 +74,7 @@ export interface FxServiceDeps {
   fetchFn?: typeof fetch;
   cache?: FxCacheStore;
   timeoutMs?: number;
+  forceRefresh?: boolean;
 }
 
 interface FrankfurterRawResponse {
@@ -98,7 +99,7 @@ export async function fetchFrankfurterRates(
 
   const cache = deps?.cache ?? getDefaultFxCache();
   const cacheKey = `fx:${normalizedBase}`;
-  const cached = cache.get(cacheKey);
+  const cached = deps?.forceRefresh ? null : cache.get(cacheKey);
   if (cached) {
     return cached;
   }

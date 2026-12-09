@@ -1,18 +1,23 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { cookies } from "next/headers";
 import { ZodError } from "zod";
 import type { ActionResult } from "@/lib/action-result";
 import { getServerSession } from "@/lib/auth-session";
+import { SHARE_UNLOCK_COOKIE_NAME } from "@/lib/share-auth";
 import {
   cloneSharedTripSchema,
+  updatePublicShareSettingsSchema,
   type CloneSharedTripInput,
+  type UpdatePublicShareSettingsInput,
 } from "@/lib/validations/share";
 import { AppError } from "@/services/errors";
 import {
   clonePublicSharedTrip,
   createOrRotateTripPublicShare,
   revokeTripPublicShare,
+  updateTripPublicShareSettings,
   type TripPublicShareSummary,
 } from "@/services/public-share";
 import type { TripRecord } from "@/services/trips";
@@ -23,6 +28,7 @@ function toActionError<T>(error: unknown): ActionResult<T> {
       ok: false,
       code: error.code,
       message: error.message,
+      ...(error.details !== undefined ? { details: error.details } : {}),
     };
   }
 
@@ -68,6 +74,35 @@ export async function createOrRotatePublicShareAction(
   }
 }
 
+export async function updatePublicShareSettingsAction(
+  tripId: string,
+  rawInput: UpdatePublicShareSettingsInput,
+): Promise<ActionResult<{ share: TripPublicShareSummary }>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再更新公開分享設定",
+      };
+    }
+
+    const input = updatePublicShareSettingsSchema.parse(rawInput);
+    const result = await updateTripPublicShareSettings(session.user.id, tripId, {
+      ...input,
+      expiresAt:
+        input.expiresAt instanceof Date
+          ? input.expiresAt.toISOString()
+          : input.expiresAt,
+    });
+    revalidatePath(`/trips/${tripId}/settings`);
+    return { ok: true, data: result };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
 export async function revokePublicShareAction(
   tripId: string,
 ): Promise<ActionResult<{ revoked: boolean }>> {
@@ -104,10 +139,13 @@ export async function clonePublicSharedTripAction(
     }
 
     const input = cloneSharedTripSchema.parse(rawInput);
+    const unlockCookieValue =
+      (await cookies()).get(SHARE_UNLOCK_COOKIE_NAME)?.value ?? null;
     const result = await clonePublicSharedTrip(
       session.user.id,
       rawToken,
       input,
+      { unlockCookieValue },
     );
     revalidatePath("/trips");
     revalidatePath(`/share/${rawToken}`);

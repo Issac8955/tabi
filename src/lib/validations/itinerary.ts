@@ -241,20 +241,33 @@ export const createItineraryItemSchema = itineraryItemBaseSchema.superRefine(
   validateItineraryItemRules,
 );
 
-export const updateItineraryItemSchema = itineraryItemBaseSchema.superRefine(
-  validateItineraryItemRules,
-);
+export const updateItineraryItemSchema = itineraryItemBaseSchema
+  .extend({
+    expectedVersion: z
+      .number({ message: "版本號須為正整數" })
+      .int("版本號須為正整數")
+      .min(1, "版本號須為正整數")
+      .optional(),
+  })
+  .superRefine(validateItineraryItemRules);
 
 export const updateTripDaySchema = z.object({
   title: nullableTrimmedString(100, "當日主題不可超過 100 個字元"),
   notes: nullableTrimmedString(1000, "當日備註不可超過 1000 個字元"),
 });
 
+const optionalExpectedTripVersion = z
+  .number({ message: "旅程版本號須為正整數" })
+  .int("旅程版本號須為正整數")
+  .min(1, "旅程版本號須為正整數")
+  .optional();
+
 export const reorderItineraryItemSchema = z.object({
   itemId: z.string().trim().min(1, "缺少項目識別碼"),
   direction: z.enum(["up", "down"], {
     message: "排序方向須為 up 或 down",
   }),
+  expectedTripVersion: optionalExpectedTripVersion,
 });
 
 export const moveItineraryItemSchema = z.object({
@@ -268,6 +281,7 @@ export const moveItineraryItemSchema = z.object({
     .number({ message: "目標索引須為整數" })
     .int("目標索引須為整數")
     .min(0, "目標索引不可為負數"),
+  expectedTripVersion: optionalExpectedTripVersion,
 });
 
 export const reorderOrMoveItineraryItemSchema = z.union([
@@ -279,6 +293,7 @@ export const swapTripDaysSchema = z
   .object({
     sourceDayId: z.string().trim().min(1, "請選擇來源天數"),
     targetDayId: z.string().trim().min(1, "請選擇目標天數"),
+    expectedTripVersion: optionalExpectedTripVersion,
   })
   .refine((data) => data.sourceDayId !== data.targetDayId, {
     path: ["targetDayId"],
@@ -289,6 +304,7 @@ export const copyTripDaySchema = z
   .object({
     sourceDayId: z.string().trim().min(1, "請選擇來源天數"),
     targetDayId: z.string().trim().min(1, "請選擇目標天數"),
+    expectedTripVersion: optionalExpectedTripVersion,
   })
   .refine((data) => data.sourceDayId !== data.targetDayId, {
     path: ["targetDayId"],
@@ -385,6 +401,9 @@ export const resolveMapUrlSchema = z.object({
 export type CreateItineraryItemInput = z.input<typeof createItineraryItemSchema>;
 export type UpdateItineraryItemInput = z.input<typeof updateItineraryItemSchema>;
 export type ParsedItineraryItemInput = z.output<typeof createItineraryItemSchema>;
+export type ParsedUpdateItineraryItemInput = z.output<
+  typeof updateItineraryItemSchema
+>;
 export type UpdateTripDayInput = z.input<typeof updateTripDaySchema>;
 export type ReorderItineraryItemInput = z.input<
   typeof reorderItineraryItemSchema

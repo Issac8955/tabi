@@ -47,6 +47,7 @@ function toActionError<T>(error: unknown): ActionResult<T> {
       ok: false,
       code: error.code,
       message: error.message,
+      ...(error.details !== undefined ? { details: error.details } : {}),
     };
   }
 

@@ -45,6 +45,7 @@ import {
   type UpdateExpenseInput,
   type UpsertExchangeRateInput,
 } from "@/lib/validations/expense";
+import { recordTripActivity } from "./activity-log";
 import { AppError } from "./errors";
 import {
   fetchFrankfurterRates,
@@ -1115,6 +1116,14 @@ export async function insertExpenseInTx(
   );
 
   await touchTripUpdatedAt(tx, tripId);
+  await recordTripActivity(tx, {
+    tripId,
+    actorUserId: userId,
+    actionType: "expense.created",
+    entityType: "expense",
+    entitySummary: `新增分帳支出「${created.title}」（${created.currency}）`,
+    isPrivate: created.isPersonal,
+  });
   return loadExpenseDetailById(tx, tripId, created.id, liveRatesToBase);
 }
 
@@ -1325,6 +1334,14 @@ export async function updateExpense(
     );
 
     await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "expense.updated",
+      entityType: "expense",
+      entitySummary: `更新分帳支出「${input.title}」（${input.currency}）`,
+      isPrivate: existing.isPersonal || input.isPersonal,
+    });
     return loadExpenseDetailById(
       tx,
       tripId,
@@ -1346,6 +1363,7 @@ export async function deleteExpense(
     const [existing] = await tx
       .select({
         id: tripExpenses.id,
+        title: tripExpenses.title,
         isPersonal: tripExpenses.isPersonal,
         createdByUserId: tripExpenses.createdByUserId,
       })
@@ -1365,6 +1383,14 @@ export async function deleteExpense(
       .where(and(eq(tripExpenses.id, expenseId), eq(tripExpenses.tripId, tripId)));
 
     await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "expense.deleted",
+      entityType: "expense",
+      entitySummary: `刪除分帳支出「${existing.title}」`,
+      isPrivate: existing.isPersonal,
+    });
     return { deletedId: existing.id };
   });
 }
@@ -1523,6 +1549,15 @@ export async function createSettlement(
     const nameMap = new Map(userRows.map((u) => [u.id, u.name]));
 
     await touchTripUpdatedAt(tx, tripId);
+    const fromName = nameMap.get(created.fromUserId) ?? "成員";
+    const toName = nameMap.get(created.toUserId) ?? "成員";
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "settlement.created",
+      entityType: "settlement",
+      entitySummary: `記錄還款銷帳：${fromName} → ${toName}（${created.currency}）`,
+    });
 
     return {
       ...created,
@@ -1546,13 +1581,23 @@ export async function deleteSettlement(
       .where(
         and(eq(settlements.id, settlementId), eq(settlements.tripId, tripId)),
       )
-      .returning({ id: settlements.id });
+      .returning({
+        id: settlements.id,
+        currency: settlements.currency,
+      });
 
     if (!deleted) {
       throw new AppError("NOT_FOUND", "找不到指定的銷帳紀錄");
     }
 
     await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "settlement.deleted",
+      entityType: "settlement",
+      entitySummary: `撤銷一筆 ${deleted.currency} 還款銷帳紀錄`,
+    });
     return { deletedId: deleted.id };
   });
 }

@@ -17,6 +17,7 @@ const baseTrip: TripRecord = {
   quickLinks: null,
   lockedFxRates: null,
   budgetLimitMinor: null,
+  version: 1,
   createdAt: new Date("2026-03-01T00:00:00Z"),
   updatedAt: new Date("2026-03-01T00:00:00Z"),
 };
@@ -75,6 +76,7 @@ function makeItem(
     transitMeta: null,
     sortOrder: 0,
     notes: null,
+    version: 1,
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,

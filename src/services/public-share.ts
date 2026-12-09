@@ -17,6 +17,7 @@ import {
   type TicketType,
   type TransitMeta,
   type TripPinCategory,
+  type ShareViewMode,
 } from "@/db/schema";
 import { BARCODE_FORMATS } from "@/lib/constants";
 import { addDaysToIsoDate, calculateTripDayCount } from "@/lib/date";
@@ -28,15 +29,24 @@ import {
 import { isValidLocalPhone } from "@/lib/itinerary-ops";
 import { isSafeHttpUrl } from "@/lib/maps";
 import {
+  hashSharePassword,
+  signShareUnlockCookie,
+  verifySharePassword,
+  verifyShareUnlockCookie,
+} from "@/lib/share-auth";
+import {
   buildDefaultCloneTitle,
   cloneSharedTripSchema,
+  updatePublicShareSettingsSchema,
   type CloneSharedTripInput,
+  type UpdatePublicShareSettingsInput,
 } from "@/lib/validations/share";
 import { sanitizeStructuredMeta } from "@/lib/validations/ticket";
 import {
   sanitizeEmergencyInfo,
   sanitizeQuickLinks,
 } from "@/lib/validations/trip";
+import { recordTripActivity } from "./activity-log";
 import { AppError } from "./errors";
 import { requireTripRole } from "./permissions";
 import type { TripRecord } from "./trips";
@@ -44,8 +54,27 @@ import type { TripRecord } from "./trips";
 export interface TripPublicShareSummary {
   id: string;
   cloneCount: number;
+  hasPassword: boolean;
+  expiresAt: Date | null;
+  defaultViewMode: ShareViewMode;
+  showSharedTickets: boolean;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export interface PublicShareGateInfo {
+  shareId: string;
+  requiresPassword: boolean;
+  isUnlocked: boolean;
+  defaultViewMode: ShareViewMode;
+  showSharedTickets: boolean;
+  expiresAt: string | null;
+}
+
+export interface PublicSharedTripOptions {
+  unlockCookieValue?: string | null;
+  viewMode?: ShareViewMode;
+  now?: Date;
 }
 
 export interface PublicSharedDay {
@@ -116,9 +145,59 @@ export interface PublicSharedTripData {
   pins: PublicSharedPin[];
   sharedTickets: PublicSharedTicket[];
   cloneCount: number;
+  shareConfig: {
+    defaultViewMode: ShareViewMode;
+    effectiveViewMode: ShareViewMode;
+    showSharedTickets: boolean;
+    expiresAt: string | null;
+    hasPassword: boolean;
+  };
 }
 
 type DbExecutor = Pick<Database, "select" | "insert" | "update" | "delete">;
+
+function toPublicShareSummary(row: {
+  id: string;
+  cloneCount: number;
+  passwordHash: string | null;
+  expiresAt: Date | null;
+  defaultViewMode: ShareViewMode;
+  showSharedTickets: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}): TripPublicShareSummary {
+  return {
+    id: row.id,
+    cloneCount: row.cloneCount,
+    hasPassword: Boolean(row.passwordHash),
+    expiresAt: row.expiresAt ?? null,
+    defaultViewMode: row.defaultViewMode,
+    showSharedTickets: row.showSharedTickets,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function assertShareNotExpired(
+  expiresAt: Date | null | undefined,
+  now: Date = new Date(),
+): void {
+  if (expiresAt && expiresAt.getTime() <= now.getTime()) {
+    throw new AppError("GONE", "此公開分享連結已過期");
+  }
+}
+
+function assertShareUnlocked(
+  share: { id: string; passwordHash: string | null },
+  unlockCookieValue: string | null | undefined,
+): void {
+  if (!share.passwordHash) {
+    return;
+  }
+  if (!verifyShareUnlockCookie(unlockCookieValue, share.id, share.passwordHash)) {
+    throw new AppError("UNAUTHORIZED", "此分享連結受密碼保護，請先輸入通行密碼");
+  }
+}
 
 async function touchTripUpdatedAt(
   tx: DbExecutor,
@@ -141,6 +220,10 @@ export async function getTripPublicShareStatus(
     .select({
       id: tripPublicShares.id,
       cloneCount: tripPublicShares.cloneCount,
+      passwordHash: tripPublicShares.passwordHash,
+      expiresAt: tripPublicShares.expiresAt,
+      defaultViewMode: tripPublicShares.defaultViewMode,
+      showSharedTickets: tripPublicShares.showSharedTickets,
       createdAt: tripPublicShares.createdAt,
       updatedAt: tripPublicShares.updatedAt,
     })
@@ -153,7 +236,7 @@ export async function getTripPublicShareStatus(
     )
     .limit(1);
 
-  return { activeShare: share ?? null };
+  return { activeShare: share ? toPublicShareSummary(share) : null };
 }
 
 export async function createOrRotateTripPublicShare(
@@ -192,6 +275,10 @@ export async function createOrRotateTripPublicShare(
       .returning({
         id: tripPublicShares.id,
         cloneCount: tripPublicShares.cloneCount,
+        passwordHash: tripPublicShares.passwordHash,
+        expiresAt: tripPublicShares.expiresAt,
+        defaultViewMode: tripPublicShares.defaultViewMode,
+        showSharedTickets: tripPublicShares.showSharedTickets,
         createdAt: tripPublicShares.createdAt,
         updatedAt: tripPublicShares.updatedAt,
       });
@@ -201,7 +288,14 @@ export async function createOrRotateTripPublicShare(
     }
 
     await touchTripUpdatedAt(tx, tripId);
-    return created;
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "share.created",
+      entityType: "share",
+      entitySummary: "建立或輪替公開行程分享連結",
+    });
+    return toPublicShareSummary(created);
   });
 
   return {
@@ -209,6 +303,93 @@ export async function createOrRotateTripPublicShare(
     sharePath: `/share/${rawToken}`,
     rawToken,
   };
+}
+
+export async function updateTripPublicShareSettings(
+  userId: string,
+  tripId: string,
+  rawInput: UpdatePublicShareSettingsInput,
+): Promise<{ share: TripPublicShareSummary }> {
+  await requireTripRole(userId, tripId, ["owner"]);
+  const parsed = updatePublicShareSettingsSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      parsed.error.issues[0]?.message ?? "分享設定格式無效",
+    );
+  }
+  const input = parsed.data;
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select({
+        id: tripPublicShares.id,
+        passwordHash: tripPublicShares.passwordHash,
+      })
+      .from(tripPublicShares)
+      .where(
+        and(
+          eq(tripPublicShares.tripId, tripId),
+          isNull(tripPublicShares.revokedAt),
+        ),
+      )
+      .limit(1);
+
+    if (!existing) {
+      throw new AppError("NOT_FOUND", "尚未建立啟用中的公開分享連結");
+    }
+
+    const updateValues: Partial<typeof tripPublicShares.$inferInsert> = {
+      updatedAt: new Date(),
+    };
+
+    if (input.defaultViewMode !== undefined) {
+      updateValues.defaultViewMode = input.defaultViewMode;
+    }
+    if (input.showSharedTickets !== undefined) {
+      updateValues.showSharedTickets = input.showSharedTickets;
+    }
+    if (input.expiresAt !== undefined) {
+      updateValues.expiresAt = input.expiresAt;
+    }
+    if (input.password !== undefined) {
+      updateValues.passwordHash =
+        input.password && input.password.length > 0
+          ? hashSharePassword(input.password)
+          : null;
+    }
+
+    const [updated] = await tx
+      .update(tripPublicShares)
+      .set(updateValues)
+      .where(eq(tripPublicShares.id, existing.id))
+      .returning({
+        id: tripPublicShares.id,
+        cloneCount: tripPublicShares.cloneCount,
+        passwordHash: tripPublicShares.passwordHash,
+        expiresAt: tripPublicShares.expiresAt,
+        defaultViewMode: tripPublicShares.defaultViewMode,
+        showSharedTickets: tripPublicShares.showSharedTickets,
+        createdAt: tripPublicShares.createdAt,
+        updatedAt: tripPublicShares.updatedAt,
+      });
+
+    if (!updated) {
+      throw new AppError("INTERNAL_ERROR", "更新公開分享設定失敗");
+    }
+
+    await touchTripUpdatedAt(tx, tripId);
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "share.updated",
+      entityType: "share",
+      entitySummary: "更新公開分享權限設定（顯示模式／期限／存取保護）",
+    });
+
+    return { share: toPublicShareSummary(updated) };
+  });
 }
 
 export async function revokeTripPublicShare(
@@ -233,16 +414,20 @@ export async function revokeTripPublicShare(
 
     if (revokedRows.length > 0) {
       await touchTripUpdatedAt(tx, tripId);
+      await recordTripActivity(tx, {
+        tripId,
+        actorUserId: userId,
+        actionType: "share.revoked",
+        entityType: "share",
+        entitySummary: "停用公開行程分享連結",
+      });
     }
 
     return { revoked: revokedRows.length > 0 };
   });
 }
 
-async function loadActiveShareAndTemplate(
-  tx: DbExecutor,
-  rawToken: string,
-) {
+async function findActiveShareRow(tx: DbExecutor, rawToken: string) {
   if (!isValidRawInviteTokenFormat(rawToken)) {
     throw new AppError("NOT_FOUND", "此公開分享連結無效或已停用");
   }
@@ -253,6 +438,10 @@ async function loadActiveShareAndTemplate(
       id: tripPublicShares.id,
       tripId: tripPublicShares.tripId,
       cloneCount: tripPublicShares.cloneCount,
+      passwordHash: tripPublicShares.passwordHash,
+      expiresAt: tripPublicShares.expiresAt,
+      defaultViewMode: tripPublicShares.defaultViewMode,
+      showSharedTickets: tripPublicShares.showSharedTickets,
     })
     .from(tripPublicShares)
     .where(
@@ -266,6 +455,70 @@ async function loadActiveShareAndTemplate(
   if (!share) {
     throw new AppError("NOT_FOUND", "此公開分享連結無效或已停用");
   }
+
+  return share;
+}
+
+export async function getPublicShareGateInfo(
+  rawToken: string,
+  unlockCookieValue?: string | null,
+  now: Date = new Date(),
+): Promise<PublicShareGateInfo> {
+  const db = getDb();
+  const share = await findActiveShareRow(db, rawToken);
+  assertShareNotExpired(share.expiresAt, now);
+
+  const requiresPassword = Boolean(share.passwordHash);
+  const isUnlocked = !requiresPassword
+    ? true
+    : verifyShareUnlockCookie(unlockCookieValue, share.id, share.passwordHash);
+
+  return {
+    shareId: share.id,
+    requiresPassword,
+    isUnlocked,
+    defaultViewMode: share.defaultViewMode,
+    showSharedTickets: share.showSharedTickets,
+    expiresAt: share.expiresAt ? share.expiresAt.toISOString() : null,
+  };
+}
+
+export async function verifyPublicSharePassword(
+  rawToken: string,
+  plainPassword: string,
+  now: Date = new Date(),
+): Promise<{ shareId: string; unlockCookieValue: string }> {
+  const db = getDb();
+  const share = await findActiveShareRow(db, rawToken);
+  assertShareNotExpired(share.expiresAt, now);
+
+  if (!share.passwordHash) {
+    return { shareId: share.id, unlockCookieValue: "" };
+  }
+
+  if (!verifySharePassword(plainPassword, share.passwordHash)) {
+    throw new AppError("UNAUTHORIZED", "通行密碼不正確，請重新輸入");
+  }
+
+  return {
+    shareId: share.id,
+    unlockCookieValue: signShareUnlockCookie(share.id, share.passwordHash),
+  };
+}
+
+async function loadActiveShareAndTemplate(
+  tx: DbExecutor,
+  rawToken: string,
+  options?: PublicSharedTripOptions,
+) {
+  const share = await findActiveShareRow(tx, rawToken);
+  assertShareNotExpired(share.expiresAt, options?.now);
+  assertShareUnlocked(share, options?.unlockCookieValue);
+
+  const effectiveViewMode: ShareViewMode =
+    options?.viewMode ?? share.defaultViewMode;
+  const shouldFetchSharedTickets =
+    effectiveViewMode !== "companion" || share.showSharedTickets;
 
   const [[trip], days, scheduledItems, pins, sharedTicketRows] =
     await Promise.all([
@@ -335,49 +588,67 @@ async function loadActiveShareAndTemplate(
         .from(tripPins)
         .where(eq(tripPins.tripId, share.tripId))
         .orderBy(asc(tripPins.createdAt), asc(tripPins.label)),
-      tx
-        .select({
-          id: tripTickets.id,
-          ticketType: tripTickets.ticketType,
-          title: tripTickets.title,
-          provider: tripTickets.provider,
-          bookingReference: tripTickets.bookingReference,
-          holderName: tripTickets.holderName,
-          eventDate: tripTickets.eventDate,
-          eventTime: tripTickets.eventTime,
-          seatOrRefDetail: tripTickets.seatOrRefDetail,
-          voucherUrl: tripTickets.voucherUrl,
-          qrPayload: tripTickets.qrPayload,
-          barcodeFormat: tripTickets.barcodeFormat,
-          structuredMeta: tripTickets.structuredMeta,
-        })
-        .from(tripTickets)
-        .where(
-          and(
-            eq(tripTickets.tripId, share.tripId),
-            eq(tripTickets.visibility, "shared"),
-          ),
-        )
-        .orderBy(
-          sql`${tripTickets.eventDate} ASC NULLS LAST`,
-          sql`${tripTickets.eventTime} ASC NULLS LAST`,
-          desc(tripTickets.createdAt),
-        ),
+      shouldFetchSharedTickets
+        ? tx
+            .select({
+              id: tripTickets.id,
+              ticketType: tripTickets.ticketType,
+              title: tripTickets.title,
+              provider: tripTickets.provider,
+              bookingReference: tripTickets.bookingReference,
+              holderName: tripTickets.holderName,
+              eventDate: tripTickets.eventDate,
+              eventTime: tripTickets.eventTime,
+              seatOrRefDetail: tripTickets.seatOrRefDetail,
+              voucherUrl: tripTickets.voucherUrl,
+              qrPayload: tripTickets.qrPayload,
+              barcodeFormat: tripTickets.barcodeFormat,
+              structuredMeta: tripTickets.structuredMeta,
+            })
+            .from(tripTickets)
+            .where(
+              and(
+                eq(tripTickets.tripId, share.tripId),
+                eq(tripTickets.visibility, "shared"),
+              ),
+            )
+            .orderBy(
+              sql`${tripTickets.eventDate} ASC NULLS LAST`,
+              sql`${tripTickets.eventTime} ASC NULLS LAST`,
+              desc(tripTickets.createdAt),
+            )
+        : Promise.resolve([]),
     ]);
 
   if (!trip) {
     throw new AppError("NOT_FOUND", "此公開分享連結無效或已停用");
   }
 
-  return { share, trip, days, scheduledItems, pins, sharedTicketRows };
+  return {
+    share,
+    effectiveViewMode,
+    trip,
+    days,
+    scheduledItems,
+    pins,
+    sharedTicketRows,
+  };
 }
 
 export async function getPublicSharedTripByToken(
   rawToken: string,
+  options?: PublicSharedTripOptions,
 ): Promise<PublicSharedTripData> {
   const db = getDb();
-  const { share, trip, days, scheduledItems, pins, sharedTicketRows } =
-    await loadActiveShareAndTemplate(db, rawToken);
+  const {
+    share,
+    effectiveViewMode,
+    trip,
+    days,
+    scheduledItems,
+    pins,
+    sharedTicketRows,
+  } = await loadActiveShareAndTemplate(db, rawToken, options);
 
   const dayNumberById = new Map(days.map((d) => [d.id, d.dayNumber]));
   const dayCount =
@@ -466,6 +737,13 @@ export async function getPublicSharedTripByToken(
     pins,
     sharedTickets: publicSharedTickets,
     cloneCount: share.cloneCount,
+    shareConfig: {
+      defaultViewMode: share.defaultViewMode,
+      effectiveViewMode,
+      showSharedTickets: share.showSharedTickets,
+      expiresAt: share.expiresAt ? share.expiresAt.toISOString() : null,
+      hasPassword: Boolean(share.passwordHash),
+    },
   };
 }
 
@@ -473,6 +751,7 @@ export async function clonePublicSharedTrip(
   userId: string,
   rawToken: string,
   rawInput: CloneSharedTripInput,
+  options?: Pick<PublicSharedTripOptions, "unlockCookieValue" | "now">,
 ): Promise<{ trip: TripRecord }> {
   const parsed = cloneSharedTripSchema.safeParse(rawInput);
   if (!parsed.success) {
@@ -486,7 +765,7 @@ export async function clonePublicSharedTrip(
 
   return db.transaction(async (tx) => {
     const { share, trip: sourceTrip, days, scheduledItems, pins } =
-      await loadActiveShareAndTemplate(tx, rawToken);
+      await loadActiveShareAndTemplate(tx, rawToken, options);
 
     const dayCount =
       days.length > 0

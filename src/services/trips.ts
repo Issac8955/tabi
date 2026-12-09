@@ -12,11 +12,14 @@ import {
   type TripRole,
 } from "@/db/schema";
 import { calculateTripDayCount } from "@/lib/date";
+import { sanitizeLockedFxRates } from "@/lib/fx";
+import { rateFloatToMicros } from "@/lib/money";
 import {
   createTripSchema,
   sanitizeEmergencyInfo,
   sanitizeQuickLinks,
   updateTripEmergencyAndLinksSchema,
+  updateTripFinanceSettingsSchema,
   updateTripSchema,
   type CreateTripInput,
   type ParsedTripInput,
@@ -40,6 +43,8 @@ export interface TripSummary {
   centerLng: number | null;
   emergencyInfo: EmergencyInfo | null;
   quickLinks: QuickLinkItem[] | null;
+  lockedFxRates: Record<string, number> | null;
+  budgetLimitMinor: number | null;
   createdAt: Date;
   updatedAt: Date;
   role: TripRole;
@@ -282,6 +287,81 @@ export async function updateTripEmergencyAndLinks(
   return updated;
 }
 
+export async function updateTripFinanceSettings(
+  userId: string,
+  tripId: string,
+  rawInput: unknown,
+): Promise<TripRecord> {
+  await requireTripRole(userId, tripId, ["owner", "editor"]);
+  const parsed = updateTripFinanceSettingsSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      parsed.error.issues[0]?.message ?? "旅程財務設定格式無效",
+    );
+  }
+
+  const db = getDb();
+  return db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select({
+        id: trips.id,
+        baseCurrency: trips.baseCurrency,
+        lockedFxRates: trips.lockedFxRates,
+      })
+      .from(trips)
+      .where(eq(trips.id, tripId))
+      .limit(1);
+
+    if (!existing) {
+      throw new AppError("NOT_FOUND", "找不到旅程");
+    }
+
+    const updateValues: Partial<typeof trips.$inferInsert> = {
+      updatedAt: new Date(),
+    };
+
+    if (parsed.data.lockedFxRates !== undefined) {
+      const sanitized = sanitizeLockedFxRates(
+        parsed.data.lockedFxRates,
+        existing.baseCurrency,
+      );
+      updateValues.lockedFxRates = sanitized;
+
+      await tx
+        .delete(tripExchangeRates)
+        .where(eq(tripExchangeRates.tripId, tripId));
+
+      if (sanitized) {
+        const rateRows = Object.entries(sanitized).map(([currency, rate]) => ({
+          tripId,
+          currency,
+          rateToBaseMicros: rateFloatToMicros(rate),
+        }));
+        if (rateRows.length > 0) {
+          await tx.insert(tripExchangeRates).values(rateRows);
+        }
+      }
+    }
+
+    if (parsed.data.budgetLimitMinor !== undefined) {
+      updateValues.budgetLimitMinor = parsed.data.budgetLimitMinor;
+    }
+
+    const [updated] = await tx
+      .update(trips)
+      .set(updateValues)
+      .where(eq(trips.id, tripId))
+      .returning();
+
+    if (!updated) {
+      throw new AppError("NOT_FOUND", "找不到旅程");
+    }
+
+    return updated;
+  });
+}
+
 export async function createTrip(
   userId: string,
   rawInput: CreateTripInput,
@@ -397,6 +477,17 @@ export async function updateTrip(
           : {}),
         ...(input.quickLinks !== undefined
           ? { quickLinks: input.quickLinks }
+          : {}),
+        ...(input.lockedFxRates !== undefined
+          ? {
+              lockedFxRates: sanitizeLockedFxRates(
+                input.lockedFxRates,
+                input.baseCurrency,
+              ),
+            }
+          : {}),
+        ...(input.budgetLimitMinor !== undefined
+          ? { budgetLimitMinor: input.budgetLimitMinor }
           : {}),
         updatedAt: new Date(),
       })

@@ -6,12 +6,31 @@ import {
 } from "@/lib/api-response";
 import { getServerSession } from "@/lib/auth-session";
 import { updateExpenseSchema } from "@/lib/validations/expense";
-import { deleteExpense, updateExpense } from "@/services/expenses";
+import {
+  deleteExpense,
+  getExpenseById,
+  updateExpense,
+} from "@/services/expenses";
 
 export const dynamic = "force-dynamic";
 
 interface RouteContext {
   params: Promise<{ tripId: string; expenseId: string }>;
+}
+
+export async function GET(_request: Request, context: RouteContext) {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return apiError("UNAUTHORIZED", "請先登入後再查看支出紀錄");
+    }
+
+    const { tripId, expenseId } = await context.params;
+    const expense = await getExpenseById(session.user.id, tripId, expenseId);
+    return apiJson({ expense }, 200);
+  } catch (error) {
+    return apiErrorResponse(error);
+  }
 }
 
 export async function PATCH(request: Request, context: RouteContext) {

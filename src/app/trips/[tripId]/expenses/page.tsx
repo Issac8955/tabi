@@ -35,7 +35,7 @@ export default async function TripExpensesPage({
     throw error;
   }
 
-  const { trip, role, totalBaseMinor, subtotalsByCurrency } = overview;
+  const { trip, role, totalBaseMinor, subtotalsByCurrency, analytics } = overview;
 
   return (
     <main className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6">
@@ -55,7 +55,7 @@ export default async function TripExpensesPage({
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0 space-y-1">
               <p className="font-mono text-xs text-muted-foreground">
-                {trip.destination} · 多幣種記帳與最少轉帳結算
+                {trip.destination} · 三層匯率與分幣種結算
               </p>
               <h1 className="break-words text-2xl font-bold tracking-tight text-foreground">
                 {trip.title}
@@ -64,7 +64,7 @@ export default async function TripExpensesPage({
 
             <div className="shrink-0 rounded-sm border border-border bg-surface px-3.5 py-2 text-left sm:text-right">
               <p className="font-mono text-[11px] tracking-wider text-muted-foreground uppercase">
-                TOTAL ({trip.baseCurrency})
+                GROUP TOTAL ({trip.baseCurrency})
               </p>
               <p className="font-mono text-lg font-bold text-foreground tabular-nums">
                 {formatMinorAmount(totalBaseMinor, trip.baseCurrency)}
@@ -84,7 +84,7 @@ export default async function TripExpensesPage({
               基準貨幣：{trip.baseCurrency}
             </span>
             <span className="font-mono tabular-nums">
-              共 {overview.expenses.length} 筆支出
+              公帳 {analytics.groupExpenseCount} 筆 · 個人 {analytics.personalExpenseCount} 筆
             </span>
           </div>
         </div>
@@ -94,12 +94,12 @@ export default async function TripExpensesPage({
         <div className="flex flex-wrap items-center justify-between gap-3 bg-surface px-6 py-3 font-mono text-xs text-muted-foreground tabular-nums">
           <span>
             {subtotalsByCurrency.length > 0
-              ? `各幣種原幣合計：${subtotalsByCurrency
+              ? `團體原幣合計：${subtotalsByCurrency
                   .map((s) => formatMinorAmount(s.totalMinor, s.currency))
                   .join(" · ")}`
-              : "尚無外幣支出紀錄"}
+              : "尚無團體支出紀錄"}
           </span>
-          <span>整數最小貨幣單位精確結算</span>
+          <span>分幣種最小貨幣單位結算</span>
         </div>
       </Card>
 

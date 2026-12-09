@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Check, Loader2 } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Loader2, Lock, UserCheck, Users } from "lucide-react";
 import { toast } from "sonner";
 import {
   createExpenseAction,
@@ -26,29 +26,29 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import type { ExpenseSplitMode } from "@/db/schema";
 import {
   CATEGORY_META,
   COMMON_CURRENCIES,
   ITINERARY_CATEGORIES,
   type ItineraryCategory,
 } from "@/lib/constants";
+import { resolveEffectiveFxRate } from "@/lib/fx";
 import {
-  convertToBaseMinor,
-  EXCHANGE_RATE_SCALE,
-  formatExchangeRateMicros,
+  convertMinorByRate,
   formatMinorAmount,
   formatMinorNumeric,
+  formatRateNumber,
   getCurrencyExponent,
-  parseExchangeRateToMicros,
   parseMajorAmountToMinor,
+  parseNonNegativeMajorAmountToMinor,
 } from "@/lib/money";
-import { allocateEqualSplitMinor } from "@/lib/settlement";
+import { allocateExpenseSplitsMinor } from "@/lib/settlement";
 import { cn } from "@/lib/utils";
 import type {
   ExpenseDetail,
   ExpenseItineraryOption,
   ExpenseParticipantOption,
-  TripExchangeRateRecord,
 } from "@/services/expenses";
 
 interface ExpenseDialogProps {
@@ -60,7 +60,8 @@ interface ExpenseDialogProps {
   currentUserId: string;
   members: ExpenseParticipantOption[];
   itineraryItems: ExpenseItineraryOption[];
-  exchangeRates: TripExchangeRateRecord[];
+  lockedFxRates: Record<string, number>;
+  liveRatesToBase: Record<string, number> | null;
   editingExpense?: ExpenseDetail | null;
   onSaved: () => void;
 }
@@ -69,19 +70,33 @@ interface ExpenseFormState {
   title: string;
   category: ItineraryCategory;
   expenseDate: string;
-  itineraryItemId: string; // "none" or itemId
-  paidByUserId: string;
+  itineraryItemId: string;
+  isPersonal: boolean;
   currency: string;
   amount: string;
-  exchangeRate: string;
-  saveExchangeRate: boolean;
-  splitMode: "equal" | "custom";
+  showTaxField: boolean;
+  taxOrService: string;
+  exchangeRateOverride: string;
+  saveAsLockedRate: boolean;
+  payerMode: "single" | "multi";
+  paidByUserId: string;
+  multiPayers: Record<string, string>;
+  splitMode: ExpenseSplitMode;
   equalUserIds: string[];
-  customShares: Record<string, string>;
+  ratioWeights: Record<string, string>;
+  exactShares: Record<string, string>;
   notes: string;
 }
 
 const NO_ITINERARY_ITEM = "__none__";
+
+function parsePositiveFloat(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return num;
+}
 
 function buildParticipantOptions(
   members: ExpenseParticipantOption[],
@@ -94,6 +109,11 @@ function buildParticipantOptions(
   if (editingExpense) {
     if (!seen.has(editingExpense.paidByUserId)) {
       seen.set(editingExpense.paidByUserId, editingExpense.paidByUserName);
+    }
+    for (const p of editingExpense.payers) {
+      if (!seen.has(p.userId)) {
+        seen.set(p.userId, p.userName);
+      }
     }
     for (const split of editingExpense.splits) {
       if (!seen.has(split.userId)) {
@@ -112,7 +132,7 @@ function buildInitialState(params: {
   defaultDate: string;
   currentUserId: string;
   members: ExpenseParticipantOption[];
-  exchangeRates: TripExchangeRateRecord[];
+  lockedFxRates: Record<string, number>;
   editingExpense?: ExpenseDetail | null;
 }): ExpenseFormState {
   const {
@@ -120,64 +140,108 @@ function buildInitialState(params: {
     defaultDate,
     currentUserId,
     members,
-    exchangeRates,
+    lockedFxRates,
     editingExpense,
   } = params;
 
-  const rateByCurrency = new Map(
-    exchangeRates.map((r) => [r.currency, r.rateToBaseMicros]),
-  );
+  const defaultRatioWeights: Record<string, string> = {};
+  for (const m of members) {
+    defaultRatioWeights[m.userId] = "1";
+  }
 
   if (editingExpense) {
-    const customShares: Record<string, string> = {};
+    const exactShares: Record<string, string> = {};
+    const ratioWeights: Record<string, string> = { ...defaultRatioWeights };
     for (const split of editingExpense.splits) {
-      customShares[split.userId] = formatMinorNumeric(
+      exactShares[split.userId] = formatMinorNumeric(
         split.shareMinor,
         editingExpense.currency,
       );
+      ratioWeights[split.userId] =
+        split.splitWeight !== null && split.splitWeight > 0
+          ? String(split.splitWeight)
+          : "1";
     }
+    for (const m of members) {
+      if (!editingExpense.splits.some((s) => s.userId === m.userId)) {
+        ratioWeights[m.userId] = "0";
+      }
+    }
+
+    const multiPayers: Record<string, string> = {};
+    for (const p of editingExpense.payers) {
+      multiPayers[p.userId] = formatMinorNumeric(
+        p.amountMinor,
+        editingExpense.currency,
+      );
+    }
+
+    const isMultiPayer = editingExpense.payers.length > 1;
+    const hasOverride =
+      editingExpense.exchangeRateOverride !== null &&
+      editingExpense.exchangeRateOverride > 0;
 
     return {
       title: editingExpense.title,
       category: editingExpense.category,
       expenseDate: editingExpense.expenseDate,
       itineraryItemId: editingExpense.itineraryItemId ?? NO_ITINERARY_ITEM,
-      paidByUserId: editingExpense.paidByUserId,
+      isPersonal: editingExpense.isPersonal,
       currency: editingExpense.currency,
       amount: formatMinorNumeric(
         editingExpense.amountMinor,
         editingExpense.currency,
       ),
-      exchangeRate:
+      showTaxField: editingExpense.taxOrServiceMinor > 0,
+      taxOrService:
+        editingExpense.taxOrServiceMinor > 0
+          ? formatMinorNumeric(
+              editingExpense.taxOrServiceMinor,
+              editingExpense.currency,
+            )
+          : "",
+      exchangeRateOverride:
         editingExpense.currency === baseCurrency
-          ? "1"
-          : formatExchangeRateMicros(editingExpense.exchangeRateMicros),
-      saveExchangeRate: true,
+          ? ""
+          : hasOverride
+            ? formatRateNumber(editingExpense.exchangeRateOverride!)
+            : "",
+      saveAsLockedRate:
+        editingExpense.currency !== baseCurrency &&
+        lockedFxRates[editingExpense.currency] === undefined,
+      payerMode: isMultiPayer ? "multi" : "single",
+      paidByUserId:
+        editingExpense.payers[0]?.userId ?? editingExpense.paidByUserId,
+      multiPayers,
       splitMode: editingExpense.splitMode,
       equalUserIds: editingExpense.splits.map((s) => s.userId),
-      customShares,
+      ratioWeights,
+      exactShares,
       notes: editingExpense.notes ?? "",
     };
   }
-
-  const fallbackCurrency = baseCurrency;
-  const savedRate = rateByCurrency.get(fallbackCurrency);
 
   return {
     title: "",
     category: "food",
     expenseDate: defaultDate,
     itineraryItemId: NO_ITINERARY_ITEM,
+    isPersonal: false,
+    currency: baseCurrency,
+    amount: "",
+    showTaxField: false,
+    taxOrService: "",
+    exchangeRateOverride: "",
+    saveAsLockedRate: false,
+    payerMode: "single",
     paidByUserId: members.some((m) => m.userId === currentUserId)
       ? currentUserId
       : (members[0]?.userId ?? currentUserId),
-    currency: fallbackCurrency,
-    amount: "",
-    exchangeRate: savedRate ? formatExchangeRateMicros(savedRate) : "1",
-    saveExchangeRate: true,
+    multiPayers: {},
     splitMode: "equal",
     equalUserIds: members.map((m) => m.userId),
-    customShares: {},
+    ratioWeights: defaultRatioWeights,
+    exactShares: {},
     notes: "",
   };
 }
@@ -191,7 +255,8 @@ export function ExpenseDialog({
   currentUserId,
   members,
   itineraryItems,
-  exchangeRates,
+  lockedFxRates,
+  liveRatesToBase,
   editingExpense = null,
   onSaved,
 }: ExpenseDialogProps) {
@@ -201,7 +266,7 @@ export function ExpenseDialog({
       defaultDate,
       currentUserId,
       members,
-      exchangeRates,
+      lockedFxRates,
       editingExpense,
     }),
   );
@@ -217,7 +282,7 @@ export function ExpenseDialog({
           defaultDate,
           currentUserId,
           members,
-          exchangeRates,
+          lockedFxRates,
           editingExpense,
         }),
       );
@@ -228,7 +293,7 @@ export function ExpenseDialog({
     defaultDate,
     currentUserId,
     members,
-    exchangeRates,
+    lockedFxRates,
     editingExpense,
   ]);
 
@@ -256,37 +321,136 @@ export function ExpenseDialog({
 
   const isForeignCurrency = form.currency !== baseCurrency;
   const parsedAmountMinor = parseMajorAmountToMinor(form.amount, form.currency);
-  const parsedRateMicros = isForeignCurrency
-    ? parseExchangeRateToMicros(form.exchangeRate)
-    : EXCHANGE_RATE_SCALE;
+  const parsedTaxMinor =
+    form.taxOrService.trim().length === 0
+      ? 0
+      : parseNonNegativeMajorAmountToMinor(form.taxOrService, form.currency);
+
+  const grandTotalMinor =
+    parsedAmountMinor !== null && parsedTaxMinor !== null
+      ? parsedAmountMinor + parsedTaxMinor
+      : null;
+
+  const parsedOverrideRate = isForeignCurrency
+    ? parsePositiveFloat(form.exchangeRateOverride)
+    : null;
+  const hasInvalidOverrideText =
+    isForeignCurrency &&
+    form.exchangeRateOverride.trim().length > 0 &&
+    parsedOverrideRate === null;
+
+  const effectiveFx = resolveEffectiveFxRate({
+    currency: form.currency,
+    baseCurrency,
+    expenseOverrideRate: parsedOverrideRate,
+    tripLockedRates: lockedFxRates,
+    liveRatesToBase,
+  });
 
   const convertedBasePreview =
-    parsedAmountMinor !== null && parsedRateMicros !== null
-      ? convertToBaseMinor(
-          parsedAmountMinor,
+    grandTotalMinor !== null && effectiveFx.rate !== null
+      ? convertMinorByRate(
+          grandTotalMinor,
           form.currency,
           baseCurrency,
-          parsedRateMicros,
+          effectiveFx.rate,
         )
       : null;
 
-  const equalEstimatePerPerson = useMemo(() => {
-    if (
-      form.splitMode !== "equal" ||
-      parsedAmountMinor === null ||
-      form.equalUserIds.length === 0
-    ) {
+  const multiPayerSummary = useMemo(() => {
+    if (form.isPersonal || form.payerMode !== "multi") {
       return null;
     }
-    const shares = allocateEqualSplitMinor(
-      parsedAmountMinor,
-      form.equalUserIds.length,
-    );
-    return shares[0] ?? null;
-  }, [form.splitMode, parsedAmountMinor, form.equalUserIds.length]);
 
-  const customValidation = useMemo(() => {
-    if (form.splitMode !== "custom") {
+    let sum = 0;
+    let hasInvalid = false;
+    const entries: Array<{ userId: string; userName: string; amountMinor: number }> = [];
+
+    for (const p of participants) {
+      const raw = (form.multiPayers[p.userId] ?? "").trim();
+      if (!raw || Number(raw) === 0) continue;
+      const minor = parseMajorAmountToMinor(raw, form.currency);
+      if (minor === null) {
+        hasInvalid = true;
+      } else {
+        sum += minor;
+        entries.push({ userId: p.userId, userName: p.userName, amountMinor: minor });
+      }
+    }
+
+    return {
+      sumMinor: sum,
+      entries,
+      hasInvalid,
+      diffMinor: grandTotalMinor !== null ? grandTotalMinor - sum : null,
+    };
+  }, [
+    form.isPersonal,
+    form.payerMode,
+    form.multiPayers,
+    form.currency,
+    participants,
+    grandTotalMinor,
+  ]);
+
+  const splitPreview = useMemo(() => {
+    if (form.isPersonal || grandTotalMinor === null || parsedAmountMinor === null || parsedTaxMinor === null) {
+      return null;
+    }
+
+    if (form.splitMode === "equal") {
+      if (form.equalUserIds.length === 0) return null;
+      const shares = allocateExpenseSplitsMinor({
+        amountMinor: parsedAmountMinor,
+        taxOrServiceMinor: parsedTaxMinor,
+        splitMode: "equal",
+        splits: form.equalUserIds.map((userId) => ({ userId })),
+      });
+      return form.equalUserIds.map((userId, idx) => ({
+        userId,
+        userName:
+          participants.find((p) => p.userId === userId)?.userName ?? "成員",
+        shareMinor: shares[idx] ?? 0,
+      }));
+    }
+
+    if (form.splitMode === "ratio") {
+      const active: Array<{ userId: string; userName: string; weight: number }> = [];
+      for (const p of participants) {
+        const raw = (form.ratioWeights[p.userId] ?? "").trim();
+        if (!raw || raw === "0") continue;
+        const w = parsePositiveFloat(raw);
+        if (w === null) return null;
+        active.push({ userId: p.userId, userName: p.userName, weight: w });
+      }
+      if (active.length === 0) return null;
+      const shares = allocateExpenseSplitsMinor({
+        amountMinor: parsedAmountMinor,
+        taxOrServiceMinor: parsedTaxMinor,
+        splitMode: "ratio",
+        splits: active.map((a) => ({ userId: a.userId, weight: a.weight })),
+      });
+      return active.map((a, idx) => ({
+        userId: a.userId,
+        userName: a.userName,
+        shareMinor: shares[idx] ?? 0,
+      }));
+    }
+
+    return null;
+  }, [
+    form.isPersonal,
+    form.splitMode,
+    form.equalUserIds,
+    form.ratioWeights,
+    grandTotalMinor,
+    parsedAmountMinor,
+    parsedTaxMinor,
+    participants,
+  ]);
+
+  const exactValidation = useMemo(() => {
+    if (form.isPersonal || form.splitMode !== "exact") {
       return null;
     }
 
@@ -295,7 +459,7 @@ export function ExpenseDialog({
     let hasInvalid = false;
 
     for (const p of participants) {
-      const raw = (form.customShares[p.userId] ?? "").trim();
+      const raw = (form.exactShares[p.userId] ?? "").trim();
       if (!raw || raw === "0" || raw === "0.0" || raw === "0.00") {
         continue;
       }
@@ -311,23 +475,24 @@ export function ExpenseDialog({
       exponent,
       sumMinor: sum,
       hasInvalid,
-      diffMinor: parsedAmountMinor !== null ? parsedAmountMinor - sum : null,
+      diffMinor: grandTotalMinor !== null ? grandTotalMinor - sum : null,
     };
-  }, [form.splitMode, form.currency, form.customShares, participants, parsedAmountMinor]);
+  }, [
+    form.isPersonal,
+    form.splitMode,
+    form.currency,
+    form.exactShares,
+    participants,
+    grandTotalMinor,
+  ]);
 
   function handleCurrencyChange(nextCurrency: string) {
-    const saved = exchangeRates.find((r) => r.currency === nextCurrency);
+    const hasLocked = lockedFxRates[nextCurrency] !== undefined;
     setForm((prev) => ({
       ...prev,
       currency: nextCurrency,
-      exchangeRate:
-        nextCurrency === baseCurrency
-          ? "1"
-          : saved
-            ? formatExchangeRateMicros(saved.rateToBaseMicros)
-            : prev.currency === baseCurrency
-              ? ""
-              : prev.exchangeRate,
+      exchangeRateOverride: "",
+      saveAsLockedRate: nextCurrency !== baseCurrency && !hasLocked,
     }));
   }
 
@@ -352,50 +517,106 @@ export function ExpenseDialog({
       return;
     }
 
-    if (isForeignCurrency && parsedRateMicros === null) {
-      const msg = `請輸入有效的 ${form.currency} 兌 ${baseCurrency} 匯率（最多 6 位小數）`;
+    if (parsedTaxMinor === null) {
+      const msg = "稅金／服務費格式無效";
       setErrorMessage(msg);
       toast.error(msg);
       return;
     }
 
-    let splitsPayload: Array<{ userId: string; shareMinor?: number }> = [];
+    if (hasInvalidOverrideText) {
+      const msg = `請輸入有效的 ${form.currency} 兌 ${baseCurrency} 正數匯率`;
+      setErrorMessage(msg);
+      toast.error(msg);
+      return;
+    }
 
-    if (form.splitMode === "equal") {
-      if (form.equalUserIds.length === 0) {
-        const msg = "至少須選擇一位分攤成員";
+    const totalMinor = parsedAmountMinor + parsedTaxMinor;
+
+    let payersPayload: Array<{ userId: string; amountMinor: number }> | undefined;
+    let paidByUserIdPayload = form.paidByUserId;
+
+    if (!form.isPersonal && form.payerMode === "multi") {
+      if (
+        !multiPayerSummary ||
+        multiPayerSummary.hasInvalid ||
+        multiPayerSummary.entries.length === 0 ||
+        multiPayerSummary.sumMinor !== totalMinor
+      ) {
+        const msg = "多人墊付金額總和必須等於含稅總金額";
         setErrorMessage(msg);
         toast.error(msg);
         return;
       }
-      splitsPayload = form.equalUserIds.map((userId) => ({ userId }));
-    } else {
-      const entries: Array<{ userId: string; shareMinor: number }> = [];
-      let sum = 0;
+      payersPayload = multiPayerSummary.entries.map((e) => ({
+        userId: e.userId,
+        amountMinor: e.amountMinor,
+      }));
+      paidByUserIdPayload = payersPayload[0]!.userId;
+    }
 
-      for (const p of participants) {
-        const raw = (form.customShares[p.userId] ?? "").trim();
-        if (!raw || Number(raw) === 0) {
-          continue;
-        }
-        const minor = parseMajorAmountToMinor(raw, form.currency);
-        if (minor === null) {
-          const msg = `${p.userName} 的分攤金額格式無效`;
+    let splitsPayload: Array<{
+      userId: string;
+      shareMinor?: number;
+      weight?: number;
+    }> = [];
+
+    if (!form.isPersonal) {
+      if (form.splitMode === "equal") {
+        if (form.equalUserIds.length === 0) {
+          const msg = "至少須選擇一位分攤成員";
           setErrorMessage(msg);
           toast.error(msg);
           return;
         }
-        entries.push({ userId: p.userId, shareMinor: minor });
-        sum += minor;
-      }
+        splitsPayload = form.equalUserIds.map((userId) => ({ userId }));
+      } else if (form.splitMode === "ratio") {
+        const ratioEntries: Array<{ userId: string; weight: number }> = [];
+        for (const p of participants) {
+          const raw = (form.ratioWeights[p.userId] ?? "").trim();
+          if (!raw || raw === "0") continue;
+          const weight = parsePositiveFloat(raw);
+          if (weight === null) {
+            const msg = `${p.userName} 的比例份數必須為大於 0 的數字`;
+            setErrorMessage(msg);
+            toast.error(msg);
+            return;
+          }
+          ratioEntries.push({ userId: p.userId, weight });
+        }
+        if (ratioEntries.length === 0) {
+          const msg = "請為至少一位參與者輸入比例份數";
+          setErrorMessage(msg);
+          toast.error(msg);
+          return;
+        }
+        splitsPayload = ratioEntries;
+      } else {
+        const exactEntries: Array<{ userId: string; shareMinor: number }> = [];
+        let sum = 0;
 
-      if (entries.length === 0 || sum !== parsedAmountMinor) {
-        const msg = "自訂分攤金額總和必須等於支出總金額";
-        setErrorMessage(msg);
-        toast.error(msg);
-        return;
+        for (const p of participants) {
+          const raw = (form.exactShares[p.userId] ?? "").trim();
+          if (!raw || Number(raw) === 0) continue;
+          const minor = parseMajorAmountToMinor(raw, form.currency);
+          if (minor === null) {
+            const msg = `${p.userName} 的分攤金額格式無效`;
+            setErrorMessage(msg);
+            toast.error(msg);
+            return;
+          }
+          exactEntries.push({ userId: p.userId, shareMinor: minor });
+          sum += minor;
+        }
+
+        if (exactEntries.length === 0 || sum !== totalMinor) {
+          const msg = "指定分攤金額總和必須等於含稅總金額";
+          setErrorMessage(msg);
+          toast.error(msg);
+          return;
+        }
+        splitsPayload = exactEntries;
       }
-      splitsPayload = entries;
     }
 
     setIsSubmitting(true);
@@ -405,12 +626,21 @@ export function ExpenseDialog({
       expenseDate: form.expenseDate,
       itineraryItemId:
         form.itineraryItemId === NO_ITINERARY_ITEM ? null : form.itineraryItemId,
-      paidByUserId: form.paidByUserId,
+      isPersonal: form.isPersonal,
+      paidByUserId: paidByUserIdPayload,
+      ...(payersPayload ? { payers: payersPayload } : {}),
       currency: form.currency,
       amountMinor: parsedAmountMinor,
-      exchangeRateMicros: parsedRateMicros ?? EXCHANGE_RATE_SCALE,
-      saveExchangeRate: isForeignCurrency ? form.saveExchangeRate : false,
-      splitMode: form.splitMode,
+      taxOrServiceMinor: parsedTaxMinor,
+      exchangeRateOverride:
+        isForeignCurrency && parsedOverrideRate !== null
+          ? parsedOverrideRate
+          : null,
+      saveExchangeRate:
+        isForeignCurrency && parsedOverrideRate !== null
+          ? form.saveAsLockedRate
+          : false,
+      splitMode: form.isPersonal ? ("equal" as const) : form.splitMode,
       splits: splitsPayload,
       notes: form.notes || null,
     };
@@ -446,7 +676,7 @@ export function ExpenseDialog({
             {editingExpense ? "編輯支出紀錄" : "新增支出紀錄"}
           </DialogTitle>
           <DialogDescription>
-            支援多幣種記帳與匯率快照，系統將以整數最小貨幣單位精確拆帳。
+            支援純個人私密記帳、含稅分攤、比例／指定金額、多人墊付與三層匯率解析。
           </DialogDescription>
         </DialogHeader>
 
@@ -459,6 +689,35 @@ export function ExpenseDialog({
               {errorMessage}
             </div>
           ) : null}
+
+          {/* Prominent Personal Expense Toggle */}
+          <div className="rounded-md border border-border bg-card p-3">
+            <label
+              htmlFor="expense-personal-toggle"
+              className="flex cursor-pointer items-center justify-between gap-3"
+            >
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>純個人記帳（不計入團體分帳）</span>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  僅你本人可見與統計，同團成員與匯出報表完全隔離。
+                </p>
+              </div>
+              <input
+                id="expense-personal-toggle"
+                data-testid="expense-personal-toggle"
+                type="checkbox"
+                checked={form.isPersonal}
+                disabled={isSubmitting}
+                onChange={(e) =>
+                  setForm({ ...form, isPersonal: e.target.checked })
+                }
+                className="h-4 w-4 shrink-0 rounded border-border accent-foreground"
+              />
+            </label>
+          </div>
 
           <div className="space-y-1.5">
             <Label htmlFor="expense-title">支出名稱</Label>
@@ -535,9 +794,30 @@ export function ExpenseDialog({
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="expense-amount">
-                總金額（{form.currency}）
-              </Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="expense-amount">
+                  金額（{form.currency}）
+                </Label>
+                <button
+                  type="button"
+                  data-testid="expense-tax-toggle"
+                  onClick={() =>
+                    setForm((prev) => ({
+                      ...prev,
+                      showTaxField: !prev.showTaxField,
+                      taxOrService: prev.showTaxField ? "" : prev.taxOrService,
+                    }))
+                  }
+                  className="inline-flex items-center gap-0.5 font-mono text-[11px] text-muted-foreground hover:text-foreground"
+                >
+                  {form.showTaxField ? (
+                    <ChevronUp className="h-3 w-3" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                  )}
+                  <span>稅金／服務費</span>
+                </button>
+              </div>
               <Input
                 id="expense-amount"
                 type="text"
@@ -554,219 +834,456 @@ export function ExpenseDialog({
             </div>
           </div>
 
+          {form.showTaxField ? (
+            <div className="grid grid-cols-1 gap-2 rounded-md border border-border bg-card p-3 sm:grid-cols-2 sm:items-center">
+              <div className="space-y-1">
+                <Label htmlFor="expense-tax-minor" className="text-xs">
+                  稅金／服務費（{form.currency}）
+                </Label>
+                <Input
+                  id="expense-tax-minor"
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="0"
+                  disabled={isSubmitting}
+                  className="h-8 bg-surface font-mono text-xs tabular-nums"
+                  value={form.taxOrService}
+                  onChange={(e) =>
+                    setForm({ ...form, taxOrService: e.target.value })
+                  }
+                />
+              </div>
+              <div className="font-mono text-xs text-muted-foreground tabular-nums sm:text-right">
+                {grandTotalMinor !== null ? (
+                  <>
+                    含稅總計：
+                    <strong className="ml-1 text-foreground">
+                      {formatMinorAmount(grandTotalMinor, form.currency)}
+                    </strong>
+                  </>
+                ) : (
+                  "將依分攤比例自動計入各人份額"
+                )}
+              </div>
+            </div>
+          ) : null}
+
+          {/* 3-tier FX section */}
           {isForeignCurrency ? (
             <div className="space-y-2 rounded-md border border-border bg-card p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Label htmlFor="expense-fx-rate" className="text-xs font-semibold">
-                  匯率設定（1 {form.currency} = ? {baseCurrency}）
+                  單筆實扣匯率覆寫（1 {form.currency} = ? {baseCurrency}）
                 </Label>
                 {convertedBasePreview !== null ? (
                   <span className="font-mono text-xs font-semibold text-foreground tabular-nums">
                     約 {formatMinorAmount(convertedBasePreview, baseCurrency)}
                   </span>
-                ) : null}
+                ) : (
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    無可用參考匯率
+                  </span>
+                )}
               </div>
 
               <Input
                 id="expense-fx-rate"
                 type="text"
                 inputMode="decimal"
-                placeholder="例如：0.0523"
-                required
+                placeholder={
+                  lockedFxRates[form.currency]
+                    ? `留空沿用鎖匯 ${formatRateNumber(lockedFxRates[form.currency]!)}`
+                    : liveRatesToBase?.[form.currency]
+                      ? `留空沿用參考 ${formatRateNumber(liveRatesToBase[form.currency]!)}`
+                      : "留空（可稍後補設匯率）"
+                }
                 disabled={isSubmitting}
                 className="bg-surface font-mono text-xs tabular-nums"
-                value={form.exchangeRate}
+                value={form.exchangeRateOverride}
                 onChange={(e) =>
-                  setForm({ ...form, exchangeRate: e.target.value })
+                  setForm({ ...form, exchangeRateOverride: e.target.value })
                 }
               />
 
-              <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                <input
-                  type="checkbox"
-                  checked={form.saveExchangeRate}
-                  disabled={isSubmitting}
-                  onChange={(e) =>
-                    setForm({ ...form, saveExchangeRate: e.target.checked })
-                  }
-                  className="h-3.5 w-3.5 rounded border-border accent-foreground"
-                />
-                <span>將此匯率儲存為此旅程 {form.currency} 的預設快照</span>
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                <span>
+                  目前生效來源：
+                  <strong className="font-mono text-foreground">
+                    {effectiveFx.source === "override"
+                      ? `單筆覆寫 (${formatRateNumber(effectiveFx.rate!)})`
+                      : effectiveFx.source === "locked"
+                        ? `旅程鎖匯 (${formatRateNumber(effectiveFx.rate!)})`
+                        : effectiveFx.source === "live"
+                          ? `Frankfurter 參考 (${formatRateNumber(effectiveFx.rate!)})`
+                          : "暫無匯率（將安全標記待換算）"}
+                  </strong>
+                </span>
+              </div>
+
+              {parsedOverrideRate !== null ? (
+                <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={form.saveAsLockedRate}
+                    disabled={isSubmitting}
+                    onChange={(e) =>
+                      setForm({ ...form, saveAsLockedRate: e.target.checked })
+                    }
+                    className="h-3.5 w-3.5 rounded border-border accent-foreground"
+                  />
+                  <span>同時更新為此旅程 {form.currency} 的鎖定匯率</span>
+                </label>
+              ) : null}
             </div>
           ) : null}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="expense-payer">誰先付款</Label>
-              <Select
-                disabled={isSubmitting}
-                value={form.paidByUserId}
-                onValueChange={(paidByUserId) =>
-                  setForm({ ...form, paidByUserId })
-                }
-              >
-                <SelectTrigger id="expense-payer">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {participants.map((p) => (
-                    <SelectItem key={p.userId} value={p.userId}>
-                      {p.userName}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="expense-itinerary-item">連動行程項目（可選）</Label>
-              <Select
-                disabled={isSubmitting}
-                value={form.itineraryItemId}
-                onValueChange={(itineraryItemId) =>
-                  setForm({ ...form, itineraryItemId })
-                }
-              >
-                <SelectTrigger id="expense-itinerary-item">
-                  <SelectValue placeholder="不綁定行程項目" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NO_ITINERARY_ITEM}>
-                    不綁定特定行程項目
+          <div className="space-y-1.5">
+            <Label htmlFor="expense-itinerary-item">連動行程項目（可選）</Label>
+            <Select
+              disabled={isSubmitting}
+              value={form.itineraryItemId}
+              onValueChange={(itineraryItemId) =>
+                setForm({ ...form, itineraryItemId })
+              }
+            >
+              <SelectTrigger id="expense-itinerary-item">
+                <SelectValue placeholder="不綁定行程項目" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NO_ITINERARY_ITEM}>
+                  不綁定特定行程項目
+                </SelectItem>
+                {itineraryItems.map((item) => (
+                  <SelectItem key={item.id} value={item.id}>
+                    [{CATEGORY_META[item.category].label}] {item.title}
                   </SelectItem>
-                  {itineraryItems.map((item) => (
-                    <SelectItem key={item.id} value={item.id}>
-                      [{CATEGORY_META[item.category].label}] {item.title}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
-          {/* Split Mode & Participants */}
-          <div className="space-y-3 rounded-md border border-border bg-card p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-mono text-xs font-semibold tracking-wider text-foreground uppercase">
-                分帳方式
-              </span>
+          {!form.isPersonal ? (
+            <>
+              {/* Payers Section (Single / Multi-Payer) */}
+              <div className="space-y-3 rounded-md border border-border bg-card p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-xs font-semibold tracking-wider text-foreground uppercase">
+                    付款／墊付方式
+                  </span>
 
-              <div className="inline-flex rounded-md border border-border bg-surface p-0.5">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={form.splitMode === "equal" ? "default" : "ghost"}
-                  disabled={isSubmitting}
-                  onClick={() => setForm({ ...form, splitMode: "equal" })}
-                  className="h-7 px-2.5 text-xs"
-                >
-                  均分
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={form.splitMode === "custom" ? "default" : "ghost"}
-                  disabled={isSubmitting}
-                  onClick={() => setForm({ ...form, splitMode: "custom" })}
-                  className="h-7 px-2.5 text-xs"
-                >
-                  自訂金額
-                </Button>
-              </div>
-            </div>
-
-            {form.splitMode === "equal" ? (
-              <div className="space-y-2">
-                <div className="flex flex-wrap gap-1.5">
-                  {participants.map((p) => {
-                    const selected = form.equalUserIds.includes(p.userId);
-                    return (
-                      <Button
-                        key={p.userId}
-                        type="button"
-                        size="sm"
-                        variant={selected ? "default" : "outline"}
-                        disabled={isSubmitting}
-                        onClick={() => toggleEqualParticipant(p.userId)}
-                        className={cn(
-                          "h-7 gap-1 px-2.5 text-xs",
-                          !selected && "bg-surface",
-                        )}
-                      >
-                        {selected ? (
-                          <Check className="h-3 w-3" aria-hidden="true" />
-                        ) : null}
-                        <span>{p.userName}</span>
-                      </Button>
-                    );
-                  })}
+                  <div className="inline-flex rounded-md border border-border bg-surface p-0.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      data-testid="payer-mode-single"
+                      variant={form.payerMode === "single" ? "default" : "ghost"}
+                      disabled={isSubmitting}
+                      onClick={() => setForm({ ...form, payerMode: "single" })}
+                      className="h-7 gap-1 px-2.5 text-xs"
+                    >
+                      <UserCheck className="h-3 w-3" aria-hidden="true" />
+                      <span>單人付款</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      data-testid="payer-mode-multi"
+                      variant={form.payerMode === "multi" ? "default" : "ghost"}
+                      disabled={isSubmitting}
+                      onClick={() => setForm({ ...form, payerMode: "multi" })}
+                      className="h-7 gap-1 px-2.5 text-xs"
+                    >
+                      <Users className="h-3 w-3" aria-hidden="true" />
+                      <span>多人墊付</span>
+                    </Button>
+                  </div>
                 </div>
 
-                <p className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                  {equalEstimatePerPerson !== null
-                    ? `共 ${form.equalUserIds.length} 人分攤 · 每人約 ${formatMinorAmount(equalEstimatePerPerson, form.currency)}`
-                    : "請輸入金額並選擇至少一位分攤成員"}
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {participants.map((p) => (
-                  <div
-                    key={p.userId}
-                    className="flex items-center justify-between gap-3"
+                {form.payerMode === "single" ? (
+                  <Select
+                    disabled={isSubmitting}
+                    value={form.paidByUserId}
+                    onValueChange={(paidByUserId) =>
+                      setForm({ ...form, paidByUserId })
+                    }
                   >
-                    <Label
-                      htmlFor={`custom-share-${p.userId}`}
-                      className="min-w-0 flex-1 truncate text-xs"
-                    >
-                      {p.userName}
-                    </Label>
-                    <Input
-                      id={`custom-share-${p.userId}`}
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="0"
-                      disabled={isSubmitting}
-                      className="h-8 w-32 bg-surface text-right font-mono text-xs tabular-nums"
-                      value={form.customShares[p.userId] ?? ""}
-                      onChange={(e) =>
-                        setForm((prev) => ({
-                          ...prev,
-                          customShares: {
-                            ...prev.customShares,
-                            [p.userId]: e.target.value,
-                          },
-                        }))
-                      }
-                    />
+                    <SelectTrigger id="expense-payer" className="bg-surface">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {participants.map((p) => (
+                        <SelectItem key={p.userId} value={p.userId}>
+                          {p.userName}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <div className="space-y-2">
+                    {participants.map((p) => (
+                      <div
+                        key={p.userId}
+                        className="flex items-center justify-between gap-3"
+                      >
+                        <Label
+                          htmlFor={`multi-payer-${p.userId}`}
+                          className="min-w-0 flex-1 truncate text-xs"
+                        >
+                          {p.userName}
+                        </Label>
+                        <Input
+                          id={`multi-payer-${p.userId}`}
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="0"
+                          disabled={isSubmitting}
+                          className="h-8 w-32 bg-surface text-right font-mono text-xs tabular-nums"
+                          value={form.multiPayers[p.userId] ?? ""}
+                          onChange={(e) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              multiPayers: {
+                                ...prev.multiPayers,
+                                [p.userId]: e.target.value,
+                              },
+                            }))
+                          }
+                        />
+                      </div>
+                    ))}
+                    {multiPayerSummary ? (
+                      <p
+                        className={cn(
+                          "font-mono text-[11px] tabular-nums",
+                          multiPayerSummary.diffMinor === 0 &&
+                            !multiPayerSummary.hasInvalid
+                            ? "text-[color:var(--stamp-lodging)]"
+                            : "text-[color:var(--stamp-food)]",
+                        )}
+                      >
+                        {multiPayerSummary.hasInvalid
+                          ? "請輸入有效的墊付金額"
+                          : multiPayerSummary.diffMinor === null
+                            ? "請先輸入上方消費金額"
+                            : multiPayerSummary.diffMinor === 0
+                              ? `墊付總和一致（${formatMinorAmount(multiPayerSummary.sumMinor, form.currency)}）`
+                              : multiPayerSummary.diffMinor > 0
+                                ? `尚差 ${formatMinorAmount(multiPayerSummary.diffMinor, form.currency)}`
+                                : `超出 ${formatMinorAmount(Math.abs(multiPayerSummary.diffMinor), form.currency)}`}
+                      </p>
+                    ) : null}
                   </div>
-                ))}
-
-                {customValidation ? (
-                  <p
-                    className={cn(
-                      "font-mono text-[11px] tabular-nums",
-                      customValidation.diffMinor === 0 &&
-                        !customValidation.hasInvalid
-                        ? "text-[color:var(--stamp-lodging)]"
-                        : "text-[color:var(--stamp-food)]",
-                    )}
-                  >
-                    {customValidation.hasInvalid
-                      ? "請輸入有效數字金額"
-                      : customValidation.diffMinor === null
-                        ? "請先輸入上方支出總金額"
-                        : customValidation.diffMinor === 0
-                          ? `分攤總和一致（${formatMinorAmount(customValidation.sumMinor, form.currency)}）`
-                          : customValidation.diffMinor > 0
-                            ? `尚差 ${formatMinorAmount(customValidation.diffMinor, form.currency)}`
-                            : `超出 ${formatMinorAmount(Math.abs(customValidation.diffMinor), form.currency)}`}
-                  </p>
-                ) : null}
+                )}
               </div>
-            )}
-          </div>
+
+              {/* Split Mode & Participants */}
+              <div className="space-y-3 rounded-md border border-border bg-card p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-xs font-semibold tracking-wider text-foreground uppercase">
+                    分攤方式
+                  </span>
+
+                  <div className="inline-flex rounded-md border border-border bg-surface p-0.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      data-testid="split-mode-equal"
+                      variant={form.splitMode === "equal" ? "default" : "ghost"}
+                      disabled={isSubmitting}
+                      onClick={() => setForm({ ...form, splitMode: "equal" })}
+                      className="h-7 px-2.5 text-xs"
+                    >
+                      平分
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      data-testid="split-mode-ratio"
+                      variant={form.splitMode === "ratio" ? "default" : "ghost"}
+                      disabled={isSubmitting}
+                      onClick={() => setForm({ ...form, splitMode: "ratio" })}
+                      className="h-7 px-2.5 text-xs"
+                    >
+                      按比例
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      data-testid="split-mode-exact"
+                      variant={form.splitMode === "exact" ? "default" : "ghost"}
+                      disabled={isSubmitting}
+                      onClick={() => setForm({ ...form, splitMode: "exact" })}
+                      className="h-7 px-2.5 text-xs"
+                    >
+                      指定金額
+                    </Button>
+                  </div>
+                </div>
+
+                {form.splitMode === "equal" ? (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {participants.map((p) => {
+                        const selected = form.equalUserIds.includes(p.userId);
+                        return (
+                          <Button
+                            key={p.userId}
+                            type="button"
+                            size="sm"
+                            variant={selected ? "default" : "outline"}
+                            disabled={isSubmitting}
+                            onClick={() => toggleEqualParticipant(p.userId)}
+                            className={cn(
+                              "h-7 gap-1 px-2.5 text-xs",
+                              !selected && "bg-surface",
+                            )}
+                          >
+                            {selected ? (
+                              <Check className="h-3 w-3" aria-hidden="true" />
+                            ) : null}
+                            <span>{p.userName}</span>
+                          </Button>
+                        );
+                      })}
+                    </div>
+
+                    {splitPreview ? (
+                      <p
+                        data-testid="split-preview"
+                        className="font-mono text-[11px] text-muted-foreground tabular-nums"
+                      >
+                        明細預覽：
+                        {splitPreview
+                          .map(
+                            (s) =>
+                              `${s.userName} ${formatMinorAmount(s.shareMinor, form.currency)}`,
+                          )
+                          .join(" · ")}
+                      </p>
+                    ) : (
+                      <p className="font-mono text-[11px] text-muted-foreground">
+                        請輸入金額並選擇至少一位分攤成員
+                      </p>
+                    )}
+                  </div>
+                ) : form.splitMode === "ratio" ? (
+                  <div className="space-y-2">
+                    {participants.map((p) => (
+                      <div
+                        key={p.userId}
+                        className="flex items-center justify-between gap-3"
+                      >
+                        <Label
+                          htmlFor={`ratio-weight-${p.userId}`}
+                          className="min-w-0 flex-1 truncate text-xs"
+                        >
+                          {p.userName}
+                        </Label>
+                        <div className="flex items-center gap-1.5">
+                          <Input
+                            id={`ratio-weight-${p.userId}`}
+                            type="text"
+                            inputMode="decimal"
+                            placeholder="1"
+                            disabled={isSubmitting}
+                            className="h-8 w-24 bg-surface text-right font-mono text-xs tabular-nums"
+                            value={form.ratioWeights[p.userId] ?? ""}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                ratioWeights: {
+                                  ...prev.ratioWeights,
+                                  [p.userId]: e.target.value,
+                                },
+                              }))
+                            }
+                          />
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            份
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+
+                    {splitPreview ? (
+                      <p
+                        data-testid="split-preview"
+                        className="font-mono text-[11px] text-muted-foreground tabular-nums"
+                      >
+                        含稅實得：
+                        {splitPreview
+                          .map(
+                            (s) =>
+                              `${s.userName} ${formatMinorAmount(s.shareMinor, form.currency)}`,
+                          )
+                          .join(" · ")}
+                      </p>
+                    ) : (
+                      <p className="font-mono text-[11px] text-muted-foreground">
+                        填寫 0 表示不參與此筆分攤；除不盡餘數將依序自動分配。
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {participants.map((p) => (
+                      <div
+                        key={p.userId}
+                        className="flex items-center justify-between gap-3"
+                      >
+                        <Label
+                          htmlFor={`custom-share-${p.userId}`}
+                          className="min-w-0 flex-1 truncate text-xs"
+                        >
+                          {p.userName}
+                        </Label>
+                        <Input
+                          id={`custom-share-${p.userId}`}
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="0"
+                          disabled={isSubmitting}
+                          className="h-8 w-32 bg-surface text-right font-mono text-xs tabular-nums"
+                          value={form.exactShares[p.userId] ?? ""}
+                          onChange={(e) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              exactShares: {
+                                ...prev.exactShares,
+                                [p.userId]: e.target.value,
+                              },
+                            }))
+                          }
+                        />
+                      </div>
+                    ))}
+
+                    {exactValidation ? (
+                      <p
+                        className={cn(
+                          "font-mono text-[11px] tabular-nums",
+                          exactValidation.diffMinor === 0 &&
+                            !exactValidation.hasInvalid
+                            ? "text-[color:var(--stamp-lodging)]"
+                            : "text-[color:var(--stamp-food)]",
+                        )}
+                      >
+                        {exactValidation.hasInvalid
+                          ? "請輸入有效數字金額"
+                          : exactValidation.diffMinor === null
+                            ? "請先輸入上方消費金額"
+                            : exactValidation.diffMinor === 0
+                              ? `分攤總和一致（${formatMinorAmount(exactValidation.sumMinor, form.currency)}）`
+                              : exactValidation.diffMinor > 0
+                                ? `尚差 ${formatMinorAmount(exactValidation.diffMinor, form.currency)}`
+                                : `超出 ${formatMinorAmount(Math.abs(exactValidation.diffMinor), form.currency)}`}
+                      </p>
+                    ) : null}
+                  </div>
+                )}
+              </div>
+            </>
+          ) : null}
 
           <div className="space-y-1.5">
             <Label htmlFor="expense-notes">備註（可選）</Label>

@@ -12,6 +12,7 @@ import {
   type TransitMode,
   type TripRole,
 } from "@/db/schema";
+import { sanitizeLockedFxRates } from "@/lib/fx";
 import { isValidLocalPhone } from "@/lib/itinerary-ops";
 import { isSafeHttpUrl, isValidCoordinates } from "@/lib/maps";
 import { sanitizeStructuredMeta } from "@/lib/validations/ticket";
@@ -136,6 +137,13 @@ export function sanitizeTripRecord(raw: TripRecord): TripRecord {
     centerLng: hasValidCenter ? (raw.centerLng as number) : null,
     emergencyInfo: sanitizeEmergencyInfo(raw.emergencyInfo),
     quickLinks: sanitizeQuickLinks(raw.quickLinks),
+    lockedFxRates: sanitizeLockedFxRates(raw.lockedFxRates, raw.baseCurrency),
+    budgetLimitMinor:
+      typeof raw.budgetLimitMinor === "number" &&
+      Number.isInteger(raw.budgetLimitMinor) &&
+      raw.budgetLimitMinor >= 0
+        ? raw.budgetLimitMinor
+        : null,
     createdAt: toValidDate(raw.createdAt),
     updatedAt: toValidDate(raw.updatedAt),
   };

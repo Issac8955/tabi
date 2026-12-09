@@ -12,6 +12,17 @@ export function parseMajorAmountToMinor(
   raw: string,
   currency: string,
 ): number | null {
+  const minor = parseNonNegativeMajorAmountToMinor(raw, currency);
+  if (minor === null || minor <= 0) {
+    return null;
+  }
+  return minor;
+}
+
+export function parseNonNegativeMajorAmountToMinor(
+  raw: string,
+  currency: string,
+): number | null {
   const trimmed = raw.trim();
   if (!/^\d+(?:\.\d+)?$/.test(trimmed)) {
     return null;
@@ -30,7 +41,7 @@ export function parseMajorAmountToMinor(
 
   if (
     !Number.isSafeInteger(minor) ||
-    minor <= 0 ||
+    minor < 0 ||
     minor > MAX_AMOUNT_MINOR
   ) {
     return null;
@@ -125,4 +136,60 @@ export function formatExchangeRateMicros(micros: number): string {
     .replace(/0+$/, "");
 
   return frac.length > 0 ? `${whole}.${frac}` : `${whole}`;
+}
+
+const RATE_NANOS_SCALE = 1_000_000_000;
+
+/**
+ * Converts `amountMinor` from `sourceCurrency` to `baseCurrency` using a
+ * floating-point rate (`1 unit of sourceCurrency = rateToBase units of baseCurrency`).
+ * Uses BigInt half-up rounding with 10^9 rate precision to avoid float drift.
+ */
+export function convertMinorByRate(
+  amountMinor: number,
+  sourceCurrency: string,
+  baseCurrency: string,
+  rateToBase: number,
+): number {
+  const normalizedSource = sourceCurrency.trim().toUpperCase();
+  const normalizedBase = baseCurrency.trim().toUpperCase();
+
+  if (normalizedSource === normalizedBase) {
+    return amountMinor;
+  }
+
+  if (!Number.isFinite(rateToBase) || rateToBase <= 0 || amountMinor === 0) {
+    return 0;
+  }
+
+  const sourceExp = getCurrencyExponent(normalizedSource);
+  const baseExp = getCurrencyExponent(normalizedBase);
+  const scaledRate = Math.max(1, Math.round(rateToBase * RATE_NANOS_SCALE));
+
+  const isNegative = amountMinor < 0;
+  const absAmount = BigInt(Math.abs(Math.trunc(amountMinor)));
+
+  const numerator =
+    absAmount * BigInt(scaledRate) * BigInt(10 ** baseExp);
+  const denominator = BigInt(RATE_NANOS_SCALE) * BigInt(10 ** sourceExp);
+
+  const rounded = (numerator + denominator / 2n) / denominator;
+  const result = Number(rounded);
+  return isNegative ? -result : result;
+}
+
+export function rateFloatToMicros(rate: number): number {
+  if (!Number.isFinite(rate) || rate <= 0) {
+    return 0;
+  }
+  const micros = Math.round(rate * EXCHANGE_RATE_SCALE);
+  return Math.min(MAX_RATE_MICROS, Math.max(1, micros));
+}
+
+export function formatRateNumber(rate: number): string {
+  if (!Number.isFinite(rate) || rate <= 0) {
+    return "";
+  }
+  const fixed = rate >= 1 ? rate.toFixed(4) : rate.toFixed(6);
+  return fixed.replace(/\.?0+$/, "");
 }

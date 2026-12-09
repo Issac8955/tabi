@@ -8,7 +8,9 @@ import {
   isValidIsoDate,
 } from "@/lib/date";
 import { isValidLocalPhone } from "@/lib/itinerary-ops";
+import { MAX_FX_RATE } from "@/lib/fx";
 import { isSafeHttpUrl } from "@/lib/maps";
+import { MAX_AMOUNT_MINOR } from "@/lib/money";
 
 export const MAX_TRIP_DAYS = 365;
 
@@ -162,6 +164,47 @@ export function sanitizeQuickLinks(
   return safeLinks;
 }
 
+export const lockedFxRatesSchema = z
+  .record(
+    z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z]{3}$/, "貨幣代碼須為 3 碼大寫英文字母"),
+    z
+      .number({ message: "匯率須為數字" })
+      .finite("匯率數值無效")
+      .positive("所有鎖定匯率必須大於 0")
+      .max(MAX_FX_RATE, "匯率數值超出上限"),
+  )
+  .nullable()
+  .transform((rates): Record<string, number> | null => {
+    if (!rates) return null;
+    const normalized: Record<string, number> = {};
+    for (const [key, val] of Object.entries(rates)) {
+      normalized[key.trim().toUpperCase()] = val;
+    }
+    return Object.keys(normalized).length > 0 ? normalized : null;
+  });
+
+export const budgetLimitMinorSchema = z
+  .number({ message: "預算上限須為整數" })
+  .int("預算上限須為整數最小貨幣單位")
+  .min(0, "預算上限不可小於 0")
+  .max(MAX_AMOUNT_MINOR, "預算上限超出系統上限")
+  .nullable();
+
+export const updateTripFinanceSettingsSchema = z
+  .object({
+    lockedFxRates: lockedFxRatesSchema.optional(),
+    budgetLimitMinor: budgetLimitMinorSchema.optional(),
+  })
+  .refine(
+    (data) =>
+      data.lockedFxRates !== undefined || data.budgetLimitMinor !== undefined,
+    "請提供至少一項旅程財務設定（鎖定匯率或預算上限）",
+  );
+
 const tripBaseSchema = z.object({
   title: z
     .string()
@@ -210,6 +253,8 @@ const tripBaseSchema = z.object({
     .transform((value) => value ?? null),
   emergencyInfo: emergencyInfoSchema.optional().nullable(),
   quickLinks: quickLinksSchema.optional(),
+  lockedFxRates: lockedFxRatesSchema.optional(),
+  budgetLimitMinor: budgetLimitMinorSchema.optional(),
 });
 
 function validateTripDateRange(
@@ -257,3 +302,9 @@ export const deleteTripConfirmSchema = z.object({
 export type CreateTripInput = z.input<typeof createTripSchema>;
 export type UpdateTripInput = z.input<typeof updateTripSchema>;
 export type ParsedTripInput = z.output<typeof createTripSchema>;
+export type UpdateTripFinanceSettingsInput = z.input<
+  typeof updateTripFinanceSettingsSchema
+>;
+export type ParsedTripFinanceSettingsInput = z.output<
+  typeof updateTripFinanceSettingsSchema
+>;

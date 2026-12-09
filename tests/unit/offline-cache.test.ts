@@ -53,6 +53,8 @@ const sampleTrip: TripRecord = {
   centerLng: null,
   emergencyInfo: null,
   quickLinks: null,
+  lockedFxRates: null,
+  budgetLimitMinor: null,
   createdAt: new Date("2026-03-01T00:00:00Z"),
   updatedAt: new Date("2026-03-02T00:00:00Z"),
 };

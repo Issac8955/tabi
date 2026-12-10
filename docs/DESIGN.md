@@ -106,7 +106,39 @@ Tabi 的介面參考實體登機證、車票票根與紙本旅遊手帳，並為
 
 ---
 
-## 八、禁用清單（Anti-AI-Slop Rules）
+## 八、M2 新增介面元件規範（分日色票、印章、交通卡與同行者模式）
+
+### 1. 全旅程分日路線色票與常駐地標標記（`DAY_ROUTE_COLORS` & `trip_pins`）
+- **分日路線 7 色輪替**：全旅程互動地圖與圖層篩選按鈕依 `dayIndex % 7` 輪替採用低飽和紙感墨水色票：
+  - Day 1：`#2B4C7E`（航班藍）
+  - Day 2：`#C84B31`（硃砂紅）
+  - Day 3：`#2D6A4F`（松葉綠）
+  - Day 4：`#C97B2A`（琥珀橘）
+  - Day 5：`#4A5D73`（鐵道藍灰）
+  - Day 6：`#7B4B6A`（梅紫）
+  - Day 7：`#5C574F`（石墨灰）
+- **5 類常駐地標短碼標記（`TRIP_PIN_CATEGORY_META`）**：於路線地圖以獨立 `.tabi-leaflet-pin-marker` 圖釘呈現，不受單日開關隱藏：`hotel`（酒店／宿，`--stamp-lodging`）、`station`（車站／站，`--stamp-transit`）、`convenience`（便利店／店，`--stamp-attraction`）、`meeting`（集合點／集，`--stamp-flight`）、`other`（參考地標／標，`--stamp-other`）。
+
+### 2. 預訂狀態印章（`BookingStatusStamp`）
+- 沿用 `1px` 邊框與 `12%` 印章底色之等寬小標籤（`font-mono text-[10px]`）：
+  - `unbooked`（未訂，`--stamp-other`）
+  - `booked`（已預約，`--stamp-lodging`）
+  - `waitlist`（候補，`--stamp-attraction`）
+  - `cancelled`（已取消，`--stamp-food`，配合標題 `line-through`）
+
+### 3. 交通銜接卡（`TransitMetaStrip`）
+- 內嵌於行程票根右側的虛線票根區（`border border-dashed border-border bg-card`），支援 8 種交通模式（鐵路、巴士、航班、自駕、包車、渡輪、步行、其他）。
+- 以 `JetBrains Mono` + `tabular-nums` 等寬呈現車次／路線名稱、月台／閘口、車程時間、預估車費與接駁備註，確保班次與時間對齊清晰可辨。
+
+### 4. 同行者大字精簡模式（`PublicShareCompanionView`）
+- 專為不擅操作複雜編輯器的長輩／同行旅伴設計，採用高對比單欄卡片排版：
+  - 放大集合時間徽章（`text-base font-bold font-mono`）、地點標題（`text-xl font-bold`）與地址字級（`text-base`）。
+  - 每站提供全寬／大尺寸「問路／的士全屏卡」按鈕（`h-10`），一鍵展開 `.scanner-safe` 純白黑字大字地址卡與撥號按鈕。
+  - 預設隱藏所有團隊與個人票證憑證，僅在 `owner` 主動啟用 `showSharedTickets` 時才顯示團隊共用票證（`private` 票證永不公開）。
+
+---
+
+## 九、禁用清單（Anti-AI-Slop Rules）
 
 在 Tabi 任何頁面與元件中，**嚴禁出現以下設計反模式**：
 

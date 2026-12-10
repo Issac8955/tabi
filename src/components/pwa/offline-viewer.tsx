@@ -11,11 +11,15 @@ import {
   Compass,
   Luggage,
   MapPin,
+  Maximize2,
   QrCode,
+  Receipt,
   ShieldAlert,
   Ticket,
   Wifi,
 } from "lucide-react";
+import { LocalAddressDialog } from "@/components/itinerary/local-address-dialog";
+import { SpanBannerStrip } from "@/components/itinerary/span-banner-strip";
 import { TodayViewPanel } from "@/components/itinerary/today-view-panel";
 import { ThemeSwitcher } from "@/components/theme/theme-switcher";
 import { TicketCheckinDialog } from "@/components/tickets/ticket-checkin-dialog";
@@ -30,6 +34,8 @@ import { Card } from "@/components/ui/card";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { PACKING_CATEGORY_META } from "@/lib/constants";
 import { addDaysToIsoDate } from "@/lib/date";
+import { computeSpanBannersByDayId } from "@/lib/itinerary-ops";
+import { formatMinorAmount } from "@/lib/money";
 import {
   formatOfflineSyncTime,
   listActiveUserSnapshots,
@@ -37,17 +43,20 @@ import {
 } from "@/lib/offline-cache";
 import { computeTodayViewState } from "@/lib/today-view";
 import { cn } from "@/lib/utils";
+import type { ItineraryItemRecord } from "@/services/itinerary";
 
 export function OfflineViewer() {
   const isOnline = useOnlineStatus();
   const [loading, setLoading] = useState(true);
   const [snapshots, setSnapshots] = useState<OfflineTripSnapshot[]>([]);
   const [selectedTripId, setSelectedTripId] = useState<string>("");
-  const [activeTab, setActiveTab] = useState<"today" | "tickets" | "packing">(
-    "today",
-  );
+  const [activeTab, setActiveTab] = useState<
+    "today" | "tickets" | "packing" | "expenses"
+  >("today");
   const [checkinTicket, setCheckinTicket] =
     useState<TicketPassCardData | null>(null);
+  const [addressTarget, setAddressTarget] =
+    useState<ItineraryItemRecord | null>(null);
   const [emergencyOpen, setEmergencyOpen] = useState(false);
 
   useEffect(() => {
@@ -99,12 +108,30 @@ export function OfflineViewer() {
     if (!selectedSnapshot || !selectedSnapshot.hasItinerary) {
       return [];
     }
+    const spanBannersByDayId = computeSpanBannersByDayId(
+      selectedSnapshot.days,
+      selectedSnapshot.items,
+    );
     return selectedSnapshot.days.map((day) => ({
       day,
       date: addDaysToIsoDate(selectedSnapshot.trip.startDate, day.dayNumber - 1),
+      spanBanners: spanBannersByDayId.get(day.id) ?? [],
       items: selectedSnapshot.items
         .filter(
-          (item) => item.status === "scheduled" && item.tripDayId === day.id,
+          (item) =>
+            item.status === "scheduled" &&
+            item.tripDayId === day.id &&
+            !item.isPlanB &&
+            !item.spanEndDayId,
+        )
+        .sort((a, b) => a.sortOrder - b.sortOrder),
+      planBItems: selectedSnapshot.items
+        .filter(
+          (item) =>
+            item.status === "scheduled" &&
+            item.tripDayId === day.id &&
+            item.isPlanB &&
+            !item.spanEndDayId,
         )
         .sort((a, b) => a.sortOrder - b.sortOrder),
     }));
@@ -119,6 +146,7 @@ export function OfflineViewer() {
     () => selectedSnapshot?.packingItems ?? [],
     [selectedSnapshot],
   );
+  const cachedExpensesSummary = selectedSnapshot?.expensesSummary ?? null;
 
   return (
     <main className="tabi-page-enter mx-auto min-h-screen w-full max-w-3xl space-y-6 px-4 py-8">
@@ -210,10 +238,10 @@ export function OfflineViewer() {
 
         <div className="space-y-2 bg-surface px-5 py-4">
           <h1 className="text-xl font-bold tracking-tight text-foreground">
-            離線行程、票務與緊急小卡備忘
+            離線行程、票務、清單與分帳摘要備忘
           </h1>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            僅供唯讀查閱已同步至本機之今日行程、緊急小卡、多格式條碼票證與打包清單。登出後本機離線資料將立即清除。
+            僅供唯讀查閱已同步至本機之行程時間軸（含跨日橫幅與問路卡）、緊急小卡、多格式條碼票證、打包清單與分帳摘要。登出後本機離線資料與快取將徹底清除。
           </p>
         </div>
       </Card>
@@ -334,6 +362,17 @@ export function OfflineViewer() {
               <Luggage className="h-3.5 w-3.5" aria-hidden="true" />
               <span>準備清單（{cachedPackingItems.length}）</span>
             </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={activeTab === "expenses" ? "default" : "ghost"}
+              onClick={() => setActiveTab("expenses")}
+              data-testid="offline-tab-expenses"
+              className="h-8 gap-1.5 px-3 text-xs"
+            >
+              <Receipt className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>分帳摘要</span>
+            </Button>
           </div>
 
           {activeTab === "today" ? (
@@ -341,61 +380,100 @@ export function OfflineViewer() {
               <div className="space-y-6">
                 <TodayViewPanel trip={selectedSnapshot.trip} state={todayState} />
 
-                {scheduledDaysSummary.length > 0 && todayState.phase !== "after" ? (
+                {scheduledDaysSummary.length > 0 ? (
                   <section className="space-y-3 border-t border-dashed border-border pt-4">
                     <h3 className="font-mono text-xs font-semibold tracking-wider text-muted-foreground uppercase">
                       ALL CACHED DAYS · 全部已快取天數
                     </h3>
                     <div className="space-y-2.5">
-                      {scheduledDaysSummary.map(({ day, date, items }) => (
-                        <Card
-                          key={day.id}
-                          className="overflow-hidden border-border bg-surface"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2">
-                            <span className="font-mono text-xs font-semibold text-foreground tabular-nums">
-                              DAY {String(day.dayNumber).padStart(2, "0")} · {date}
-                            </span>
-                            {day.title ? (
-                              <span className="text-xs text-muted-foreground">
-                                {day.title}
+                      {scheduledDaysSummary.map(
+                        ({ day, date, spanBanners, items, planBItems }) => (
+                          <Card
+                            key={day.id}
+                            data-testid={`offline-day-${day.dayNumber}`}
+                            className="overflow-hidden border-border bg-surface"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2">
+                              <span className="font-mono text-xs font-semibold text-foreground tabular-nums">
+                                DAY {String(day.dayNumber).padStart(2, "0")} · {date}
                               </span>
+                              {day.title ? (
+                                <span className="text-xs text-muted-foreground">
+                                  {day.title}
+                                </span>
+                              ) : null}
+                            </div>
+
+                            {spanBanners.length > 0 ? (
+                              <div className="border-b border-dashed border-border bg-card/40 p-3">
+                                <SpanBannerStrip
+                                  banners={spanBanners}
+                                  destination={selectedSnapshot.trip.destination}
+                                />
+                              </div>
                             ) : null}
-                          </div>
-                          {items.length === 0 ? (
-                            <p className="px-4 py-3 text-xs text-muted-foreground">
-                              當日未排程項目。
-                            </p>
-                          ) : (
-                            <ul className="divide-y divide-dashed divide-border">
-                              {items.map((item) => (
-                                <li
-                                  key={item.id}
-                                  className="flex items-start gap-3 px-4 py-2.5 text-xs"
-                                >
-                                  <span className="w-14 shrink-0 font-mono font-semibold text-foreground tabular-nums">
-                                    {item.startTime || "彈性"}
-                                  </span>
-                                  <div className="min-w-0 flex-1 space-y-0.5">
-                                    <p className="break-words font-medium text-foreground">
-                                      {item.title}
-                                    </p>
-                                    {item.localAddress ||
-                                    item.address ||
-                                    item.locationName ? (
-                                      <p className="break-words text-muted-foreground">
+
+                            {items.length === 0 ? (
+                              <p className="px-4 py-3 text-xs text-muted-foreground">
+                                當日未排程項目。
+                              </p>
+                            ) : (
+                              <ul className="divide-y divide-dashed divide-border">
+                                {items.map((item) => (
+                                  <li
+                                    key={item.id}
+                                    className="flex flex-wrap items-start justify-between gap-2 px-4 py-2.5 text-xs"
+                                  >
+                                    <div className="flex min-w-0 flex-1 items-start gap-3">
+                                      <span className="w-14 shrink-0 font-mono font-semibold text-foreground tabular-nums">
+                                        {item.startTime || "彈性"}
+                                      </span>
+                                      <div className="min-w-0 flex-1 space-y-0.5">
+                                        <p className="break-words font-medium text-foreground">
+                                          {item.title}
+                                        </p>
                                         {item.localAddress ||
-                                          item.address ||
-                                          item.locationName}
-                                      </p>
-                                    ) : null}
-                                  </div>
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                        </Card>
-                      ))}
+                                        item.address ||
+                                        item.locationName ? (
+                                          <p className="break-words text-muted-foreground">
+                                            {item.localAddress ||
+                                              item.address ||
+                                              item.locationName}
+                                          </p>
+                                        ) : null}
+                                      </div>
+                                    </div>
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={() => setAddressTarget(item)}
+                                      className="h-7 shrink-0 bg-card px-2 text-[11px]"
+                                    >
+                                      <Maximize2
+                                        className="h-3 w-3"
+                                        aria-hidden="true"
+                                      />
+                                      <span>出示當地地址</span>
+                                    </Button>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+
+                            {planBItems.length > 0 ? (
+                              <div className="border-t border-dashed border-border bg-card/50 px-4 py-2.5 text-xs">
+                                <p className="font-mono text-[10px] font-semibold text-muted-foreground uppercase">
+                                  PLAN B · 備案（{planBItems.length}）
+                                </p>
+                                <p className="mt-1 break-words text-muted-foreground">
+                                  {planBItems.map((p) => p.title).join(" · ")}
+                                </p>
+                              </div>
+                            ) : null}
+                          </Card>
+                        ),
+                      )}
                     </div>
                   </section>
                 ) : null}
@@ -423,65 +501,269 @@ export function OfflineViewer() {
                 ))}
               </div>
             )
-          ) : cachedPackingItems.length === 0 ? (
-            <Card className="border-dashed border-border bg-card p-6 text-center text-xs text-muted-foreground">
-              {selectedSnapshot.hasPacking
-                ? "此旅程目前沒有準備清單項目。"
-                : "尚未同步此旅程的打包與待辦清單（請於線上開啟「準備」頁即可快取）。"}
+          ) : activeTab === "packing" ? (
+            cachedPackingItems.length === 0 ? (
+              <Card className="border-dashed border-border bg-card p-6 text-center text-xs text-muted-foreground">
+                {selectedSnapshot.hasPacking
+                  ? "此旅程目前沒有準備清單項目。"
+                  : "尚未同步此旅程的打包與待辦清單（請於線上開啟「準備」頁即可快取）。"}
+              </Card>
+            ) : (
+              <Card className="divide-y divide-dashed divide-border border-border bg-surface">
+                {cachedPackingItems.map((item) => {
+                  const catMeta = PACKING_CATEGORY_META[item.category];
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        {item.isChecked ? (
+                          <CheckCircle2
+                            className="h-4 w-4 shrink-0 text-[color:var(--stamp-lodging)]"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Circle
+                            className="h-4 w-4 shrink-0 text-muted-foreground"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span
+                          className={cn(
+                            "break-words font-medium",
+                            item.isChecked
+                              ? "text-muted-foreground line-through"
+                              : "text-foreground",
+                          )}
+                        >
+                          {item.title}
+                        </span>
+                      </div>
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5 font-mono text-[11px]">
+                        <span className="rounded-sm border border-border bg-card px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                          {item.scope === "personal" ? "個人裝備" : "團隊共用"}
+                        </span>
+                        {item.isTodo ? (
+                          <span
+                            style={{
+                              color: "var(--stamp-food)",
+                              borderColor: "var(--stamp-food)",
+                            }}
+                            className="rounded-sm border px-1.5 py-0.5 text-[10px]"
+                          >
+                            待辦
+                          </span>
+                        ) : null}
+                        <span
+                          style={{
+                            color: catMeta.cssVar,
+                            borderColor: catMeta.cssVar,
+                          }}
+                          className="rounded-sm border px-1.5 py-0.5 text-[10px]"
+                        >
+                          {catMeta.label}
+                        </span>
+                        <span className="text-muted-foreground tabular-nums">
+                          x{item.quantity}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </Card>
+            )
+          ) : !cachedExpensesSummary ? (
+            <Card
+              data-testid="offline-expenses-empty"
+              className="border-dashed border-border bg-card p-6 text-center text-xs text-muted-foreground"
+            >
+              尚未同步此旅程的分帳摘要（請於線上開啟「分帳」頁或按「更新離線快照」即可快取）。
             </Card>
           ) : (
-            <Card className="divide-y divide-dashed divide-border border-border bg-surface">
-              {cachedPackingItems.map((item) => {
-                const catMeta = PACKING_CATEGORY_META[item.category];
-                return (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs"
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      {item.isChecked ? (
-                        <CheckCircle2
-                          className="h-4 w-4 shrink-0 text-[color:var(--stamp-lodging)]"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <Circle
-                          className="h-4 w-4 shrink-0 text-muted-foreground"
-                          aria-hidden="true"
-                        />
+            <div data-testid="offline-expenses-summary" className="space-y-4">
+              <Card className="overflow-hidden border-border bg-card">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/45 px-4 py-2.5 font-mono text-xs">
+                  <span className="font-semibold text-foreground">
+                    EXPENSE LEDGER SNAPSHOT · {cachedExpensesSummary.baseCurrency}
+                  </span>
+                  <span className="text-muted-foreground tabular-nums">
+                    公帳 {cachedExpensesSummary.groupExpenseCount} 筆 · 個人{" "}
+                    {cachedExpensesSummary.personalExpenseCount} 筆
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 bg-surface p-4 sm:grid-cols-3">
+                  <div className="rounded-sm border border-border bg-card p-3">
+                    <p className="font-mono text-[10px] text-muted-foreground uppercase">
+                      團體總花費
+                    </p>
+                    <p className="mt-1 font-mono text-base font-bold text-foreground tabular-nums">
+                      {formatMinorAmount(
+                        cachedExpensesSummary.totalBaseMinor,
+                        cachedExpensesSummary.baseCurrency,
                       )}
-                      <span
-                        className={cn(
-                          "break-words font-medium",
-                          item.isChecked
-                            ? "text-muted-foreground line-through"
-                            : "text-foreground",
+                    </p>
+                    {cachedExpensesSummary.budgetLimitMinor !== null ? (
+                      <p className="mt-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
+                        預算上限{" "}
+                        {formatMinorAmount(
+                          cachedExpensesSummary.budgetLimitMinor,
+                          cachedExpensesSummary.baseCurrency,
                         )}
-                      >
-                        {item.title}
-                      </span>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5 font-mono text-[11px]">
-                      <span
-                        style={{
-                          color: catMeta.cssVar,
-                          borderColor: catMeta.cssVar,
-                        }}
-                        className="rounded-sm border px-1.5 py-0.5 text-[10px]"
-                      >
-                        {catMeta.label}
-                      </span>
-                      <span className="text-muted-foreground tabular-nums">
-                        x{item.quantity}
-                      </span>
-                    </div>
+                      </p>
+                    ) : null}
                   </div>
-                );
-              })}
-            </Card>
+
+                  <div className="rounded-sm border border-border bg-card p-3">
+                    <p className="font-mono text-[10px] text-muted-foreground uppercase">
+                      我的旅費合計
+                    </p>
+                    <p className="mt-1 font-mono text-base font-bold text-foreground tabular-nums">
+                      {formatMinorAmount(
+                        cachedExpensesSummary.myTotalBaseMinor,
+                        cachedExpensesSummary.baseCurrency,
+                      )}
+                    </p>
+                    <p className="mt-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
+                      分攤{" "}
+                      {formatMinorAmount(
+                        cachedExpensesSummary.mySharedBaseMinor,
+                        cachedExpensesSummary.baseCurrency,
+                      )}{" "}
+                      · 個人{" "}
+                      {formatMinorAmount(
+                        cachedExpensesSummary.myPersonalBaseMinor,
+                        cachedExpensesSummary.baseCurrency,
+                      )}
+                    </p>
+                  </div>
+
+                  <div className="rounded-sm border border-border bg-card p-3">
+                    <p className="font-mono text-[10px] text-muted-foreground uppercase">
+                      原幣別小計
+                    </p>
+                    {cachedExpensesSummary.subtotalsByCurrency.length === 0 ? (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        尚無團體支出
+                      </p>
+                    ) : (
+                      <div className="mt-1 flex flex-wrap gap-1.5 font-mono text-xs text-foreground tabular-nums">
+                        {cachedExpensesSummary.subtotalsByCurrency.map((sub) => (
+                          <span
+                            key={sub.currency}
+                            className="rounded-sm border border-border bg-surface px-1.5 py-0.5"
+                          >
+                            {formatMinorAmount(sub.totalMinor, sub.currency)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </Card>
+
+              <Card className="overflow-hidden border-border bg-card">
+                <div className="border-b border-border bg-secondary/45 px-4 py-2.5 font-mono text-xs font-semibold text-foreground">
+                  PER-CURRENCY SETTLEMENT · 分幣種結算建議
+                </div>
+
+                {cachedExpensesSummary.currencySettlements.length === 0 ? (
+                  <p className="bg-surface px-4 py-5 text-center text-xs text-muted-foreground">
+                    目前沒有待結算的跨成員欠款。
+                  </p>
+                ) : (
+                  <div className="divide-y divide-dashed divide-border bg-surface">
+                    {cachedExpensesSummary.currencySettlements.map((group) => (
+                      <div key={group.currency} className="space-y-2 p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono text-xs font-bold text-foreground tabular-nums">
+                            {group.currency} · 合計{" "}
+                            {formatMinorAmount(group.totalMinor, group.currency)}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] tabular-nums">
+                            <span className="text-muted-foreground">
+                              已銷帳{" "}
+                              {formatMinorAmount(
+                                group.settledTotalMinor,
+                                group.currency,
+                              )}
+                            </span>
+                            {group.hasOverpayment ? (
+                              <span
+                                style={{
+                                  color: "var(--stamp-attraction)",
+                                  borderColor: "var(--stamp-attraction)",
+                                }}
+                                className="rounded-sm border px-1.5 py-0.5 text-[10px]"
+                              >
+                                已超額還款
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        {group.transfers.length === 0 ? (
+                          <p className="text-xs text-[color:var(--stamp-lodging)]">
+                            此幣種已全部結清。
+                          </p>
+                        ) : (
+                          <ul className="space-y-1.5">
+                            {group.transfers.map((tr, idx) => (
+                              <li
+                                key={`${group.currency}-${idx}`}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-border bg-card px-3 py-2 text-xs"
+                              >
+                                <span className="text-foreground">
+                                  <strong className="font-semibold">
+                                    {tr.fromUserName}
+                                  </strong>{" "}
+                                  應付給{" "}
+                                  <strong className="font-semibold">
+                                    {tr.toUserName}
+                                  </strong>
+                                </span>
+                                <span className="font-mono font-semibold text-foreground tabular-nums">
+                                  {formatMinorAmount(tr.amountMinor, group.currency)}
+                                  {tr.approxBaseMinor !== null &&
+                                  group.currency !==
+                                    cachedExpensesSummary.baseCurrency
+                                    ? `（約 ${formatMinorAmount(tr.approxBaseMinor, cachedExpensesSummary.baseCurrency)}）`
+                                    : ""}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+            </div>
           )}
         </div>
       )}
+
+      {selectedSnapshot ? (
+        <LocalAddressDialog
+          open={Boolean(addressTarget)}
+          onOpenChange={(open) => {
+            if (!open) {
+              setAddressTarget(null);
+            }
+          }}
+          title={addressTarget?.title ?? ""}
+          destination={selectedSnapshot.trip.destination}
+          localName={addressTarget?.localName ?? null}
+          localAddress={addressTarget?.localAddress ?? null}
+          localPhone={addressTarget?.localPhone ?? null}
+          address={addressTarget?.address ?? null}
+          locationName={addressTarget?.locationName ?? null}
+          lat={addressTarget?.lat ?? null}
+          lng={addressTarget?.lng ?? null}
+        />
+      ) : null}
 
       {checkinTicket && selectedSnapshot ? (
         <TicketCheckinDialog

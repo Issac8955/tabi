@@ -7,9 +7,11 @@ import {
   getTripSnapshot,
   listActiveUserSnapshots,
   listUserTripSnapshots,
+  saveTripExpensesSnapshot,
   saveTripItinerarySnapshot,
   saveTripPackingSnapshot,
   saveTripTicketsSnapshot,
+  type OfflineExpensesSummary,
 } from "@/lib/offline-cache";
 import { performSignOut } from "@/lib/sign-out";
 import type { ItineraryItemRecord } from "@/services/itinerary";
@@ -279,7 +281,11 @@ describe("offline snapshot cache and user isolation", () => {
     const activeAfterClear = await listActiveUserSnapshots(store);
     expect(activeAfterClear).toEqual({ userId: null, snapshots: [] });
     expect(storage.keysSnapshot()).toEqual(["unrelated:pref"]);
-    expect(deletedCaches).toEqual(["tabi-static-v1", "tabi-shell-v1"]);
+    expect(deletedCaches).toEqual([
+      "tabi-static-v1",
+      "tabi-shell-v1",
+      "other-app-cache",
+    ]);
     expect(postedMessages).toEqual([{ type: "CLEAR_TABI_CACHES" }]);
     expect(unregisterMock).toHaveBeenCalledTimes(1);
   });
@@ -438,5 +444,77 @@ describe("offline snapshot cache and user isolation", () => {
     expect(saved.hasPacking).toBe(true);
     expect(saved.packingItems).toHaveLength(1);
     expect(saved.packingItems[0]?.title).toBe("護照正本");
+  });
+
+  it("saves and sanitizes expensesSummary alongside itinerary/tickets/packing without leaking across users", async () => {
+    const storage = createMemoryStorage();
+    const store = createLocalStorageSnapshotStore(storage);
+
+    const summary: OfflineExpensesSummary = {
+      baseCurrency: "hkd",
+      totalBaseMinor: 36500,
+      budgetLimitMinor: 100000,
+      groupExpenseCount: 2,
+      personalExpenseCount: 1,
+      myTotalBaseMinor: 71000,
+      mySharedBaseMinor: 21000,
+      myPersonalBaseMinor: 50000,
+      subtotalsByCurrency: [
+        { currency: "jpy", totalMinor: 3300 },
+        { currency: "HKD", totalMinor: 20000 },
+      ],
+      currencySettlements: [
+        {
+          currency: "jpy",
+          totalMinor: 3300,
+          settledTotalMinor: 500,
+          hasOverpayment: false,
+          transfers: [
+            {
+              fromUserName: "Bob",
+              toUserName: "Alice",
+              amountMinor: 600,
+              approxBaseMinor: 3000,
+            },
+          ],
+        },
+      ],
+    };
+
+    const withExpenses = await saveTripExpensesSnapshot(
+      {
+        userId: "user_a",
+        trip: sampleTrip,
+        role: "owner",
+        expensesSummary: summary,
+        syncedAt: "2026-04-01T02:00:00.000Z",
+      },
+      store,
+    );
+
+    expect(withExpenses.hasExpensesSummary).toBe(true);
+    expect(withExpenses.expensesSummary?.baseCurrency).toBe("HKD");
+    expect(withExpenses.expensesSummary?.subtotalsByCurrency[0]?.currency).toBe(
+      "JPY",
+    );
+    expect(
+      withExpenses.expensesSummary?.currencySettlements[0]?.transfers[0]
+        ?.amountMinor,
+    ).toBe(600);
+
+    // Subsequent itinerary save preserves expensesSummary
+    const afterItinerary = await saveTripItinerarySnapshot(
+      {
+        userId: "user_a",
+        trip: sampleTrip,
+        role: "owner",
+        days: [sampleDay],
+        items: [sampleItem],
+      },
+      store,
+    );
+    expect(afterItinerary.hasExpensesSummary).toBe(true);
+    expect(afterItinerary.expensesSummary?.totalBaseMinor).toBe(36500);
+    expect(await getTripSnapshot("user_b", "trip_tokyo_1", store)).toBeNull();
   });
 });

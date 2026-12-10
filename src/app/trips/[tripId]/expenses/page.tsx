@@ -1,10 +1,12 @@
 import { notFound, redirect } from "next/navigation";
 import { Calendar, Receipt } from "lucide-react";
 import { TripExpensesWorkspace } from "@/components/expenses/trip-expenses-workspace";
+import { TripOfflineSyncBar } from "@/components/pwa/trip-offline-sync-bar";
 import { TripRoleBadge } from "@/components/trips/trip-role-badge";
 import { Card } from "@/components/ui/card";
 import { getServerSession } from "@/lib/auth-session";
 import { formatMinorAmount } from "@/lib/money";
+import { buildOfflineExpensesSummary } from "@/lib/offline-cache";
 import { resolveSafeNextPath } from "@/lib/safe-redirect";
 import { AppError } from "@/services/errors";
 import { getTripExpensesOverview } from "@/services/expenses";
@@ -102,6 +104,13 @@ export default async function TripExpensesPage({
           <span>分幣種最小貨幣單位結算</span>
         </div>
       </Card>
+
+      <TripOfflineSyncBar
+        userId={session.user.id}
+        trip={trip}
+        role={role}
+        expensesSummary={buildOfflineExpensesSummary(overview)}
+      />
 
       <TripExpensesWorkspace
         overview={overview}

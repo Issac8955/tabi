@@ -18,6 +18,7 @@ import { SpanBannerStrip } from "@/components/itinerary/span-banner-strip";
 import { TransitMetaStrip } from "@/components/itinerary/transit-meta-strip";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { useOnlineStatus } from "@/hooks/use-online-status";
 import { addDaysToIsoDate } from "@/lib/date";
 import { buildGoogleMapsUrl } from "@/lib/maps";
 import type { TodayViewState } from "@/lib/today-view";
@@ -136,6 +137,7 @@ function ReadOnlyStubRow({
 }
 
 export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
+  const isOnline = useOnlineStatus();
   const [addressTarget, setAddressTarget] =
     useState<ItineraryItemRecord | null>(null);
   const [selectedDayId, setSelectedDayId] = useState<string>(
@@ -146,6 +148,10 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
   >({});
 
   useEffect(() => {
+    if (!isOnline) {
+      return;
+    }
+
     const controller = new AbortController();
     fetch(`/api/trips/${trip.id}/weather`, {
       signal: controller.signal,
@@ -170,7 +176,7 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
       });
 
     return () => controller.abort();
-  }, [trip.id]);
+  }, [trip.id, isOnline]);
 
   const selectedArchiveDay =
     state.phase === "after"
@@ -244,10 +250,12 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
               destination={trip.destination}
             />
 
-            {state.dayOne && weatherByDayId[state.dayOne.id] ? (
+            {state.dayOne && (weatherByDayId[state.dayOne.id] || !isOnline) ? (
               <Card className="overflow-hidden border-border bg-card">
                 <DayWeatherStrip
                   weather={weatherByDayId[state.dayOne.id]}
+                  offline={!isOnline}
+                  dayNumber={state.dayOne.dayNumber}
                   compact
                 />
               </Card>
@@ -391,10 +399,13 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
               destination={trip.destination}
             />
 
-            {state.currentDay && weatherByDayId[state.currentDay.id] ? (
+            {state.currentDay &&
+            (weatherByDayId[state.currentDay.id] || !isOnline) ? (
               <Card className="overflow-hidden border-border bg-card">
                 <DayWeatherStrip
                   weather={weatherByDayId[state.currentDay.id]}
+                  offline={!isOnline}
+                  dayNumber={state.currentDay.dayNumber}
                   compact
                 />
               </Card>
@@ -496,10 +507,12 @@ export function TodayViewPanel({ trip, state }: TodayViewPanelProps) {
                   destination={trip.destination}
                 />
 
-                {weatherByDayId[selectedArchiveDay.id] ? (
+                {weatherByDayId[selectedArchiveDay.id] || !isOnline ? (
                   <Card className="overflow-hidden border-border bg-card">
                     <DayWeatherStrip
                       weather={weatherByDayId[selectedArchiveDay.id]}
+                      offline={!isOnline}
+                      dayNumber={selectedArchiveDay.dayNumber}
                       compact
                     />
                   </Card>

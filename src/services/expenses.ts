@@ -766,6 +766,14 @@ export async function getTripExpensesOverview(
   }
 
   const visibleExpenseIds = expenseRows.map((r) => r.expense.id);
+  const memberIdSet = new Set(memberRows.map((m) => m.userId));
+  const missingSettlementUserIds = Array.from(
+    new Set(
+      settlementRows
+        .flatMap((s) => [s.fromUserId, s.toUserId])
+        .filter((id) => !memberIdSet.has(id)),
+    ),
+  );
 
   const [splitRows, payerRows, settlementUsers, live] = await Promise.all([
     visibleExpenseIds.length > 0
@@ -796,20 +804,11 @@ export async function getTripExpensesOverview(
           .innerJoin(user, eq(expensePayers.userId, user.id))
           .where(inArray(expensePayers.expenseId, visibleExpenseIds))
       : Promise.resolve([]),
-    settlementRows.length > 0
+    missingSettlementUserIds.length > 0
       ? db
           .select({ id: user.id, name: user.name })
           .from(user)
-          .where(
-            inArray(
-              user.id,
-              Array.from(
-                new Set(
-                  settlementRows.flatMap((s) => [s.fromUserId, s.toUserId]),
-                ),
-              ),
-            ),
-          )
+          .where(inArray(user.id, missingSettlementUserIds))
       : Promise.resolve([]),
     fetchFrankfurterRates(trip.baseCurrency, deps),
   ]);

@@ -101,21 +101,27 @@ export async function listUserTrips(userId: string): Promise<TripSummary[]> {
 
   const [dayRows, itemRows] = await Promise.all([
     db
-      .select({ id: tripDays.id, tripId: tripDays.tripId })
+      .select({
+        tripId: tripDays.tripId,
+        count: sql<number>`COUNT(*)::int`,
+      })
       .from(tripDays)
-      .where(inArray(tripDays.tripId, tripIds)),
+      .where(inArray(tripDays.tripId, tripIds))
+      .groupBy(tripDays.tripId),
     db
       .select({
         tripId: itineraryItems.tripId,
         status: itineraryItems.status,
+        count: sql<number>`COUNT(*)::int`,
       })
       .from(itineraryItems)
-      .where(inArray(itineraryItems.tripId, tripIds)),
+      .where(inArray(itineraryItems.tripId, tripIds))
+      .groupBy(itineraryItems.tripId, itineraryItems.status),
   ]);
 
   const dayCountByTrip = new Map<string, number>();
   for (const day of dayRows) {
-    dayCountByTrip.set(day.tripId, (dayCountByTrip.get(day.tripId) ?? 0) + 1);
+    dayCountByTrip.set(day.tripId, Number(day.count));
   }
 
   const itemStatsByTrip = new Map<
@@ -128,9 +134,9 @@ export async function listUserTrips(userId: string): Promise<TripSummary[]> {
       wishlistCount: 0,
     };
     if (item.status === "scheduled") {
-      current.scheduledCount += 1;
+      current.scheduledCount += Number(item.count);
     } else {
-      current.wishlistCount += 1;
+      current.wishlistCount += Number(item.count);
     }
     itemStatsByTrip.set(item.tripId, current);
   }

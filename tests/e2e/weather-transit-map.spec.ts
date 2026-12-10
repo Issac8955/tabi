@@ -343,5 +343,6 @@ test.describe("M2 PR #3: Snow weather, transit cards, quick import & multi-day r
     // Ensure no accidental pure-white background outside .scanner-safe
     void WHITE_COLOR_VALUES;
     expect(errors).toEqual([]);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
   });
 });

@@ -1,26 +1,34 @@
-# Tabi（旅本）
+# Tabi（旅本）`v2.0.0`
 
-以「登機證與實體行程本」為設計語言打造的協作式旅遊行程與票務中樞。涵蓋行前多人協作規劃、旅途離線查閱行程與 QR 憑證，以至回程多幣種分帳結算，全站採零月費架構並針對行動裝置（`390px`）優先最佳化。
+以「登機證與實體行程本」為設計語言打造的協作式旅遊行程與票務中樞。涵蓋行前多人協作規劃、夜間航班護眼閱讀、落雪天氣與交通銜接、離線行程與條碼憑證查閱，以至購物代購與回程多幣種分帳結算，全站採零月費架構並針對行動裝置（`390px`）優先最佳化。
 
-## 核心功能
+## 核心功能（v2.0.0 全貌）
 
-### 行程規劃與互動地圖
-- **Day-by-Day 時間軸與靈感清單**：支援旅程 CRUD（縮短天數時溢出項目自動安全退回靈感清單）、7 類低飽和分類印章、靈感清單投票，以及跨日／跨區拖拉排序（DnD）。
-- **目的地時區「今日視圖」**：依目的地時區鎖定當日行程，提供當地地址卡與 Google Maps 一鍵導航連結。
-- **免費互動路線地圖**：整合 OpenStreetMap + Leaflet 檢視每日動線，支援三種免 API Key 座標輸入方式。
+### 雙主題紙感設計與現場實戰操作
+- **雙主題紙感引擎**：支援「日間紙感（Daylight Boarding Pass）」與「夜間航班（Night Flight）」護眼深色模式，提供 `system`／`light`／`dark` 純裝置端三段切換與 SSR 防閃白（Anti-FOUC）。
+- **`.scanner-safe` 白底防呆區**：全屏多格式條碼卡、問路／的士全屏放大卡與 `@media print` 列印頁強制維持純白高對比黑字，不受深色模式反轉影響。
+- **行程進階排程與 Plan B**：支援跨日住宿／過夜航班橫幅、預訂狀態印章（未訂／已預約／候補／已取消）、單日複製與整日對調（保留跨日橫幅不動），以及每日 Plan B 備案抽屜與一鍵原子互換。
+- **交通銜接與快速匯入**：支援 8 種交通模式（班次、月台、車程、車費）、行程時間重疊與相鄰距離計算、Google Maps 分享短網址安全解析（白名單＋防 SSRF）與純文字條列批次匯入。
 
-### 多人協作與權限控管（RBAC）
-- **一次性防重放邀請連結**：`/invite/[token]` 僅儲存 SHA-256 雜湊並透過資料庫 Transaction 原子寫入防重放，支援有效期設定與即時撤銷。
-- **細粒度角色權限**：支援 `owner`、`editor`、`viewer` 成員管理與主動退出，全站嚴格執行 Anti-IDOR 隔離（`401` / `403` / `404` / `400`）。
+### 落雪天氣、全旅程互動地圖與導航
+- **Open-Meteo 落雪天氣與歷史參考**：依當日首站或旅程中心座標自動查詢降雪量、積雪深度、體感溫度、陣風與日出日落（16 日外自動顯示去年同期參考），暴雪／強風自動觸發 Plan B 警示徽章。
+- **全旅程分日路線地圖**：整合 OpenStreetMap（`strict-origin`）與 Leaflet，支援 7 色分日路線圖層切換、常駐地標圖釘（酒店／車站／便利店／集合點），以及深色模式純 CSS 圖磚調暗濾鏡。
+- **目的地時區「今日視圖」與 `Cmd+K` 搜尋**：依目的地時區鎖定當日「下一站」、當地地址卡與導航；支援 `Cmd+K`（及手機端頂部搜尋鈕）即時檢索本旅程行程、票證、打包、購物、分帳、地標與緊急資訊。
 
-### 分帳結算與票務憑證庫
-- **行程連動多幣種記帳**：支援自訂旅程匯率、彈性分攤成員，自動計算最少轉帳次數的結算方案。
-- **結構化票務憑證庫**：嚴格隔離 `shared`（旅伴共用）與 `private`（僅建立者可見）票證，內建離線可用的全屏向量 SVG QR 碼卡。
+### 票證庫 v2、緊急小卡與打包清單
+- **結構化航空／酒店憑證與多格式條碼**：內建航空（航廈、登機門、座位、行李額度、PNR）與住宿（入住退房時間、自助入住密碼）專用卡，純前端向量渲染 QR、Code 128、Aztec、PDF417 條碼，並支援純瀏覽器本地掃碼／截圖解碼（零上傳）。
+- **緊急資訊小卡與常用連結匣**：整合保險單號、24 小時熱線、當地醫療／報警／駐外電話（支援安全 `tel:` 撥號）、飲食過敏備註與常用外部連結。
+- **個人與共用打包清單**：嚴格隔離個人裝備（同團 `owner` 亦不可見）與團隊共用裝備／行前待辦，支援跨旅程複製打包結構（自動剔除他人私有項）。
 
-### 分享、匯出與離線體驗（PWA）
-- **唯讀公開分享與一鍵複製**：`/share/[token]` 採最小資料揭露原則（不外洩成員 Email 與私密票證），支援一鍵複製為個人新旅程。
-- **行事曆與列印支援**：支援 RFC 5545 `.ics` 行事曆匯出與登機證風格列印頁（`/trips/[tripId]/print`）。
-- **原生輕量 PWA 離線快取**：內建 Manifest、App Icon 與白名單 Service Worker，離線仍可瀏覽「今日視圖」與票務 QR 碼；離線快照綁定 `userId`，登出時徹底清空本地快取與 Client Router Cache。
+### 多幣種雙軌分帳與購物代購追蹤
+- **雙軌財務與三層匯率引擎**：團體結算嚴格**分幣種各自結算**並支援部分銷帳追蹤；預算儀表板採「單筆覆寫 → 旅程鎖匯 → Frankfurter 參考價」三層匯率換算至基準幣。支援等額、比例、實付金額、稅金服務費與多人墊付，CSV 匯出內建防公式注入跳脫。
+- **購物與代購清單**：支援個人／團隊採購、店舖、代購對象、預算／實買與 Tax-Free 標記；代購項目一鍵轉入分帳預設為純個人帳，並以 DB 交易＋唯一約束防重複轉入（`409`）。
+
+### 多人協作安全、分享與 PWA 離線快照
+- **細粒度樂觀鎖與異動日誌**：編輯衝突回傳 `409` 並保留表單草稿供檢視或覆蓋；「近期異動」抽屜僅記錄團隊共用操作，嚴格過濾他人私人資料。
+- **同行者分享與 JSON 備份**：`/share/[token]` 支援標準版與「同行者大字精簡模式」、存取密碼（變更密碼立即失效舊 Cookie）、到期時間、一鍵複製為新旅程，以及純 Neon 輕量限流；擁有者可匯出完整 JSON 備份。
+- **PWA `tabi-cache-v2.0.0` 離線邊界與安全登出**：離線檢視頁 `/offline` 涵蓋「行程時間軸與跨日橫幅、問路全屏卡、緊急小卡、多格式條碼票證、個人／共用打包清單、分帳摘要」6 大模組；天氣、即時匯率、異動日誌與 Maps 短網址解析於斷網時優雅降級。登出時徹底清空 Cache Storage（`caches.keys()`）、IndexedDB 與離線 localStorage 並重設 Service Worker。
+- **自訂列印與「我的旅程」分區**：`/trips/[tripId]/print` 支援自訂列印區塊開關（私密票證與純個人帳預設強制 OFF）；`/trips` 支援進行中／即將出發／已歸檔分區與年份／關鍵字篩選。
 
 ---
 
@@ -28,49 +36,51 @@
 
 | 類別 | 選用技術 |
 |---|---|
-| **框架與語言** | Next.js (App Router)、React、TypeScript |
-| **介面與樣式** | Tailwind CSS v4、shadcn/ui、純 CSS 轉頁微動效（零動畫套件） |
-| **地圖** | Leaflet + OpenStreetMap（免 API Key） |
+| **框架與語言** | Next.js 15 (App Router)、React 19、TypeScript (`strict: true`) |
+| **介面與樣式** | Tailwind CSS v4、shadcn/ui、Lucide Icons、純 CSS 轉頁微動效 |
+| **地圖與條碼** | Leaflet + OpenStreetMap、`qrcode`、`bwip-js`、`@zxing/browser` |
 | **資料庫與 ORM** | Neon PostgreSQL（Singapore `sin1`）、Drizzle ORM（CUID2 主鍵） |
 | **認證與驗證** | Better Auth（Google OAuth + Email／密碼）、Zod |
+| **外部公開資料** | Open-Meteo（天氣／歷史參考）、Frankfurter（參考匯率），全數免 Key 且具快取與降級 |
 | **測試與 CI/CD** | Vitest（單元＋隔離 DB 整合測試）、Playwright（Chromium E2E）、GitHub Actions、Gitleaks、Vercel（`sin1`） |
 
 ---
 
-## 專案架構亮點
+## 專案架構與工程紅線
 
 ```text
 src/
 ├── actions/        # Next.js Server Actions（獨立驗證 Session、Zod 與 revalidatePath）
 ├── app/            # App Router 頁面、持久旅程外框 layout/template 與動態 API Routes
-├── components/     # 登機證風格 UI 元件、DnD、地圖、QR 碼與 PWA 離線檢視器
-├── db/             # Drizzle Schema（11 張業務表＋5 張 Auth 表）與連線管理
-├── lib/            # 純工具函式（安全回跳、邀請憑證雜湊、分帳演算法、離線快照層、Zod）
+├── components/     # 雙主題登機證 UI、DnD、地圖、向量條碼、雙軌分帳與 PWA 離線檢視器
+├── db/             # Drizzle Schema 與連線池管理（globalThis 單例）
+├── hooks/          # React Client Hooks（含 useOnlineStatus）
+├── lib/            # 純工具函式（安全回跳、分帳、匯率、天氣、離線快照層、Zod）
 └── services/       # 純商業邏輯層（零 next/* 依賴，便於測試與重用）
-drizzle/            # 累加式 SQL Migrations（0000–0005）
+drizzle/            # 累加式 SQL Migrations（0000–0011）
 tests/
 ├── unit/           # Vitest 單元測試
 ├── integration/    # Vitest 真實隔離資料庫（TEST_DATABASE_URL）整合測試
-└── e2e/            # Playwright Production Build 全流程 E2E 測試
+└── e2e/            # Playwright Production Build 全流程 E2E 測試（100% Mock 外部 HTTP）
 ```
 
-- **嚴格分層**：`src/services/*` 不匯入任何 `next/*` 模組；所有資料表變更皆採累加式 SQL Migration。
-- **測試資料庫隔離**：整合測試與 E2E 測試強制連線至獨立的 `TEST_DATABASE_URL`（若誤指 `DATABASE_URL` 會立即 fail-fast），確保不污染開發資料庫。
-- **安全防護**：全站配置 `X-Frame-Options`、`X-Content-Type-Options`、`Referrer-Policy`、`Permissions-Policy`、`X-Robots-Tag` 與 `?next=` 防開放重導向檢查；CI 內建 Gitleaks 密鑰掃描。
+- **純商業邏輯層**：`src/services/*` 嚴禁匯入任何 `next/*` 模組；所有資料表變更皆採累加式 SQL Migration（`drizzle/0000`–`0011`）。
+- **測試資料庫隔離與零外網 CI**：整合測試與 Playwright E2E 強制連線至獨立的 `TEST_DATABASE_URL`（誤指 `DATABASE_URL` 立即 fail-fast），且結束必呼叫 `pool.end()`；全套測試 100% Mock／攔截外部 HTTP（Open-Meteo、Frankfurter、OSM 圖磚、Google Maps Redirect）。
+- **安全防護**：全站配置 `X-Frame-Options`、`X-Content-Type-Options`、`Referrer-Policy`、`Permissions-Policy`、`X-Robots-Tag`、防 SSRF 網域白名單與私有 IP 封鎖、`?next=` 防開放重導向檢查；CI 內建 Gitleaks 密鑰掃描。
 
 ---
 
 ## 本地開發設定
 
 ### 環境需求
-- Node.js 22+
+- Node.js 22+（`.nvmrc`）
 - pnpm
 - PostgreSQL 資料庫（建議使用 Neon 免費層，並準備獨立的開發庫與測試庫）
 
 ### 1. 安裝相依套件
 
 ```bash
-git clone [https://github.com/Issac8955/tabi.git](https://github.com/Issac8955/tabi.git)
+git clone https://github.com/Issac8955/tabi.git
 cd tabi
 pnpm install
 ```
@@ -113,10 +123,14 @@ pnpm dev
 pnpm lint
 pnpm typecheck
 
-# 單元與整合測試（僅連線 TEST_DATABASE_URL）
+# 套用測試庫 Migration
+pnpm db:migrate:test
+
+# 單元與隔離 DB 整合測試（僅連線 TEST_DATABASE_URL）
 pnpm test
 
-# 正式建置檢查（含 Migration）
+# 正式建置檢查（含 Migration 腳本或純建置）
+pnpm build
 pnpm vercel-build
 
 # Playwright E2E 測試（首次執行需安裝 Chromium）
@@ -131,10 +145,13 @@ pnpm test:e2e:ui
 
 ## 相關文件
 
-- `SPEC.md`：產品規格、資料模型與 Milestone 1（Phase 1–4）Roadmap 紀錄
-- `docs/DESIGN.md`：登機證與實體行程本設計系統規範
-- `AGENTS.md`：專案架構慣例與開發紅線
+- [SPEC.md](./SPEC.md)：Milestone 1 產品規格與資料模型基礎
+- [docs/MILESTONE_2_PLAN.md](./docs/MILESTONE_2_PLAN.md)：Milestone 2（PR #1–#9）規劃與已鎖定核心決策
+- [docs/DESIGN.md](./docs/DESIGN.md)：v2 雙主題登機證與實體行程本設計系統規範
+- [AGENTS.md](./AGENTS.md)：專案架構慣例與開發紅線
+- [CHANGELOG.md](./CHANGELOG.md)：版本變更紀錄
 
 ## 版本紀錄
 
+- **v2.0.0（Milestone 2）**：完成 PR #1–#9 全數交付（夜間航班模式、排程與 Plan B、落雪天氣／交通銜接／分日地圖、多格式條碼／緊急卡／打包清單、三層匯率與分幣種結算、購物與代購追蹤、樂觀鎖／異動日誌／同行者密碼分享、旅程全域搜尋與自訂列印、Neon 查詢效能健檢與 PWA `tabi-cache-v2.0.0` 全流程 E2E 封板）。
 - **v1.0.0（Milestone 1）**：完成 Phase 1–4 核心功能、PWA 離線快取、Playwright E2E 與 UI 動效打磨。

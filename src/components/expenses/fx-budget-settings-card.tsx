@@ -16,6 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { useOnlineStatus } from "@/hooks/use-online-status";
 import { COMMON_CURRENCIES } from "@/lib/constants";
 import {
   formatMinorNumeric,
@@ -47,6 +48,8 @@ export function FxBudgetSettingsCard({
   onUpdated,
 }: FxBudgetSettingsCardProps) {
   const router = useRouter();
+  const isOnline = useOnlineStatus();
+  const effectiveCanEdit = canEdit && isOnline;
   const foreignCurrencies = useMemo(
     () => COMMON_CURRENCIES.filter((c) => c.value !== baseCurrency),
     [baseCurrency],
@@ -211,7 +214,7 @@ export function FxBudgetSettingsCard({
               type="text"
               inputMode="decimal"
               placeholder="例如：15000"
-              disabled={!canEdit || isSavingBudget}
+              disabled={!effectiveCanEdit || isSavingBudget}
               className="h-8 flex-1 font-mono text-xs tabular-nums"
               value={budgetInput}
               onChange={(e) => setBudgetInput(e.target.value)}
@@ -222,7 +225,7 @@ export function FxBudgetSettingsCard({
                 size="sm"
                 variant="outline"
                 data-testid="save-budget-limit-btn"
-                disabled={isSavingBudget}
+                disabled={isSavingBudget || !isOnline}
                 className="h-8 shrink-0 bg-card px-2.5 text-xs"
               >
                 {isSavingBudget ? (
@@ -271,7 +274,7 @@ export function FxBudgetSettingsCard({
                         type="button"
                         variant="ghost"
                         size="sm"
-                        disabled={isSavingRates}
+                        disabled={isSavingRates || !isOnline}
                         aria-label={`移除 ${currency} 鎖匯`}
                         onClick={() => handleDeleteLockedRate(currency)}
                         className="h-6 w-6 p-0 text-destructive hover:text-destructive"
@@ -295,7 +298,7 @@ export function FxBudgetSettingsCard({
               </p>
               <div className="flex items-center gap-2">
                 <Select
-                  disabled={isSavingRates}
+                  disabled={isSavingRates || !isOnline}
                   value={rateCurrency}
                   onValueChange={(next) => {
                     setRateCurrency(next);
@@ -319,7 +322,7 @@ export function FxBudgetSettingsCard({
                   type="text"
                   inputMode="decimal"
                   placeholder="0.0523"
-                  disabled={isSavingRates}
+                  disabled={isSavingRates || !isOnline}
                   className="h-8 flex-1 font-mono text-xs tabular-nums"
                   value={rateInput}
                   onChange={(e) => setRateInput(e.target.value)}
@@ -329,7 +332,9 @@ export function FxBudgetSettingsCard({
                   type="submit"
                   size="sm"
                   variant="outline"
-                  disabled={isSavingRates || rateInput.trim().length === 0}
+                  disabled={
+                    isSavingRates || !isOnline || rateInput.trim().length === 0
+                  }
                   className="h-8 shrink-0 bg-card px-2.5 text-xs"
                 >
                   <RefreshCw className="h-3 w-3" aria-hidden="true" />
@@ -343,21 +348,37 @@ export function FxBudgetSettingsCard({
           <div className="space-y-1.5 border-t border-dashed border-border pt-3">
             <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-muted-foreground">
               <span>FRANKFURTER LIVE</span>
-              <span>{liveFx.date ?? "離線／暫不可用"}</span>
+              <span>
+                {!isOnline
+                  ? "離線模式"
+                  : (liveFx.date ?? "離線／暫不可用")}
+              </span>
             </div>
-            {liveEntries.length === 0 ? (
-              <p className="text-[11px] text-muted-foreground">
-                目前無法取得 Frankfurter 即時匯率，仍可使用旅程鎖匯或單筆覆寫正常記帳。
+            {!isOnline ? (
+              <p
+                data-testid="fx-offline-notice"
+                className="text-[11px] text-muted-foreground"
+              >
+                {liveEntries.length > 0
+                  ? "離線模式（顯示最後快取參考匯率，仍可檢視旅程鎖匯）"
+                  : "離線模式（暫無即時參考匯率數據，仍可檢視旅程鎖匯）"}
               </p>
+            ) : null}
+            {liveEntries.length === 0 ? (
+              isOnline ? (
+                <p className="text-[11px] text-muted-foreground">
+                  目前無法取得 Frankfurter 即時匯率，仍可使用旅程鎖匯或單筆覆寫正常記帳。
+                </p>
+              ) : null
             ) : (
               <div className="flex flex-wrap gap-1.5">
                 {liveEntries.map(([code, rate]) => (
                   <button
                     key={code}
                     type="button"
-                    disabled={!canEdit || isSavingRates}
+                    disabled={!effectiveCanEdit || isSavingRates}
                     onClick={() => handleLockLiveRate(code, rate)}
-                    title={canEdit ? "點擊鎖定為旅程匯率" : undefined}
+                    title={effectiveCanEdit ? "點擊鎖定為旅程匯率" : undefined}
                     className="rounded-sm border border-border bg-card px-2 py-1 font-mono text-[11px] text-foreground tabular-nums hover:bg-accent disabled:cursor-default"
                   >
                     1 {code}={formatRateNumber(rate)}

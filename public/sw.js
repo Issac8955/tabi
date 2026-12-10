@@ -1,6 +1,6 @@
 const CACHE_PREFIX = "tabi-";
-const STATIC_CACHE = "tabi-cache-v1.3.0";
-const SHELL_CACHE = "tabi-shell-v1.3.0";
+const STATIC_CACHE = "tabi-cache-v2.0.0";
+const SHELL_CACHE = "tabi-shell-v2.0.0";
 const ALLOWED_CACHES = new Set([STATIC_CACHE, SHELL_CACHE]);
 
 const PRECACHE_URLS = [
@@ -75,11 +75,7 @@ async function precacheOfflineAssets() {
 
 async function clearAllTabiCaches() {
   const keys = await caches.keys();
-  await Promise.all(
-    keys
-      .filter((key) => key.startsWith(CACHE_PREFIX))
-      .map((key) => caches.delete(key)),
-  );
+  await Promise.all(keys.map((key) => caches.delete(key)));
 }
 
 self.addEventListener("install", (event) => {

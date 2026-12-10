@@ -21,6 +21,7 @@ import {
   sanitizeQuickLinks,
 } from "@/lib/validations/trip";
 import type { ItineraryItemRecord } from "@/services/itinerary";
+import type { TripExpensesOverview } from "@/services/expenses";
 import type { PackingItemDetail } from "@/services/packing";
 import type { TicketDetail } from "@/services/tickets";
 import type { TripDayRecord, TripRecord } from "@/services/trips";
@@ -37,6 +38,30 @@ const META_ACTIVE_USER_KEY = "active_user_id";
 const LS_ACTIVE_USER_KEY = `${OFFLINE_LOCAL_STORAGE_PREFIX}v1:active-user`;
 const LS_SNAPSHOT_PREFIX = `${OFFLINE_LOCAL_STORAGE_PREFIX}v1:snapshot:`;
 
+export interface OfflineExpensesSummary {
+  baseCurrency: string;
+  totalBaseMinor: number;
+  budgetLimitMinor: number | null;
+  groupExpenseCount: number;
+  personalExpenseCount: number;
+  myTotalBaseMinor: number;
+  mySharedBaseMinor: number;
+  myPersonalBaseMinor: number;
+  subtotalsByCurrency: Array<{ currency: string; totalMinor: number }>;
+  currencySettlements: Array<{
+    currency: string;
+    totalMinor: number;
+    settledTotalMinor: number;
+    hasOverpayment: boolean;
+    transfers: Array<{
+      fromUserName: string;
+      toUserName: string;
+      amountMinor: number;
+      approxBaseMinor: number | null;
+    }>;
+  }>;
+}
+
 export interface OfflineTripSnapshot {
   version: 1;
   userId: string;
@@ -47,9 +72,11 @@ export interface OfflineTripSnapshot {
   items: ItineraryItemRecord[];
   tickets: TicketDetail[];
   packingItems: PackingItemDetail[];
+  expensesSummary: OfflineExpensesSummary | null;
   hasItinerary: boolean;
   hasTickets: boolean;
   hasPacking: boolean;
+  hasExpensesSummary: boolean;
   syncedAt: string;
 }
 
@@ -279,7 +306,115 @@ export function sanitizePackingItem(raw: PackingItemDetail): PackingItemDetail {
   };
 }
 
+function normalizeCurrencyCode(raw: unknown, fallback = "HKD"): string {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim().toUpperCase();
+    if (/^[A-Z]{3}$/.test(trimmed)) {
+      return trimmed;
+    }
+  }
+  return fallback;
+}
+
+function toSafeInt(raw: unknown, fallback = 0): number {
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return Math.trunc(raw);
+  }
+  return fallback;
+}
+
+export function sanitizeExpensesSummary(
+  raw: unknown,
+): OfflineExpensesSummary | null {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  const baseCurrency = normalizeCurrencyCode(obj.baseCurrency);
+
+  const subtotalsByCurrency = Array.isArray(obj.subtotalsByCurrency)
+    ? obj.subtotalsByCurrency
+        .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === "object"))
+        .map((s) => ({
+          currency: normalizeCurrencyCode(s.currency, baseCurrency),
+          totalMinor: Math.max(0, toSafeInt(s.totalMinor)),
+        }))
+    : [];
+
+  const currencySettlements = Array.isArray(obj.currencySettlements)
+    ? obj.currencySettlements
+        .filter((g): g is Record<string, unknown> => Boolean(g && typeof g === "object"))
+        .map((g) => ({
+          currency: normalizeCurrencyCode(g.currency, baseCurrency),
+          totalMinor: Math.max(0, toSafeInt(g.totalMinor)),
+          settledTotalMinor: Math.max(0, toSafeInt(g.settledTotalMinor)),
+          hasOverpayment: Boolean(g.hasOverpayment),
+          transfers: Array.isArray(g.transfers)
+            ? g.transfers
+                .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === "object"))
+                .map((t) => ({
+                  fromUserName: String(t.fromUserName ?? "").slice(0, 80),
+                  toUserName: String(t.toUserName ?? "").slice(0, 80),
+                  amountMinor: Math.max(0, toSafeInt(t.amountMinor)),
+                  approxBaseMinor:
+                    typeof t.approxBaseMinor === "number" &&
+                    Number.isFinite(t.approxBaseMinor)
+                      ? Math.max(0, Math.trunc(t.approxBaseMinor))
+                      : null,
+                }))
+            : [],
+        }))
+    : [];
+
+  return {
+    baseCurrency,
+    totalBaseMinor: Math.max(0, toSafeInt(obj.totalBaseMinor)),
+    budgetLimitMinor:
+      typeof obj.budgetLimitMinor === "number" &&
+      Number.isFinite(obj.budgetLimitMinor) &&
+      obj.budgetLimitMinor >= 0
+        ? Math.trunc(obj.budgetLimitMinor)
+        : null,
+    groupExpenseCount: Math.max(0, toSafeInt(obj.groupExpenseCount)),
+    personalExpenseCount: Math.max(0, toSafeInt(obj.personalExpenseCount)),
+    myTotalBaseMinor: Math.max(0, toSafeInt(obj.myTotalBaseMinor)),
+    mySharedBaseMinor: Math.max(0, toSafeInt(obj.mySharedBaseMinor)),
+    myPersonalBaseMinor: Math.max(0, toSafeInt(obj.myPersonalBaseMinor)),
+    subtotalsByCurrency,
+    currencySettlements,
+  };
+}
+
+export function buildOfflineExpensesSummary(
+  overview: TripExpensesOverview,
+): OfflineExpensesSummary {
+  return sanitizeExpensesSummary({
+    baseCurrency: overview.trip.baseCurrency,
+    totalBaseMinor: overview.totalBaseMinor,
+    budgetLimitMinor: overview.trip.budgetLimitMinor,
+    groupExpenseCount: overview.analytics.groupExpenseCount,
+    personalExpenseCount: overview.analytics.personalExpenseCount,
+    myTotalBaseMinor: overview.analytics.myTotalBaseMinor,
+    mySharedBaseMinor: overview.analytics.mySharedPortionBaseMinor,
+    myPersonalBaseMinor: overview.analytics.myPersonalPortionBaseMinor,
+    subtotalsByCurrency: overview.subtotalsByCurrency,
+    currencySettlements: overview.currencySettlements.map((group) => ({
+      currency: group.currency,
+      totalMinor: group.totalMinor,
+      settledTotalMinor: group.settledTotalMinor,
+      hasOverpayment: group.isOverSettled,
+      transfers: group.transfers.map((t) => ({
+        fromUserName: t.fromUserName,
+        toUserName: t.toUserName,
+        amountMinor: t.amountMinor,
+        approxBaseMinor: t.referenceBaseMinor,
+      })),
+    })),
+  })!;
+}
+
 function hydrateSnapshot(raw: OfflineTripSnapshot): OfflineTripSnapshot {
+  const expensesSummary = sanitizeExpensesSummary(raw.expensesSummary);
   return {
     version: OFFLINE_CACHE_VERSION,
     userId: String(raw.userId),
@@ -296,9 +431,11 @@ function hydrateSnapshot(raw: OfflineTripSnapshot): OfflineTripSnapshot {
     packingItems: Array.isArray(raw.packingItems)
       ? raw.packingItems.map(sanitizePackingItem)
       : [],
+    expensesSummary,
     hasItinerary: Boolean(raw.hasItinerary),
     hasTickets: Boolean(raw.hasTickets),
     hasPacking: Boolean(raw.hasPacking),
+    hasExpensesSummary: Boolean(raw.hasExpensesSummary && expensesSummary),
     syncedAt: String(raw.syncedAt),
   };
 }
@@ -637,9 +774,11 @@ export async function saveTripItinerarySnapshot(
     items: params.items.map(sanitizeItineraryItemRecord),
     tickets: existing?.tickets ?? [],
     packingItems: existing?.packingItems ?? [],
+    expensesSummary: existing?.expensesSummary ?? null,
     hasItinerary: true,
     hasTickets: existing?.hasTickets ?? false,
     hasPacking: existing?.hasPacking ?? false,
+    hasExpensesSummary: existing?.hasExpensesSummary ?? false,
     syncedAt: params.syncedAt ?? new Date().toISOString(),
   };
 
@@ -671,9 +810,11 @@ export async function saveTripTicketsSnapshot(
     items: existing?.items ?? [],
     tickets: params.tickets.map(sanitizeTicketDetail),
     packingItems: existing?.packingItems ?? [],
+    expensesSummary: existing?.expensesSummary ?? null,
     hasItinerary: existing?.hasItinerary ?? false,
     hasTickets: true,
     hasPacking: existing?.hasPacking ?? false,
+    hasExpensesSummary: existing?.hasExpensesSummary ?? false,
     syncedAt: params.syncedAt ?? new Date().toISOString(),
   };
 
@@ -705,9 +846,48 @@ export async function saveTripPackingSnapshot(
     items: existing?.items ?? [],
     tickets: existing?.tickets ?? [],
     packingItems: params.packingItems.map(sanitizePackingItem),
+    expensesSummary: existing?.expensesSummary ?? null,
     hasItinerary: existing?.hasItinerary ?? false,
     hasTickets: existing?.hasTickets ?? false,
     hasPacking: true,
+    hasExpensesSummary: existing?.hasExpensesSummary ?? false,
+    syncedAt: params.syncedAt ?? new Date().toISOString(),
+  };
+
+  await activeStore.putSnapshot(snapshot);
+  return snapshot;
+}
+
+export async function saveTripExpensesSnapshot(
+  params: {
+    userId: string;
+    trip: TripRecord;
+    role: TripRole;
+    expensesSummary: OfflineExpensesSummary;
+    syncedAt?: string;
+  },
+  store?: OfflineSnapshotStore,
+): Promise<OfflineTripSnapshot> {
+  const activeStore = getDefaultStore(store);
+  await ensureActiveOfflineUser(params.userId, activeStore);
+
+  const existing = await activeStore.getSnapshot(params.userId, params.trip.id);
+  const sanitizedSummary = sanitizeExpensesSummary(params.expensesSummary);
+  const snapshot: OfflineTripSnapshot = {
+    version: OFFLINE_CACHE_VERSION,
+    userId: params.userId,
+    tripId: params.trip.id,
+    trip: sanitizeTripRecord(params.trip),
+    role: params.role,
+    days: existing?.days ?? [],
+    items: existing?.items ?? [],
+    tickets: existing?.tickets ?? [],
+    packingItems: existing?.packingItems ?? [],
+    expensesSummary: sanitizedSummary,
+    hasItinerary: existing?.hasItinerary ?? false,
+    hasTickets: existing?.hasTickets ?? false,
+    hasPacking: existing?.hasPacking ?? false,
+    hasExpensesSummary: Boolean(sanitizedSummary),
     syncedAt: params.syncedAt ?? new Date().toISOString(),
   };
 
@@ -917,11 +1097,7 @@ export async function clearClientOfflineState(
   if (cacheStorage) {
     tasks.push(
       cacheStorage.keys().then((keys) =>
-        Promise.all(
-          keys
-            .filter((key) => key.startsWith(OFFLINE_CACHE_STORAGE_PREFIX))
-            .map((key) => cacheStorage.delete(key)),
-        ),
+        Promise.all(keys.map((key) => cacheStorage.delete(key))),
       ),
     );
   }

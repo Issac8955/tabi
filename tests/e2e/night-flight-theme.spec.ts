@@ -196,14 +196,16 @@ test.describe("Night Flight dark mode, scanner-safe surface & print fallback", (
       await assertNoPureWhiteSurfacesInMain(page, darkRoute);
     }
 
-    // 4. Print media override in dark mode forces light paper white background
+    // 4. Print media override in dark mode forces light paper white background & dark ink text
     await page.goto(`/trips/${tripId}/print`);
     await expect(page.locator("html")).toHaveClass(/\bdark\b/);
     await page.emulateMedia({ media: "print" });
-    const printBodyBg = await page.evaluate(
-      () => window.getComputedStyle(document.body).backgroundColor,
-    );
-    expect(WHITE_COLOR_VALUES.has(printBodyBg)).toBe(true);
+    const printStyles = await page.evaluate(() => {
+      const cs = window.getComputedStyle(document.body);
+      return { backgroundColor: cs.backgroundColor, color: cs.color };
+    });
+    expect(WHITE_COLOR_VALUES.has(printStyles.backgroundColor)).toBe(true);
+    expect(printStyles.color).toBe("rgb(24, 23, 21)");
     await page.emulateMedia({ media: "screen" });
 
     // Enable public sharing for /share/[token] test

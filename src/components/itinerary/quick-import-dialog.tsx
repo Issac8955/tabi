@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertCircle, Link2, ListPlus, Loader2, Sparkles, Trash2 } from "lucide-react";
+import { AlertCircle, CloudOff, Link2, ListPlus, Loader2, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   batchCreateItineraryItemsAction,
@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { useOnlineStatus } from "@/hooks/use-online-status";
 import {
   CATEGORY_META,
   ITINERARY_CATEGORIES,
@@ -64,6 +65,7 @@ export function QuickImportDialog({
   day,
   onImported,
 }: QuickImportDialogProps) {
+  const isOnline = useOnlineStatus();
   const [activeTab, setActiveTab] = useState<"url" | "batch">("url");
 
   // Google Maps URL state
@@ -110,6 +112,11 @@ export function QuickImportDialog({
   const calendarDate = addDaysToIsoDate(tripStartDate, day.dayNumber - 1);
 
   async function handleResolveMapUrl() {
+    if (!isOnline) {
+      setUrlNotice("離線模式（暫無即時短網址解析服務，請於恢復連線後使用或改為手動輸入座標）");
+      return;
+    }
+
     const trimmed = mapUrlInput.trim();
     if (!trimmed) {
       toast.error("請先貼上 Google Maps 分享網址");
@@ -300,6 +307,19 @@ export function QuickImportDialog({
           </TabsList>
 
           <TabsContent value="url" className="space-y-3 pt-2">
+            {!isOnline ? (
+              <div
+                role="status"
+                data-testid="map-url-offline-notice"
+                className="flex items-start gap-2 rounded-sm border border-dashed border-border bg-card px-3 py-2 text-xs text-muted-foreground"
+              >
+                <CloudOff className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  離線模式（暫無即時短網址解析服務，請於恢復連線後使用或改為手動輸入座標）
+                </span>
+              </div>
+            ) : null}
+
             <div className="space-y-1.5">
               <Label htmlFor="quick-import-map-url">Google Maps 分享短網址或完整網址</Label>
               <div className="flex flex-col gap-2 sm:flex-row">
@@ -309,12 +329,13 @@ export function QuickImportDialog({
                   placeholder="https://maps.app.goo.gl/... 或 https://www.google.com/maps/..."
                   value={mapUrlInput}
                   onChange={(e) => setMapUrlInput(e.target.value)}
-                  disabled={isResolvingUrl || isSavingSingle}
+                  disabled={isResolvingUrl || isSavingSingle || !isOnline}
                 />
                 <Button
                   type="button"
                   variant="outline"
                   disabled={
+                    !isOnline ||
                     isResolvingUrl ||
                     isSavingSingle ||
                     mapUrlInput.trim().length === 0
@@ -451,7 +472,7 @@ export function QuickImportDialog({
               </Button>
               <Button
                 type="button"
-                disabled={isSavingSingle || urlTitle.trim().length === 0}
+                disabled={!isOnline || isSavingSingle || urlTitle.trim().length === 0}
                 onClick={handleSaveSingleFromUrl}
               >
                 {isSavingSingle ? (
@@ -586,7 +607,7 @@ export function QuickImportDialog({
               <Button
                 type="button"
                 data-testid="batch-import-submit-btn"
-                disabled={isSavingBatch || draftRows.length === 0}
+                disabled={!isOnline || isSavingBatch || draftRows.length === 0}
                 onClick={handleSubmitBatch}
               >
                 {isSavingBatch ? (

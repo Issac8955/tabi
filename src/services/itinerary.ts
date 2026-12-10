@@ -158,16 +158,40 @@ async function persistContainerOrder(
   tx: DbExecutor,
   orderedItems: ItineraryItemRecord[],
 ): Promise<void> {
-  const now = new Date();
+  const updates: Array<{ id: string; sortOrder: number }> = [];
   for (let index = 0; index < orderedItems.length; index += 1) {
     const item = orderedItems[index]!;
     if (item.sortOrder !== index) {
-      await tx
-        .update(itineraryItems)
-        .set({ sortOrder: index, updatedAt: now })
-        .where(eq(itineraryItems.id, item.id));
+      updates.push({ id: item.id, sortOrder: index });
     }
   }
+
+  if (updates.length === 0) {
+    return;
+  }
+
+  const now = new Date();
+  if (updates.length === 1) {
+    const single = updates[0]!;
+    await tx
+      .update(itineraryItems)
+      .set({ sortOrder: single.sortOrder, updatedAt: now })
+      .where(eq(itineraryItems.id, single.id));
+    return;
+  }
+
+  const caseClauses = updates.map(
+    (u) => sql`WHEN ${itineraryItems.id} = ${u.id} THEN ${u.sortOrder}::int`,
+  );
+  const ids = updates.map((u) => u.id);
+
+  await tx
+    .update(itineraryItems)
+    .set({
+      sortOrder: sql`CASE ${sql.join(caseClauses, sql` `)} ELSE ${itineraryItems.sortOrder} END`,
+      updatedAt: now,
+    })
+    .where(inArray(itineraryItems.id, ids));
 }
 
 function findChronologicalInsertIndex(
@@ -1179,8 +1203,8 @@ export async function toggleWishlistVote(
       voted = true;
     }
 
-    const remainingVotes = await tx
-      .select({ id: itineraryItemVotes.id })
+    const [voteCountRow] = await tx
+      .select({ count: sql<number>`COUNT(*)::int` })
       .from(itineraryItemVotes)
       .where(eq(itineraryItemVotes.itemId, itemId));
 
@@ -1189,7 +1213,7 @@ export async function toggleWishlistVote(
     return {
       itemId,
       voted,
-      voteCount: remainingVotes.length,
+      voteCount: voteCountRow?.count ?? 0,
     };
   });
 }

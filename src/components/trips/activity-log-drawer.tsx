@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { History, Loader2, RefreshCw } from "lucide-react";
+import { CloudOff, History, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { ActivityEntityType } from "@/db/schema";
+import { useOnlineStatus } from "@/hooks/use-online-status";
 
 interface ActivityLogEntry {
   id: string;
@@ -60,13 +61,22 @@ export function ActivityLogDrawer({
   open,
   onOpenChange,
 }: ActivityLogDrawerProps) {
+  const isOnline = useOnlineStatus();
   const [logs, setLogs] = useState<ActivityLogEntry[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [offlineDegraded, setOfflineDegraded] = useState(false);
 
   const loadLogs = useCallback(async () => {
+    if (!isOnline) {
+      setOfflineDegraded(true);
+      setErrorMessage(null);
+      return;
+    }
+
     setIsLoading(true);
     setErrorMessage(null);
+    setOfflineDegraded(false);
     try {
       const response = await fetch(
         `/api/trips/${encodeURIComponent(tripId)}/activity-logs?limit=50`,
@@ -86,17 +96,23 @@ export function ActivityLogDrawer({
       }
       setLogs(body.data.logs);
     } catch {
-      setErrorMessage("載入近期異動時發生網路異常，請稍後再試。");
+      setOfflineDegraded(true);
+      setErrorMessage(null);
     } finally {
       setIsLoading(false);
     }
-  }, [tripId]);
+  }, [tripId, isOnline]);
 
   useEffect(() => {
     if (open) {
+      if (!isOnline) {
+        setOfflineDegraded(true);
+        setErrorMessage(null);
+        return;
+      }
       void loadLogs();
     }
-  }, [open, loadLogs]);
+  }, [open, isOnline, loadLogs]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -121,7 +137,7 @@ export function ActivityLogDrawer({
             type="button"
             variant="outline"
             size="sm"
-            disabled={isLoading}
+            disabled={isLoading || !isOnline}
             onClick={() => void loadLogs()}
             className="h-7 bg-surface px-2.5 text-xs"
           >
@@ -135,6 +151,21 @@ export function ActivityLogDrawer({
         </div>
 
         <div className="max-h-[58vh] space-y-2 overflow-y-auto bg-surface p-5">
+          {!isOnline || offlineDegraded ? (
+            <div
+              role="status"
+              data-testid="activity-log-offline-notice"
+              className="flex items-start gap-2 rounded-sm border border-dashed border-border bg-card px-3 py-2.5 text-xs text-muted-foreground"
+            >
+              <CloudOff className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {logs.length > 0
+                  ? "離線模式（顯示最後快取之近期異動，恢復連線後可重新整理）"
+                  : "離線模式（暫無即時異動日誌，請於恢復連線後重新整理）"}
+              </span>
+            </div>
+          ) : null}
+
           {errorMessage ? (
             <div
               role="alert"
@@ -144,7 +175,11 @@ export function ActivityLogDrawer({
             </div>
           ) : null}
 
-          {!isLoading && logs.length === 0 && !errorMessage ? (
+          {!isLoading &&
+          logs.length === 0 &&
+          !errorMessage &&
+          isOnline &&
+          !offlineDegraded ? (
             <div className="rounded-sm border border-dashed border-border bg-card/60 px-4 py-8 text-center text-xs text-muted-foreground">
               目前尚無團隊異動紀錄。
             </div>

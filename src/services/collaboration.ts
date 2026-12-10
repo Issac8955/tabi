@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull } from "drizzle-orm";
 import { getDb, type Database } from "@/db";
 import {
   tripInvitations,
@@ -287,11 +287,10 @@ export async function listTripInvitations(
   if (acceptedUserIds.length > 0) {
     const acceptedUsers = await db
       .select({ id: user.id, name: user.name })
-      .from(user);
+      .from(user)
+      .where(inArray(user.id, acceptedUserIds));
     for (const u of acceptedUsers) {
-      if (acceptedUserIds.includes(u.id)) {
-        acceptedNamesById.set(u.id, u.name);
-      }
+      acceptedNamesById.set(u.id, u.name);
     }
   }
 

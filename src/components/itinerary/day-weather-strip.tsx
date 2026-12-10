@@ -19,6 +19,8 @@ import type { DayWeatherForecast, WeatherConditionKind } from "@/lib/weather";
 interface DayWeatherStripProps {
   weather?: DayWeatherForecast | null;
   loading?: boolean;
+  offline?: boolean;
+  dayNumber?: number;
   onJumpToPlanB?: () => void;
   compact?: boolean;
 }
@@ -54,9 +56,24 @@ function WeatherConditionIcon({
 export function DayWeatherStrip({
   weather,
   loading = false,
+  offline = false,
+  dayNumber,
   onJumpToPlanB,
   compact = false,
 }: DayWeatherStripProps) {
+  if (offline && !weather) {
+    return (
+      <div
+        data-testid={
+          dayNumber ? `day-weather-offline-${dayNumber}` : "day-weather-offline"
+        }
+        className="border-t border-dashed border-border bg-card/60 px-4 py-2 font-mono text-[11px] text-muted-foreground"
+      >
+        離線模式（暫無即時天氣數據，行程瀏覽不受影響）
+      </div>
+    );
+  }
+
   if (loading && !weather) {
     return (
       <div className="border-t border-dashed border-border bg-card/60 px-4 py-2 font-mono text-[11px] text-muted-foreground">
@@ -179,6 +196,12 @@ export function DayWeatherStrip({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {offline ? (
+            <span className="inline-flex items-center rounded-sm border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+              離線快取
+            </span>
+          ) : null}
+
           {weather.isHistoricalReference ? (
             <span
               data-testid={`weather-historical-badge-${weather.dayNumber}`}

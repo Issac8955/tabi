@@ -66,6 +66,12 @@ test.describe("PWA offline cache, sign-out purge & 390px mobile responsiveness",
       });
     }
 
+    const swCacheNames = await page.evaluate(async () =>
+      "caches" in window ? await window.caches.keys() : [],
+    );
+    expect(swCacheNames).toContain("tabi-cache-v2.0.0");
+    expect(swCacheNames).toContain("tabi-shell-v2.0.0");
+
     // Also visit Tickets again before going offline so mutations button disabling can be checked
     await page.goto(`/trips/${tripId}/tickets`);
     await expect(page.getByText(/離線快照已保存/)).toBeVisible();
@@ -94,9 +100,15 @@ test.describe("PWA offline cache, sign-out purge & 390px mobile responsiveness",
     await expect(page.getByTestId("ticket-qr-svg")).toBeVisible();
     await page.getByRole("button", { name: "關閉票證出示卡" }).click();
 
-    // Restore network and sign out -> must wipe IndexedDB, tabi localStorage & tabi-* Cache Storage
+    // Restore network and sign out -> must wipe IndexedDB, tabi localStorage & ALL Cache Storage
     await context.setOffline(false);
     await page.goto("/trips");
+    await page.evaluate(async () => {
+      if ("caches" in window) {
+        const extra = await window.caches.open("legacy-temp-cache");
+        await extra.put("/__temp", new Response("ok"));
+      }
+    });
     await page.getByRole("button", { name: "登出" }).click();
     await page.waitForURL((url) => url.pathname === "/");
 
@@ -105,9 +117,7 @@ test.describe("PWA offline cache, sign-out purge & 390px mobile responsiveness",
         k.startsWith("tabi:offline:"),
       );
       const cacheKeys =
-        "caches" in window
-          ? (await window.caches.keys()).filter((k) => k.startsWith("tabi-"))
-          : [];
+        "caches" in window ? await window.caches.keys() : [];
 
       const idbRemaining = await new Promise<number>((resolve) => {
         if (typeof indexedDB === "undefined") {

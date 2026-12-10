@@ -998,6 +998,8 @@ export function TripItineraryWorkspace({
                         <DayWeatherStrip
                           weather={dayWeather}
                           loading={weatherLoading}
+                          offline={!isOnline}
+                          dayNumber={day.dayNumber}
                           onJumpToPlanB={() => {
                             setPlanBExpandTriggers((prev) => ({
                               ...prev,

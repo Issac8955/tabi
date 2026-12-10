@@ -1,10 +1,119 @@
-import type { BrowserContext, Page } from "@playwright/test";
+import { expect, type BrowserContext, type Page } from "@playwright/test";
 
 // Valid 1x1 transparent PNG
 export const ONE_BY_ONE_TRANSPARENT_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
   "base64",
 );
+
+export interface ExternalMockHandle {
+  unmockedExternalRequests: string[];
+}
+
+/**
+ * Intercepts all external HTTP targets (Open-Meteo forecast & archive, Frankfurter FX,
+ * OpenStreetMap tiles, and Google Maps short links) so CI Playwright runs remain 100% offline-safe
+ * with zero real external network requests.
+ */
+export async function installExternalApiMocks(
+  target: Page | BrowserContext,
+): Promise<ExternalMockHandle> {
+  const unmockedExternalRequests: string[] = [];
+
+  target.on("request", (req) => {
+    const urlStr = req.url();
+    if (!urlStr.startsWith("http://") && !urlStr.startsWith("https://")) {
+      return;
+    }
+    try {
+      const parsed = new URL(urlStr);
+      const isLocal =
+        parsed.hostname === "localhost" ||
+        parsed.hostname === "127.0.0.1" ||
+        parsed.hostname === "::1";
+      if (isLocal) {
+        return;
+      }
+      const isAllowedExternal =
+        parsed.hostname === "api.open-meteo.com" ||
+        parsed.hostname === "archive-api.open-meteo.com" ||
+        parsed.hostname === "api.frankfurter.dev" ||
+        parsed.hostname === "tile.openstreetmap.org" ||
+        parsed.hostname.endsWith(".tile.openstreetmap.org") ||
+        parsed.hostname === "maps.app.goo.gl" ||
+        parsed.hostname === "goo.gl";
+      if (!isAllowedExternal) {
+        unmockedExternalRequests.push(urlStr);
+      }
+    } catch {
+      // Ignore malformed URLs
+    }
+  });
+
+  await mockOpenStreetMapTiles(target);
+
+  await target.route("https://api.open-meteo.com/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ daily: { time: [] } }),
+    });
+  });
+
+  await target.route("https://archive-api.open-meteo.com/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ daily: { time: [] } }),
+    });
+  });
+
+  await target.route("https://api.frankfurter.dev/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        base: "HKD",
+        date: "2026-12-09",
+        rates: { JPY: 20, USD: 0.128 },
+      }),
+    });
+  });
+
+  await target.route("https://maps.app.goo.gl/**", async (route) => {
+    await route.fulfill({
+      status: 302,
+      headers: {
+        location: "https://www.google.com/maps/place/Tokyo/@35.6762,139.6503,15z",
+      },
+      body: "",
+    });
+  });
+
+  await target.route("https://goo.gl/**", async (route) => {
+    await route.fulfill({
+      status: 302,
+      headers: {
+        location: "https://www.google.com/maps/place/Tokyo/@35.6762,139.6503,15z",
+      },
+      body: "",
+    });
+  });
+
+  return { unmockedExternalRequests };
+}
+
+export async function assertZeroHorizontalOverflow(
+  page: Page,
+  routeLabel: string,
+): Promise<void> {
+  const fitsWidth = await page.evaluate(
+    () =>
+      document.documentElement.scrollWidth <=
+      document.documentElement.clientWidth + 1,
+  );
+  expect(fitsWidth, `Route ${routeLabel} overflowed 390px width`).toBe(true);
+}
 
 export async function mockOpenStreetMapTiles(
   target: Page | BrowserContext,

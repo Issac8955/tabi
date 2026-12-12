@@ -54,6 +54,12 @@ const expenseBaseSchema = z.object({
     .optional()
     .nullable()
     .transform((value) => (value && value.length > 0 ? value : null)),
+  kittyId: z
+    .string()
+    .trim()
+    .optional()
+    .nullable()
+    .transform((value) => (value && value.length > 0 ? value : null)),
   isPersonal: z.boolean().optional().default(false),
   paidByUserId: z.string().trim().min(1, "請選擇付款人").optional(),
   payers: z
@@ -125,11 +131,20 @@ function validateExpenseRules(
     return;
   }
 
+  if (data.kittyId && data.isPersonal) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["isPersonal"],
+      message: "公數現金袋支出不可設為純個人記帳",
+    });
+    return;
+  }
+
   if (data.isPersonal) {
     return;
   }
 
-  if (!data.paidByUserId && (!data.payers || data.payers.length === 0)) {
+  if (!data.kittyId && !data.paidByUserId && (!data.payers || data.payers.length === 0)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ["paidByUserId"],

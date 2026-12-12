@@ -1,10 +1,24 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Check, ChevronDown, ChevronUp, Loader2, Lock, UserCheck, Users } from "lucide-react";
+import {
+  Banknote,
+  BookmarkPlus,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Coins,
+  Loader2,
+  Lock,
+  Trash2,
+  UserCheck,
+  Users,
+} from "lucide-react";
 import { toast } from "sonner";
 import {
   createExpenseAction,
+  createSplitPresetAction,
+  deleteSplitPresetAction,
   updateExpenseAction,
 } from "@/actions/expenses";
 import { Button } from "@/components/ui/button";
@@ -45,11 +59,21 @@ import {
 } from "@/lib/money";
 import { allocateExpenseSplitsMinor } from "@/lib/settlement";
 import { cn } from "@/lib/utils";
+import type { CashKittyDetail } from "@/services/cash-kitties";
 import type {
   ExpenseDetail,
   ExpenseItineraryOption,
   ExpenseParticipantOption,
 } from "@/services/expenses";
+import type { SplitPresetDetail } from "@/services/split-presets";
+
+export interface ExpensePrefillDraft {
+  title?: string;
+  currency?: string;
+  amount?: string;
+  exchangeRateOverride?: string;
+  kittyId?: string | null;
+}
 
 interface ExpenseDialogProps {
   open: boolean;
@@ -62,8 +86,13 @@ interface ExpenseDialogProps {
   itineraryItems: ExpenseItineraryOption[];
   lockedFxRates: Record<string, number>;
   liveRatesToBase: Record<string, number> | null;
+  cashKitties?: CashKittyDetail[];
+  splitPresets?: SplitPresetDetail[];
+  personalWeightedRates?: Record<string, number>;
+  prefillDraft?: ExpensePrefillDraft | null;
   editingExpense?: ExpenseDetail | null;
   onSaved: () => void;
+  onPresetsChanged?: () => void;
 }
 
 interface ExpenseFormState {
@@ -71,6 +100,7 @@ interface ExpenseFormState {
   category: ItineraryCategory;
   expenseDate: string;
   itineraryItemId: string;
+  kittyId: string;
   isPersonal: boolean;
   currency: string;
   amount: string;
@@ -133,6 +163,8 @@ function buildInitialState(params: {
   currentUserId: string;
   members: ExpenseParticipantOption[];
   lockedFxRates: Record<string, number>;
+  cashKitties?: CashKittyDetail[];
+  prefillDraft?: ExpensePrefillDraft | null;
   editingExpense?: ExpenseDetail | null;
 }): ExpenseFormState {
   const {
@@ -141,6 +173,8 @@ function buildInitialState(params: {
     currentUserId,
     members,
     lockedFxRates,
+    cashKitties = [],
+    prefillDraft = null,
     editingExpense,
   } = params;
 
@@ -186,6 +220,7 @@ function buildInitialState(params: {
       category: editingExpense.category,
       expenseDate: editingExpense.expenseDate,
       itineraryItemId: editingExpense.itineraryItemId ?? NO_ITINERARY_ITEM,
+      kittyId: editingExpense.kittyId ?? "",
       isPersonal: editingExpense.isPersonal,
       currency: editingExpense.currency,
       amount: formatMinorNumeric(
@@ -221,17 +256,26 @@ function buildInitialState(params: {
     };
   }
 
+  const prefillKitty = prefillDraft?.kittyId
+    ? cashKitties.find((k) => k.id === prefillDraft.kittyId)
+    : undefined;
+  const resolvedCurrency = prefillKitty
+    ? prefillKitty.currency
+    : (prefillDraft?.currency ?? baseCurrency);
+  const resolvedOverride = prefillDraft?.exchangeRateOverride ?? "";
+
   return {
-    title: "",
+    title: prefillDraft?.title ?? "",
     category: "food",
     expenseDate: defaultDate,
     itineraryItemId: NO_ITINERARY_ITEM,
+    kittyId: prefillKitty?.id ?? "",
     isPersonal: false,
-    currency: baseCurrency,
-    amount: "",
+    currency: resolvedCurrency,
+    amount: prefillDraft?.amount ?? "",
     showTaxField: false,
     taxOrService: "",
-    exchangeRateOverride: "",
+    exchangeRateOverride: resolvedOverride,
     saveAsLockedRate: false,
     payerMode: "single",
     paidByUserId: members.some((m) => m.userId === currentUserId)
@@ -257,8 +301,13 @@ export function ExpenseDialog({
   itineraryItems,
   lockedFxRates,
   liveRatesToBase,
+  cashKitties = [],
+  splitPresets = [],
+  personalWeightedRates = {},
+  prefillDraft = null,
   editingExpense = null,
   onSaved,
+  onPresetsChanged,
 }: ExpenseDialogProps) {
   const [form, setForm] = useState<ExpenseFormState>(() =>
     buildInitialState({
@@ -267,15 +316,22 @@ export function ExpenseDialog({
       currentUserId,
       members,
       lockedFxRates,
+      cashKitties,
+      prefillDraft,
       editingExpense,
     }),
   );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [savePresetOpen, setSavePresetOpen] = useState(false);
+  const [presetNameDraft, setPresetNameDraft] = useState("");
+  const [isSavingPreset, setIsSavingPreset] = useState(false);
 
   useEffect(() => {
     if (open) {
       setErrorMessage(null);
+      setSavePresetOpen(false);
+      setPresetNameDraft("");
       setForm(
         buildInitialState({
           baseCurrency,
@@ -283,6 +339,8 @@ export function ExpenseDialog({
           currentUserId,
           members,
           lockedFxRates,
+          cashKitties,
+          prefillDraft,
           editingExpense,
         }),
       );
@@ -294,8 +352,18 @@ export function ExpenseDialog({
     currentUserId,
     members,
     lockedFxRates,
+    cashKitties,
+    prefillDraft,
     editingExpense,
   ]);
+
+  const selectedKitty = useMemo(
+    () =>
+      form.kittyId
+        ? cashKitties.find((k) => k.id === form.kittyId) ?? null
+        : null,
+    [cashKitties, form.kittyId],
+  );
 
   const participants = useMemo(
     () => buildParticipantOptions(members, editingExpense),
@@ -486,7 +554,128 @@ export function ExpenseDialog({
     grandTotalMinor,
   ]);
 
+  function handleSelectKitty(nextKittyId: string) {
+    if (!nextKittyId || nextKittyId === "__regular__") {
+      setForm((prev) => ({
+        ...prev,
+        kittyId: "",
+      }));
+      return;
+    }
+    const kitty = cashKitties.find((k) => k.id === nextKittyId);
+    if (!kitty) return;
+    setForm((prev) => ({
+      ...prev,
+      kittyId: kitty.id,
+      isPersonal: false,
+      currency: kitty.currency,
+      exchangeRateOverride:
+        kitty.currency === baseCurrency ? "" : prev.exchangeRateOverride,
+      saveAsLockedRate: false,
+    }));
+  }
+
+  function handleApplySplitPreset(preset: SplitPresetDetail) {
+    const validWeights = preset.memberWeights.filter((mw) =>
+      participants.some((p) => p.userId === mw.userId),
+    );
+    if (validWeights.length === 0) {
+      toast.error("此分帳模板內已無有效旅程成員");
+      return;
+    }
+
+    if (preset.splitMode === "ratio") {
+      const nextRatios: Record<string, string> = {};
+      for (const p of participants) {
+        nextRatios[p.userId] = "0";
+      }
+      for (const mw of validWeights) {
+        nextRatios[mw.userId] = String(mw.weight);
+      }
+      setForm((prev) => ({
+        ...prev,
+        splitMode: "ratio",
+        ratioWeights: nextRatios,
+      }));
+    } else {
+      setForm((prev) => ({
+        ...prev,
+        splitMode: "equal",
+        equalUserIds: validWeights.map((mw) => mw.userId),
+      }));
+    }
+    toast.success(`已套用分帳模板「${preset.name}」`);
+  }
+
+  async function handleSaveCurrentAsPreset() {
+    const trimmed = presetNameDraft.trim();
+    if (!trimmed) {
+      toast.error("請輸入分帳模板名稱");
+      return;
+    }
+
+    let memberWeights: Array<{ userId: string; weight: number }> = [];
+    const targetMode: ExpenseSplitMode =
+      form.splitMode === "ratio" ? "ratio" : "equal";
+
+    if (targetMode === "ratio") {
+      for (const p of participants) {
+        const raw = (form.ratioWeights[p.userId] ?? "").trim();
+        if (!raw || raw === "0") continue;
+        const w = parsePositiveFloat(raw);
+        if (w !== null) {
+          memberWeights.push({ userId: p.userId, weight: w });
+        }
+      }
+    } else {
+      memberWeights = form.equalUserIds.map((userId) => ({ userId, weight: 1 }));
+    }
+
+    if (memberWeights.length === 0) {
+      toast.error("請先選擇至少一位分攤成員再儲存模板");
+      return;
+    }
+
+    setIsSavingPreset(true);
+    try {
+      const res = await createSplitPresetAction(tripId, {
+        name: trimmed,
+        splitMode: targetMode,
+        memberWeights,
+      });
+      if (!res.ok) {
+        toast.error(res.message);
+        return;
+      }
+      toast.success(`已儲存分帳模板「${res.data.preset.name}」`);
+      setPresetNameDraft("");
+      setSavePresetOpen(false);
+      onPresetsChanged?.();
+    } catch {
+      toast.error("儲存分帳模板失敗");
+    } finally {
+      setIsSavingPreset(false);
+    }
+  }
+
+  async function handleDeletePreset(preset: SplitPresetDetail) {
+    try {
+      const res = await deleteSplitPresetAction(tripId, preset.id);
+      if (!res.ok) {
+        toast.error(res.message);
+        return;
+      }
+      toast.success(`已刪除分帳模板「${preset.name}」`);
+      onPresetsChanged?.();
+    } catch {
+      toast.error("刪除分帳模板失敗");
+    }
+  }
+
   function handleCurrencyChange(nextCurrency: string) {
+    if (selectedKitty) {
+      return;
+    }
     const hasLocked = lockedFxRates[nextCurrency] !== undefined;
     setForm((prev) => ({
       ...prev,
@@ -536,7 +725,9 @@ export function ExpenseDialog({
     let payersPayload: Array<{ userId: string; amountMinor: number }> | undefined;
     let paidByUserIdPayload = form.paidByUserId;
 
-    if (!form.isPersonal && form.payerMode === "multi") {
+    if (selectedKitty) {
+      paidByUserIdPayload = selectedKitty.custodianUserId;
+    } else if (!form.isPersonal && form.payerMode === "multi") {
       if (
         !multiPayerSummary ||
         multiPayerSummary.hasInvalid ||
@@ -626,9 +817,10 @@ export function ExpenseDialog({
       expenseDate: form.expenseDate,
       itineraryItemId:
         form.itineraryItemId === NO_ITINERARY_ITEM ? null : form.itineraryItemId,
-      isPersonal: form.isPersonal,
+      kittyId: selectedKitty ? selectedKitty.id : null,
+      isPersonal: selectedKitty ? false : form.isPersonal,
       paidByUserId: paidByUserIdPayload,
-      ...(payersPayload ? { payers: payersPayload } : {}),
+      ...(!selectedKitty && payersPayload ? { payers: payersPayload } : {}),
       currency: form.currency,
       amountMinor: parsedAmountMinor,
       taxOrServiceMinor: parsedTaxMinor,
@@ -690,34 +882,81 @@ export function ExpenseDialog({
             </div>
           ) : null}
 
-          {/* Prominent Personal Expense Toggle */}
-          <div className="rounded-md border border-border bg-card p-3">
-            <label
-              htmlFor="expense-personal-toggle"
-              className="flex cursor-pointer items-center justify-between gap-3"
-            >
-              <div className="min-w-0 space-y-0.5">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                  <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>純個人記帳（不計入團體分帳）</span>
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  僅你本人可見與統計，同團成員與匯出報表完全隔離。
-                </p>
-              </div>
-              <input
-                id="expense-personal-toggle"
-                data-testid="expense-personal-toggle"
-                type="checkbox"
-                checked={form.isPersonal}
+          {/* Cash Kitty Payment Source Selector */}
+          {cashKitties.length > 0 ? (
+            <div className="space-y-2 rounded-md border border-border bg-card p-3">
+              <Label
+                htmlFor="expense-kitty-select"
+                className="flex items-center gap-1.5 text-xs font-semibold"
+              >
+                <Banknote className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>付款資金來源（一般墊付 / 公數現金袋）</span>
+              </Label>
+              <Select
                 disabled={isSubmitting}
-                onChange={(e) =>
-                  setForm({ ...form, isPersonal: e.target.checked })
-                }
-                className="h-4 w-4 shrink-0 rounded border-border accent-foreground"
-              />
-            </label>
-          </div>
+                value={form.kittyId || "__regular__"}
+                onValueChange={handleSelectKitty}
+              >
+                <SelectTrigger
+                  id="expense-kitty-select"
+                  data-testid="expense-kitty-select"
+                  className="bg-surface"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__regular__">
+                    一般墊付（團友自費墊支或純個人記帳）
+                  </SelectItem>
+                  {cashKitties.map((k) => (
+                    <SelectItem key={k.id} value={k.id}>
+                      公數袋：{k.name}（{k.currency} · 保管人 {k.custodianName}）
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {selectedKitty ? (
+                <p className="text-[11px] text-muted-foreground">
+                  已鎖定消費幣種為{" "}
+                  <strong className="font-mono text-foreground">
+                    {selectedKitty.currency}
+                  </strong>
+                  ，並自保管人「{selectedKitty.custodianName}」所管公數現金袋扣數（不可設為純個人帳）。
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* Prominent Personal Expense Toggle (hidden when spending from Cash Kitty) */}
+          {!selectedKitty ? (
+            <div className="rounded-md border border-border bg-card p-3">
+              <label
+                htmlFor="expense-personal-toggle"
+                className="flex cursor-pointer items-center justify-between gap-3"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                    <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>純個人記帳（不計入團體分帳）</span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    僅你本人可見與統計，同團成員與匯出報表完全隔離。
+                  </p>
+                </div>
+                <input
+                  id="expense-personal-toggle"
+                  data-testid="expense-personal-toggle"
+                  type="checkbox"
+                  checked={form.isPersonal}
+                  disabled={isSubmitting}
+                  onChange={(e) =>
+                    setForm({ ...form, isPersonal: e.target.checked })
+                  }
+                  className="h-4 w-4 shrink-0 rounded border-border accent-foreground"
+                />
+              </label>
+            </div>
+          ) : null}
 
           <div className="space-y-1.5">
             <Label htmlFor="expense-title">支出名稱</Label>
@@ -774,9 +1013,11 @@ export function ExpenseDialog({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label htmlFor="expense-currency">消費幣種</Label>
+              <Label htmlFor="expense-currency">
+                消費幣種{selectedKitty ? "（公數袋鎖定）" : ""}
+              </Label>
               <Select
-                disabled={isSubmitting}
+                disabled={isSubmitting || Boolean(selectedKitty)}
                 value={form.currency}
                 onValueChange={handleCurrencyChange}
               >
@@ -918,6 +1159,30 @@ export function ExpenseDialog({
                           : "暫無匯率（將安全標記待換算）"}
                   </strong>
                 </span>
+
+                {personalWeightedRates[form.currency] !== undefined ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    data-testid="apply-personal-fx-rate-btn"
+                    disabled={isSubmitting}
+                    onClick={() => {
+                      const pRate = personalWeightedRates[form.currency]!;
+                      setForm((prev) => ({
+                        ...prev,
+                        exchangeRateOverride: formatRateNumber(pRate),
+                        saveAsLockedRate: false,
+                      }));
+                    }}
+                    className="h-8 gap-1 bg-surface px-2.5 font-mono text-[11px]"
+                  >
+                    <Coins className="h-3 w-3" aria-hidden="true" />
+                    <span>
+                      帶入個人加權匯率（{formatRateNumber(personalWeightedRates[form.currency]!)}）
+                    </span>
+                  </Button>
+                ) : null}
               </div>
 
               {parsedOverrideRate !== null ? (
@@ -964,7 +1229,8 @@ export function ExpenseDialog({
 
           {!form.isPersonal ? (
             <>
-              {/* Payers Section (Single / Multi-Payer) */}
+              {/* Payers Section (hidden when paid by Cash Kitty custodian) */}
+              {!selectedKitty ? (
               <div className="space-y-3 rounded-md border border-border bg-card p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-mono text-xs font-semibold tracking-wider text-foreground uppercase">
@@ -1075,6 +1341,7 @@ export function ExpenseDialog({
                   </div>
                 )}
               </div>
+              ) : null}
 
               {/* Split Mode & Participants */}
               <div className="space-y-3 rounded-md border border-border bg-card p-3">
@@ -1118,6 +1385,87 @@ export function ExpenseDialog({
                       指定金額
                     </Button>
                   </div>
+                </div>
+
+                {/* Split Presets Quick Bar */}
+                <div
+                  data-testid="split-presets-bar"
+                  className="space-y-2 rounded-sm border border-dashed border-border bg-surface px-2.5 py-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="font-mono text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+                      常用分帳組合模板
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="save-split-preset-toggle"
+                      onClick={() => setSavePresetOpen((prev) => !prev)}
+                      className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-foreground hover:underline"
+                    >
+                      <BookmarkPlus className="h-3 w-3" aria-hidden="true" />
+                      <span>存為模板</span>
+                    </button>
+                  </div>
+
+                  {splitPresets.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {splitPresets.map((preset) => (
+                        <div
+                          key={preset.id}
+                          className="inline-flex items-center overflow-hidden rounded-sm border border-border bg-card"
+                        >
+                          <button
+                            type="button"
+                            data-testid={`apply-split-preset-${preset.id}`}
+                            onClick={() => handleApplySplitPreset(preset)}
+                            className="px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
+                          >
+                            {preset.name}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`刪除分帳模板 ${preset.name}`}
+                            onClick={() => handleDeletePreset(preset)}
+                            className="border-l border-border px-1.5 py-1.5 text-muted-foreground hover:text-destructive"
+                          >
+                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-muted-foreground">
+                      尚未儲存分帳模板，選定下方的成員與比例後可點「存為模板」。
+                    </p>
+                  )}
+
+                  {savePresetOpen ? (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      <Input
+                        type="text"
+                        data-testid="split-preset-name-input"
+                        maxLength={80}
+                        disabled={isSavingPreset}
+                        placeholder="模板名稱（如：全員均分 / 自駕組）"
+                        value={presetNameDraft}
+                        onChange={(e) => setPresetNameDraft(e.target.value)}
+                        className="h-8 min-w-[160px] flex-1 bg-card text-xs"
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        data-testid="split-preset-save-btn"
+                        disabled={isSavingPreset}
+                        onClick={handleSaveCurrentAsPreset}
+                        className="h-8 px-3 text-xs"
+                      >
+                        {isSavingPreset ? (
+                          <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                        ) : null}
+                        <span>儲存</span>
+                      </Button>
+                    </div>
+                  ) : null}
                 </div>
 
                 {form.splitMode === "equal" ? (

@@ -40,6 +40,10 @@ export const itineraryCategoryEnum = pgEnum("itinerary_category", [
 export const EXPENSE_SPLIT_MODES = ["equal", "ratio", "exact"] as const;
 export type ExpenseSplitMode = (typeof EXPENSE_SPLIT_MODES)[number];
 export type LockedFxRates = Record<string, number>;
+export interface ExpenseSplitPresetMemberWeight {
+  userId: string;
+  weight: number;
+}
 
 export const ticketTypeEnum = pgEnum("ticket_type", [
   "flight",
@@ -554,6 +558,75 @@ export const tripExchangeRates = pgTable(
   ],
 );
 
+export const cashKitties = pgTable(
+  "cash_kitties",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    tripId: text("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    currency: text("currency").notNull(),
+    custodianUserId: text("custodian_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("cash_kitties_trip_idx").on(table.tripId),
+    check(
+      "cash_kitties_currency_format",
+      sql`${table.currency} ~ '^[A-Z]{3}$'`,
+    ),
+    check(
+      "cash_kitties_name_length_check",
+      sql`char_length(${table.name}) BETWEEN 1 AND 100`,
+    ),
+  ],
+);
+
+export const cashKittyContributions = pgTable(
+  "cash_kitty_contributions",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    tripId: text("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    kittyId: text("kitty_id")
+      .notNull()
+      .references(() => cashKitties.id, { onDelete: "cascade" }),
+    contributorUserId: text("contributor_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
+    note: text("note"),
+    contributedAt: timestamp("contributed_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index("cash_kitty_contributions_trip_idx").on(table.tripId),
+    index("cash_kitty_contributions_kitty_idx").on(table.kittyId),
+    check(
+      "cash_kitty_contributions_amount_positive",
+      sql`${table.amountMinor} > 0`,
+    ),
+  ],
+);
+
 export const tripExpenses = pgTable(
   "trip_expenses",
   {
@@ -567,6 +640,9 @@ export const tripExpenses = pgTable(
       () => itineraryItems.id,
       { onDelete: "set null" },
     ),
+    kittyId: text("kitty_id").references(() => cashKitties.id, {
+      onDelete: "restrict",
+    }),
     paidByUserId: text("paid_by_user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
@@ -599,12 +675,17 @@ export const tripExpenses = pgTable(
   (table) => [
     index("trip_expenses_trip_date_idx").on(table.tripId, table.expenseDate),
     index("trip_expenses_itinerary_item_idx").on(table.itineraryItemId),
+    index("trip_expenses_kitty_idx").on(table.kittyId),
     index("trip_expenses_trip_personal_creator_idx").on(
       table.tripId,
       table.isPersonal,
       table.createdByUserId,
     ),
     check("trip_expenses_amount_positive", sql`${table.amountMinor} > 0`),
+    check(
+      "trip_expenses_kitty_not_personal",
+      sql`NOT (${table.kittyId} IS NOT NULL AND ${table.isPersonal} = true)`,
+    ),
     check(
       "trip_expenses_rate_positive",
       sql`(${table.exchangeRateMicros} IS NULL OR ${table.exchangeRateMicros} > 0)`,
@@ -1171,6 +1252,98 @@ export const itineraryNotes = pgTable(
     check(
       "itinerary_notes_content_length_check",
       sql`char_length(${table.content}) BETWEEN 1 AND 500`,
+    ),
+  ],
+);
+
+export const userFxBatches = pgTable(
+  "user_fx_batches",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    tripId: text("trip_id").references(() => trips.id, {
+      onDelete: "set null",
+    }),
+    baseCurrency: text("base_currency").notNull(),
+    targetCurrency: text("target_currency").notNull(),
+    baseAmountMinor: bigint("base_amount_minor", { mode: "number" }).notNull(),
+    targetAmountMinor: bigint("target_amount_minor", {
+      mode: "number",
+    }).notNull(),
+    exchangedOn: date("exchanged_on", { mode: "string" }).notNull(),
+    note: text("note"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("user_fx_batches_user_idx").on(table.userId),
+    index("user_fx_batches_trip_idx").on(table.tripId),
+    check(
+      "user_fx_batches_base_amount_positive",
+      sql`${table.baseAmountMinor} > 0`,
+    ),
+    check(
+      "user_fx_batches_target_amount_positive",
+      sql`${table.targetAmountMinor} > 0`,
+    ),
+    check(
+      "user_fx_batches_base_currency_format",
+      sql`${table.baseCurrency} ~ '^[A-Z]{3}$'`,
+    ),
+    check(
+      "user_fx_batches_target_currency_format",
+      sql`${table.targetCurrency} ~ '^[A-Z]{3}$'`,
+    ),
+    check(
+      "user_fx_batches_currencies_distinct",
+      sql`${table.baseCurrency} <> ${table.targetCurrency}`,
+    ),
+  ],
+);
+
+export const expenseSplitPresets = pgTable(
+  "expense_split_presets",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    tripId: text("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    splitMode: text("split_mode")
+      .$type<ExpenseSplitMode>()
+      .default("equal")
+      .notNull(),
+    memberWeights: jsonb("member_weights")
+      .$type<ExpenseSplitPresetMemberWeight[]>()
+      .notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("expense_split_presets_trip_idx").on(table.tripId),
+    check(
+      "expense_split_presets_split_mode_check",
+      sql`${table.splitMode} IN ('equal', 'ratio', 'exact')`,
+    ),
+    check(
+      "expense_split_presets_name_length_check",
+      sql`char_length(${table.name}) BETWEEN 1 AND 80`,
     ),
   ],
 );

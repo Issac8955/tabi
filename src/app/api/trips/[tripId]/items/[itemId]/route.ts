@@ -5,10 +5,14 @@ import {
   readJsonBody,
 } from "@/lib/api-response";
 import { getServerSession } from "@/lib/auth-session";
-import { updateItineraryItemSchema } from "@/lib/validations/itinerary";
+import {
+  patchItineraryItemOpsSchema,
+  updateItineraryItemSchema,
+} from "@/lib/validations/itinerary";
 import {
   deleteItineraryItem,
   updateItineraryItem,
+  updateItineraryItemOnTripOps,
 } from "@/services/itinerary";
 
 export const dynamic = "force-dynamic";
@@ -30,7 +34,28 @@ export async function PATCH(request: Request, context: RouteContext) {
     }
 
     const { tripId, itemId } = await context.params;
-    const input = updateItineraryItemSchema.parse(parsedJson.body);
+    const rawBody = parsedJson.body;
+    const isOpsOnlyPatch =
+      typeof rawBody === "object" &&
+      rawBody !== null &&
+      !("title" in rawBody) &&
+      !("status" in rawBody) &&
+      ("isTimeLocked" in rawBody ||
+        "arrived" in rawBody ||
+        "arrivedAt" in rawBody);
+
+    if (isOpsOnlyPatch) {
+      const opsInput = patchItineraryItemOpsSchema.parse(rawBody);
+      const item = await updateItineraryItemOnTripOps(
+        session.user.id,
+        tripId,
+        itemId,
+        opsInput,
+      );
+      return apiJson({ item }, 200);
+    }
+
+    const input = updateItineraryItemSchema.parse(rawBody);
     const item = await updateItineraryItem(
       session.user.id,
       tripId,

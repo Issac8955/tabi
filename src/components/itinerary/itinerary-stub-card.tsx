@@ -11,6 +11,7 @@ import {
   CalendarPlus,
   ExternalLink,
   GripVertical,
+  Lock,
   Maximize2,
   MapPin,
   Pencil,
@@ -160,6 +161,35 @@ export function ItineraryStubCard({
               <div className="flex flex-wrap items-center gap-2">
                 <CategoryStamp category={item.category} />
                 <BookingStatusStamp status={item.bookingStatus} />
+                {item.isTimeLocked ? (
+                  <span
+                    style={{
+                      color: "var(--stamp-transit)",
+                      borderColor:
+                        "color-mix(in srgb, var(--stamp-transit) 45%, transparent)",
+                      backgroundColor:
+                        "color-mix(in srgb, var(--stamp-transit) 12%, transparent)",
+                    }}
+                    className="inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-medium"
+                  >
+                    <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                    <span>鎖定</span>
+                  </span>
+                ) : null}
+                {item.arrivedAt ? (
+                  <span
+                    style={{
+                      color: "var(--stamp-lodging)",
+                      borderColor:
+                        "color-mix(in srgb, var(--stamp-lodging) 50%, transparent)",
+                      backgroundColor:
+                        "color-mix(in srgb, var(--stamp-lodging) 14%, transparent)",
+                    }}
+                    className="inline-flex items-center rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+                  >
+                    ARRIVED
+                  </span>
+                ) : null}
                 {hasPinnedCoords ? (
                   <span
                     style={{

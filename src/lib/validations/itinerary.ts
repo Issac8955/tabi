@@ -122,6 +122,7 @@ const itineraryItemBaseSchema = z.object({
     .optional()
     .default("unbooked"),
   isPlanB: z.boolean().optional().default(false),
+  isTimeLocked: z.boolean().optional().default(false),
   category: z.enum(ITINERARY_CATEGORIES, {
     message: "無效的行程分類",
   }),
@@ -398,6 +399,44 @@ export const resolveMapUrlSchema = z.object({
     .max(2048, "網址不可超過 2048 個字元"),
 });
 
+export const patchItineraryItemOpsSchema = z
+  .object({
+    isTimeLocked: z.boolean().optional(),
+    arrived: z.boolean().optional(),
+    arrivedAt: z
+      .union([z.null(), z.string().datetime({ message: "到達時間格式無效" })])
+      .optional(),
+    expectedVersion: z
+      .number({ message: "版本號須為正整數" })
+      .int("版本號須為正整數")
+      .min(1, "版本號須為正整數")
+      .optional(),
+  })
+  .refine(
+    (data) =>
+      data.isTimeLocked !== undefined ||
+      data.arrived !== undefined ||
+      data.arrivedAt !== undefined,
+    { message: "請提供欲更新的現場操作欄位" },
+  );
+
+export const shiftTripDayScheduleSchema = z.object({
+  startItemId: z.string().trim().min(1, "請選擇要開始順延的行程項目"),
+  deltaMinutes: z
+    .number({ message: "順延分鐘數須為整數" })
+    .int("順延分鐘數須為整數")
+    .min(-720, "單次調整不可超過 -720 分鐘")
+    .max(720, "單次調整不可超過 +720 分鐘")
+    .refine((val) => val !== 0, "調整分鐘數不可為 0"),
+  expectedTripVersion: optionalExpectedTripVersion,
+  expectedItemVersions: z
+    .record(
+      z.string().min(1),
+      z.number().int().min(1),
+    )
+    .optional(),
+});
+
 export type CreateItineraryItemInput = z.input<typeof createItineraryItemSchema>;
 export type UpdateItineraryItemInput = z.input<typeof updateItineraryItemSchema>;
 export type ParsedItineraryItemInput = z.output<typeof createItineraryItemSchema>;
@@ -419,3 +458,9 @@ export type ParsedBatchCreateItineraryItemsInput = z.output<
   typeof batchCreateItineraryItemsSchema
 >;
 export type ResolveMapUrlInput = z.input<typeof resolveMapUrlSchema>;
+export type PatchItineraryItemOpsInput = z.input<
+  typeof patchItineraryItemOpsSchema
+>;
+export type ShiftTripDayScheduleInput = z.input<
+  typeof shiftTripDayScheduleSchema
+>;

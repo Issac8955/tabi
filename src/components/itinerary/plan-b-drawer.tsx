@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftRight,
+  ArrowUpDown,
   ArrowUpRight,
   ChevronDown,
   ChevronRight,
@@ -10,6 +11,7 @@ import {
   Loader2,
   MapPin,
   Maximize2,
+  Navigation,
   Pencil,
   Plus,
   Trash2,
@@ -28,7 +30,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { ItineraryCategory } from "@/lib/constants";
-import { buildGoogleMapsUrl } from "@/lib/maps";
+import { buildSmartNavigationLinks } from "@/lib/navigation-routing";
+import {
+  formatDistanceKm,
+  sortItemsByDistanceFromCoords,
+} from "@/lib/route-map";
 import { cn } from "@/lib/utils";
 
 export interface PlanBDisplayItem {
@@ -65,6 +71,7 @@ interface PlanBDrawerProps<T extends PlanBDisplayItem> {
   busyItemId?: string | null;
   defaultOpen?: boolean;
   expandTrigger?: number;
+  userCoords?: { lat: number; lng: number } | null;
   onAddPlanB?: () => void;
   onPromote?: (item: T) => void;
   onSwapWithMain?: (planBItem: T, mainItemId: string) => Promise<void> | void;
@@ -81,6 +88,7 @@ export function PlanBDrawer<T extends PlanBDisplayItem>({
   busyItemId = null,
   defaultOpen = false,
   expandTrigger = 0,
+  userCoords = null,
   onAddPlanB,
   onPromote,
   onSwapWithMain,
@@ -88,7 +96,15 @@ export function PlanBDrawer<T extends PlanBDisplayItem>({
   onDelete,
 }: PlanBDrawerProps<T>) {
   const [expanded, setExpanded] = useState(defaultOpen || planBItems.length > 0);
+  const [sortByNearest, setSortByNearest] = useState(false);
   const prevCountRef = useRef(planBItems.length);
+
+  const displayedEntries = useMemo(() => {
+    if (sortByNearest && userCoords) {
+      return sortItemsByDistanceFromCoords(planBItems, userCoords);
+    }
+    return sortItemsByDistanceFromCoords(planBItems, null);
+  }, [planBItems, sortByNearest, userCoords]);
   const [localsTarget, setLocalsTarget] = useState<T | null>(null);
   const [swapTargetPlanB, setSwapTargetPlanB] = useState<T | null>(null);
   const [isSwapping, setIsSwapping] = useState(false);
@@ -145,18 +161,37 @@ export function PlanBDrawer<T extends PlanBDisplayItem>({
             <span>當日 Plan B 備案（{planBItems.length}）</span>
           </button>
 
-          {canEdit && onAddPlanB ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onAddPlanB}
-              className="h-6 bg-surface px-2 text-[11px]"
-            >
-              <Plus className="h-3 w-3" aria-hidden="true" />
-              <span>新增備案</span>
-            </Button>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {userCoords && planBItems.length > 0 ? (
+              <Button
+                type="button"
+                variant={sortByNearest ? "default" : "outline"}
+                size="sm"
+                data-testid="planb-sort-nearest-btn"
+                onClick={() => setSortByNearest((prev) => !prev)}
+                className={cn(
+                  "h-7 gap-1 px-2 text-[11px]",
+                  !sortByNearest && "bg-surface",
+                )}
+              >
+                <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
+                <span>{sortByNearest ? "已按距離排序" : "按離我最近排序"}</span>
+              </Button>
+            ) : null}
+
+            {canEdit && onAddPlanB ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onAddPlanB}
+                className="h-6 bg-surface px-2 text-[11px]"
+              >
+                <Plus className="h-3 w-3" aria-hidden="true" />
+                <span>新增備案</span>
+              </Button>
+            ) : null}
+          </div>
         </div>
 
         {expanded ? (
@@ -166,16 +201,18 @@ export function PlanBDrawer<T extends PlanBDisplayItem>({
                 尚無當日雨備或替換備案，可點擊「新增備案」或將主行程降為 Plan B。
               </p>
             ) : (
-              planBItems.map((item, idx) => {
+              displayedEntries.map(({ item, distanceKm }, idx) => {
                 const isBusy = Boolean(item.id && busyItemId === item.id);
-                const mapsHref = buildGoogleMapsUrl({
+                const navLinks = buildSmartNavigationLinks({
                   mapUrl: item.mapUrl,
+                  localName: item.localName,
                   localAddress: item.localAddress,
                   address: item.address,
                   locationName: item.locationName,
                   lat: item.lat,
                   lng: item.lng,
                 });
+                const mapsHref = navLinks.primaryUrl;
                 const displayLocation =
                   item.localName?.trim() ||
                   item.locationName?.trim() ||
@@ -196,6 +233,22 @@ export function PlanBDrawer<T extends PlanBDisplayItem>({
                         </span>
                         <CategoryStamp category={item.category} />
                         <BookingStatusStamp status={item.bookingStatus} />
+                        {distanceKm !== null ? (
+                          <span
+                            data-testid="planb-distance-badge"
+                            style={{
+                              color: "var(--stamp-transit)",
+                              borderColor:
+                                "color-mix(in srgb, var(--stamp-transit) 45%, transparent)",
+                              backgroundColor:
+                                "color-mix(in srgb, var(--stamp-transit) 12%, transparent)",
+                            }}
+                            className="inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
+                          >
+                            <Navigation className="h-2.5 w-2.5" aria-hidden="true" />
+                            <span>{formatDistanceKm(distanceKm)}</span>
+                          </span>
+                        ) : null}
                         {item.startTime ? (
                           <span className="font-mono text-xs text-muted-foreground tabular-nums">
                             {item.startTime}

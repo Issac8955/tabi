@@ -28,11 +28,13 @@ import {
   updateTripEmergencyAndLinksSchema,
   updateTripFinanceSettingsSchema,
   updateTripSchema,
+  updateTripTimezoneSchema,
   type CloneTripBlueprintInput,
   type CreateTripInput,
   type ParsedTripInput,
   type ParsedUpdateTripInput,
   type UpdateTripInput,
+  type UpdateTripTimezoneInput,
 } from "@/lib/validations/trip";
 import { recordTripActivity } from "./activity-log";
 import { AppError } from "./errors";
@@ -409,6 +411,68 @@ export async function updateTripFinanceSettings(
       actionType: "trip.finance_updated",
       entityType: "trip",
       entitySummary: "更新旅程預算與鎖定匯率設定",
+    });
+
+    return updated;
+  });
+}
+
+export async function updateTripTimezone(
+  userId: string,
+  tripId: string,
+  rawInput: UpdateTripTimezoneInput,
+): Promise<TripRecord> {
+  await requireTripRole(userId, tripId, ["owner", "editor"]);
+  const parsed = updateTripTimezoneSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      parsed.error.issues[0]?.message ?? "目的地時區格式無效",
+    );
+  }
+  const input = parsed.data;
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(trips)
+      .set({
+        timezone: input.timezone,
+        version: sql`${trips.version} + 1`,
+        updatedAt: new Date(),
+      })
+      .where(
+        input.expectedTripVersion !== undefined
+          ? and(
+              eq(trips.id, tripId),
+              eq(trips.version, input.expectedTripVersion),
+            )
+          : eq(trips.id, tripId),
+      )
+      .returning();
+
+    if (!updated) {
+      const [latest] = await tx
+        .select()
+        .from(trips)
+        .where(eq(trips.id, tripId))
+        .limit(1);
+      if (!latest) {
+        throw new AppError("NOT_FOUND", "找不到旅程");
+      }
+      throw new AppError(
+        "CONFLICT",
+        "另一位旅伴剛更新了旅程設定，請先檢視最新版或選擇覆蓋",
+        { details: { latest } },
+      );
+    }
+
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: "trip.timezone_updated",
+      entityType: "trip",
+      entitySummary: `更新旅程時區為 ${updated.timezone}`,
     });
 
     return updated;

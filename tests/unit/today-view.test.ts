@@ -63,6 +63,8 @@ function makeItem(
     status: "scheduled",
     bookingStatus: "unbooked",
     isPlanB: false,
+    isTimeLocked: false,
+    arrivedAt: null,
     category: "attraction",
     startTime: null,
     endTime: null,

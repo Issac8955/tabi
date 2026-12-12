@@ -177,6 +177,10 @@ export const VAULT_ITEM_CATEGORIES = [
 ] as const;
 export type VaultItemCategory = (typeof VAULT_ITEM_CATEGORIES)[number];
 
+export const ITINERARY_NOTE_VISIBILITIES = ["shared", "private"] as const;
+export type ItineraryNoteVisibility =
+  (typeof ITINERARY_NOTE_VISIBILITIES)[number];
+
 // ---------------------------------------------------------------------------
 // Better Auth Tables
 // ---------------------------------------------------------------------------
@@ -391,6 +395,8 @@ export const itineraryItems = pgTable(
       .default("unbooked")
       .notNull(),
     isPlanB: boolean("is_plan_b").default(false).notNull(),
+    isTimeLocked: boolean("is_time_locked").default(false).notNull(),
+    arrivedAt: timestamp("arrived_at", { withTimezone: true }),
     category: itineraryCategoryEnum("category").default("other").notNull(),
     title: text("title").notNull(),
     startTime: text("start_time"),
@@ -1123,5 +1129,48 @@ export const packingTemplateItems = pgTable(
       sql`${table.category} IN ('clothing', 'electronics', 'documents', 'medicine', 'toiletries', 'gear', 'general')`,
     ),
     check("packing_template_items_quantity_check", sql`${table.quantity} >= 1`),
+  ],
+);
+
+export const itineraryNotes = pgTable(
+  "itinerary_notes",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    tripId: text("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    itineraryItemId: text("itinerary_item_id")
+      .notNull()
+      .references(() => itineraryItems.id, { onDelete: "cascade" }),
+    authorId: text("author_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    visibility: text("visibility")
+      .$type<ItineraryNoteVisibility>()
+      .default("shared")
+      .notNull(),
+    content: text("content").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("itinerary_notes_trip_idx").on(table.tripId),
+    index("itinerary_notes_item_idx").on(table.itineraryItemId),
+    index("itinerary_notes_author_idx").on(table.authorId),
+    check(
+      "itinerary_notes_visibility_check",
+      sql`${table.visibility} IN ('shared', 'private')`,
+    ),
+    check(
+      "itinerary_notes_content_length_check",
+      sql`char_length(${table.content}) BETWEEN 1 AND 500`,
+    ),
   ],
 );

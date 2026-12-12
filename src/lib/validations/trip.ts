@@ -314,6 +314,15 @@ export const setTripArchivedSchema = z.object({
   archived: z.boolean({ message: "archived 須為布林值" }),
 });
 
+export const updateTripTimezoneSchema = z.object({
+  timezone: z
+    .string()
+    .trim()
+    .min(1, "請選擇目的地時區")
+    .refine(isValidIanaTimeZone, "無效的 IANA 時區代碼"),
+  expectedTripVersion: expectedTripVersionSchema,
+});
+
 export const cloneTripBlueprintSchema = z.object({
   startDate: z
     .string()
@@ -341,6 +350,7 @@ export type ParsedTripFinanceSettingsInput = z.output<
   typeof updateTripFinanceSettingsSchema
 >;
 export type SetTripArchivedInput = z.input<typeof setTripArchivedSchema>;
+export type UpdateTripTimezoneInput = z.input<typeof updateTripTimezoneSchema>;
 export type CloneTripBlueprintInput = z.input<typeof cloneTripBlueprintSchema>;
 export type ParsedCloneTripBlueprintInput = z.output<
   typeof cloneTripBlueprintSchema

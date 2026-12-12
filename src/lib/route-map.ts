@@ -106,6 +106,42 @@ export function formatDistanceKm(km: number): string {
   return `${km.toFixed(1)} km`;
 }
 
+export function sortItemsByDistanceFromCoords<
+  T extends { lat?: number | null; lng?: number | null },
+>(
+  items: readonly T[],
+  userCoords: { lat: number; lng: number } | null | undefined,
+): Array<{ item: T; distanceKm: number | null }> {
+  if (!userCoords || !isValidCoordinates(userCoords.lat, userCoords.lng)) {
+    return items.map((item) => ({ item, distanceKm: null }));
+  }
+
+  return items
+    .map((item, idx) => {
+      const distanceKm = isValidCoordinates(item.lat, item.lng)
+        ? haversineDistanceKm(
+            userCoords.lat,
+            userCoords.lng,
+            item.lat as number,
+            item.lng as number,
+          )
+        : null;
+      return { item, distanceKm, idx };
+    })
+    .sort((a, b) => {
+      if (a.distanceKm !== null && b.distanceKm !== null) {
+        if (a.distanceKm !== b.distanceKm) {
+          return a.distanceKm - b.distanceKm;
+        }
+        return a.idx - b.idx;
+      }
+      if (a.distanceKm !== null) return -1;
+      if (b.distanceKm !== null) return 1;
+      return a.idx - b.idx;
+    })
+    .map(({ item, distanceKm }) => ({ item, distanceKm }));
+}
+
 export interface MapRouteItem {
   id: string;
   title: string;

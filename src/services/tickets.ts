@@ -129,11 +129,12 @@ export async function getTripTicketsOverview(
   userId: string,
   tripId: string,
 ): Promise<TripTicketsOverview> {
-  const membership = await requireTripRole(userId, tripId, [
-    "owner",
-    "editor",
-    "viewer",
-  ]);
+  const membership = await requireTripRole(
+    userId,
+    tripId,
+    ["owner", "editor", "viewer"],
+    { allowArchived: true },
+  );
   const db = getDb();
 
   const [[trip], itemRows, ticketRows] = await Promise.all([

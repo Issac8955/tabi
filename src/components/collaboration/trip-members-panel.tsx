@@ -24,6 +24,7 @@ interface TripMembersPanelProps {
   tripId: string;
   currentUserId: string;
   isOwner: boolean;
+  isArchived?: boolean;
   members: TripMemberSummary[];
 }
 
@@ -31,6 +32,7 @@ export function TripMembersPanel({
   tripId,
   currentUserId,
   isOwner,
+  isArchived = false,
   members,
 }: TripMembersPanelProps) {
   const router = useRouter();
@@ -110,7 +112,7 @@ export function TripMembersPanel({
             </div>
 
             <div className="flex shrink-0 flex-wrap items-center gap-2">
-              {isOwner && !isMemberOwner ? (
+              {isOwner && !isMemberOwner && !isArchived ? (
                 <>
                   <Select
                     disabled={isBusy}
@@ -145,7 +147,7 @@ export function TripMembersPanel({
                 </>
               ) : null}
 
-              {isSelf && !isMemberOwner ? (
+              {isSelf && !isMemberOwner && !isArchived ? (
                 <Button
                   type="button"
                   variant="outline"

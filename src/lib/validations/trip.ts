@@ -310,6 +310,26 @@ export const deleteTripConfirmSchema = z.object({
   confirmTitle: z.string().trim().min(1, "請輸入旅程名稱以確認刪除"),
 });
 
+export const setTripArchivedSchema = z.object({
+  archived: z.boolean({ message: "archived 須為布林值" }),
+});
+
+export const cloneTripBlueprintSchema = z.object({
+  startDate: z
+    .string()
+    .trim()
+    .refine(isValidIsoDate, "出發日期格式無效（須為 YYYY-MM-DD）"),
+  title: z
+    .string()
+    .trim()
+    .max(100, "旅程名稱不可超過 100 個字元")
+    .optional()
+    .transform((value) => (value && value.length > 0 ? value : undefined)),
+  includePins: z.boolean().optional().default(true),
+  includeBudgetStructure: z.boolean().optional().default(false),
+  includeSharedPacking: z.boolean().optional().default(false),
+});
+
 export type CreateTripInput = z.input<typeof createTripSchema>;
 export type UpdateTripInput = z.input<typeof updateTripSchema>;
 export type ParsedTripInput = z.output<typeof createTripSchema>;
@@ -319,4 +339,9 @@ export type UpdateTripFinanceSettingsInput = z.input<
 >;
 export type ParsedTripFinanceSettingsInput = z.output<
   typeof updateTripFinanceSettingsSchema
+>;
+export type SetTripArchivedInput = z.input<typeof setTripArchivedSchema>;
+export type CloneTripBlueprintInput = z.input<typeof cloneTripBlueprintSchema>;
+export type ParsedCloneTripBlueprintInput = z.output<
+  typeof cloneTripBlueprintSchema
 >;

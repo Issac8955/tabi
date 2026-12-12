@@ -17,6 +17,7 @@ const baseTrip: TripRecord = {
   quickLinks: null,
   lockedFxRates: null,
   budgetLimitMinor: null,
+  archivedAt: null,
   version: 1,
   createdAt: new Date("2026-03-01T00:00:00Z"),
   updatedAt: new Date("2026-03-01T00:00:00Z"),

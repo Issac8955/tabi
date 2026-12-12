@@ -131,11 +131,12 @@ export async function getTripPackingList(
   userId: string,
   tripId: string,
 ): Promise<TripPackingOverview> {
-  const membership = await requireTripRole(userId, tripId, [
-    "owner",
-    "editor",
-    "viewer",
-  ]);
+  const membership = await requireTripRole(
+    userId,
+    tripId,
+    ["owner", "editor", "viewer"],
+    { allowArchived: true },
+  );
   const db = getDb();
 
   const [[trip], itemRows, memberRows, sourceTripRows] = await Promise.all([
@@ -512,11 +513,12 @@ export async function copyPackingTemplateFromTrip(
 
   // Verify permissions before transaction (and both trips inside DB tx check too).
   await requireTripRole(userId, targetTripId, ["owner", "editor"]);
-  await requireTripRole(userId, input.sourceTripId, [
-    "owner",
-    "editor",
-    "viewer",
-  ]);
+  await requireTripRole(
+    userId,
+    input.sourceTripId,
+    ["owner", "editor", "viewer"],
+    { allowArchived: true },
+  );
 
   const db = getDb();
   return db.transaction(async (tx) => {

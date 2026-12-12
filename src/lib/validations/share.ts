@@ -19,6 +19,9 @@ export const cloneSharedTripSchema = z.object({
     )
     .optional()
     .transform((value) => (value && value.length > 0 ? value : undefined)),
+  includePins: z.boolean().optional().default(true),
+  includeBudgetStructure: z.boolean().optional().default(false),
+  includeSharedPacking: z.boolean().optional().default(false),
 });
 
 const shareExpiresAtSchema = z

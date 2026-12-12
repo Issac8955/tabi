@@ -655,7 +655,9 @@ export async function getExpenseById(
   expenseId: string,
   deps?: FxServiceDeps,
 ): Promise<ExpenseDetail> {
-  await requireTripRole(userId, tripId, ["owner", "editor", "viewer"]);
+  await requireTripRole(userId, tripId, ["owner", "editor", "viewer"], {
+    allowArchived: true,
+  });
   const db = getDb();
 
   const [expenseRow] = await db
@@ -692,11 +694,12 @@ export async function getTripExpensesOverview(
   tripId: string,
   deps?: FxServiceDeps,
 ): Promise<TripExpensesOverview> {
-  const membership = await requireTripRole(userId, tripId, [
-    "owner",
-    "editor",
-    "viewer",
-  ]);
+  const membership = await requireTripRole(
+    userId,
+    tripId,
+    ["owner", "editor", "viewer"],
+    { allowArchived: true },
+  );
   const db = getDb();
 
   const [
@@ -1453,7 +1456,9 @@ export async function listSettlements(
   userId: string,
   tripId: string,
 ): Promise<SettlementDetail[]> {
-  await requireTripRole(userId, tripId, ["owner", "editor", "viewer"]);
+  await requireTripRole(userId, tripId, ["owner", "editor", "viewer"], {
+    allowArchived: true,
+  });
   const db = getDb();
 
   const rows = await db

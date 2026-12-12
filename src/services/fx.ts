@@ -196,7 +196,9 @@ export async function getTripFxRates(
   tripId: string,
   deps?: FxServiceDeps,
 ): Promise<TripFxRatesResponse> {
-  await requireTripRole(userId, tripId, ["owner", "editor", "viewer"]);
+  await requireTripRole(userId, tripId, ["owner", "editor", "viewer"], {
+    allowArchived: true,
+  });
   const db = getDb();
 
   const [[trip], legacyRates] = await Promise.all([

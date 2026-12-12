@@ -1,10 +1,12 @@
 import { redirect } from "next/navigation";
-import { Compass, Ticket } from "lucide-react";
+import Link from "next/link";
+import { Compass, KeyRound, Luggage, Ticket } from "lucide-react";
 import { SignOutButton } from "@/components/auth/sign-out-button";
 import { ActiveUserGuard } from "@/components/pwa/active-user-guard";
 import { ThemeSwitcher } from "@/components/theme/theme-switcher";
 import { CreateTripDialog } from "@/components/trips/create-trip-dialog";
 import { TripsDashboardClient } from "@/components/trips/trips-dashboard-client";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { getServerSession } from "@/lib/auth-session";
 import { resolveSafeNextPath } from "@/lib/safe-redirect";
@@ -34,6 +36,30 @@ export default async function TripsPage() {
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              asChild
+              variant="outline"
+              size="sm"
+              data-testid="nav-vault-link"
+              className="bg-surface"
+            >
+              <Link href="/trips/vault">
+                <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>常備匣</span>
+              </Link>
+            </Button>
+            <Button
+              asChild
+              variant="outline"
+              size="sm"
+              data-testid="nav-templates-link"
+              className="bg-surface"
+            >
+              <Link href="/trips/templates">
+                <Luggage className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>打包範本</span>
+              </Link>
+            </Button>
             <ThemeSwitcher compact />
             <CreateTripDialog />
             <SignOutButton />

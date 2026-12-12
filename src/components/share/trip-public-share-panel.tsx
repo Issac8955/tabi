@@ -34,6 +34,7 @@ import type { TripPublicShareSummary } from "@/services/public-share";
 
 interface TripPublicSharePanelProps {
   tripId: string;
+  isArchived?: boolean;
   activeShare: TripPublicShareSummary | null;
 }
 
@@ -47,6 +48,7 @@ function toDatetimeLocalValue(dateValue: Date | string | null | undefined): stri
 
 export function TripPublicSharePanel({
   tripId,
+  isArchived = false,
   activeShare,
 }: TripPublicSharePanelProps) {
   const router = useRouter();
@@ -393,7 +395,7 @@ export function TripPublicSharePanel({
             <Button
               type="button"
               size="sm"
-              disabled={isSavingSettings || isBusy}
+              disabled={isArchived || isSavingSettings || isBusy}
               onClick={handleSaveSettings}
             >
               {isSavingSettings ? (
@@ -411,7 +413,7 @@ export function TripPublicSharePanel({
         <Button
           type="button"
           size="sm"
-          disabled={isBusy || isSavingSettings}
+          disabled={isArchived || isBusy || isSavingSettings}
           onClick={handleEnableOrRotate}
         >
           {isBusy ? (
@@ -427,7 +429,7 @@ export function TripPublicSharePanel({
             type="button"
             size="sm"
             variant="outline"
-            disabled={isBusy || isSavingSettings}
+            disabled={isArchived || isBusy || isSavingSettings}
             onClick={handleRevoke}
             className="border-destructive/40 bg-surface text-destructive hover:bg-destructive/5 hover:text-destructive"
           >

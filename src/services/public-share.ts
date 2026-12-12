@@ -2,7 +2,9 @@ import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/db";
 import {
   itineraryItems,
+  packingItems,
   tripDays,
+  tripExchangeRates,
   tripMembers,
   tripPins,
   tripPublicShares,
@@ -21,6 +23,7 @@ import {
 } from "@/db/schema";
 import { BARCODE_FORMATS } from "@/lib/constants";
 import { addDaysToIsoDate, calculateTripDayCount } from "@/lib/date";
+import { sanitizeLockedFxRates } from "@/lib/fx";
 import {
   generateRawInviteToken,
   hashInviteToken,
@@ -137,6 +140,7 @@ export interface PublicSharedTripData {
     baseCurrency: string;
     centerLat: number | null;
     centerLng: number | null;
+    archivedAt: string | null;
     emergencyInfo: EmergencyInfo | null;
     quickLinks: QuickLinkItem[];
   };
@@ -213,7 +217,7 @@ export async function getTripPublicShareStatus(
   userId: string,
   tripId: string,
 ): Promise<{ activeShare: TripPublicShareSummary | null }> {
-  await requireTripRole(userId, tripId, ["owner"]);
+  await requireTripRole(userId, tripId, ["owner"], { allowArchived: true });
   const db = getDb();
 
   const [share] = await db
@@ -532,6 +536,9 @@ async function loadActiveShareAndTemplate(
           baseCurrency: trips.baseCurrency,
           centerLat: trips.centerLat,
           centerLng: trips.centerLng,
+          archivedAt: trips.archivedAt,
+          budgetLimitMinor: trips.budgetLimitMinor,
+          lockedFxRates: trips.lockedFxRates,
           emergencyInfo: trips.emergencyInfo,
           quickLinks: trips.quickLinks,
         })
@@ -726,6 +733,7 @@ export async function getPublicSharedTripByToken(
       baseCurrency: trip.baseCurrency,
       centerLat: trip.centerLat,
       centerLng: trip.centerLng,
+      archivedAt: trip.archivedAt ? trip.archivedAt.toISOString() : null,
       emergencyInfo: sanitizeEmergencyInfo(trip.emergencyInfo),
       quickLinks: sanitizeQuickLinks(trip.quickLinks),
     },
@@ -789,6 +797,16 @@ export async function clonePublicSharedTrip(
         baseCurrency: sourceTrip.baseCurrency,
         centerLat: sourceTrip.centerLat,
         centerLng: sourceTrip.centerLng,
+        archivedAt: null,
+        budgetLimitMinor: input.includeBudgetStructure
+          ? sourceTrip.budgetLimitMinor
+          : null,
+        lockedFxRates: input.includeBudgetStructure
+          ? sanitizeLockedFxRates(
+              sourceTrip.lockedFxRates,
+              sourceTrip.baseCurrency,
+            )
+          : null,
       })
       .returning();
 
@@ -883,7 +901,7 @@ export async function clonePublicSharedTrip(
       await tx.insert(itineraryItems).values(itemsToInsert);
     }
 
-    if (pins.length > 0) {
+    if (input.includePins && pins.length > 0) {
       await tx.insert(tripPins).values(
         pins.map((pin) => ({
           tripId: createdTrip.id,
@@ -894,6 +912,52 @@ export async function clonePublicSharedTrip(
           note: pin.note,
         })),
       );
+    }
+
+    if (input.includeBudgetStructure) {
+      const sourceRates = await tx
+        .select()
+        .from(tripExchangeRates)
+        .where(eq(tripExchangeRates.tripId, share.tripId));
+      if (sourceRates.length > 0) {
+        await tx.insert(tripExchangeRates).values(
+          sourceRates.map((rate) => ({
+            tripId: createdTrip.id,
+            currency: rate.currency,
+            rateToBaseMicros: rate.rateToBaseMicros,
+          })),
+        );
+      }
+    }
+
+    if (input.includeSharedPacking) {
+      const sharedPacking = await tx
+        .select()
+        .from(packingItems)
+        .where(
+          and(
+            eq(packingItems.tripId, share.tripId),
+            eq(packingItems.scope, "shared"),
+          ),
+        )
+        .orderBy(asc(packingItems.sortOrder), asc(packingItems.createdAt));
+
+      if (sharedPacking.length > 0) {
+        await tx.insert(packingItems).values(
+          sharedPacking.map((item, idx) => ({
+            tripId: createdTrip.id,
+            scope: "shared" as const,
+            ownerUserId: userId,
+            assigneeUserId: null,
+            category: item.category,
+            title: item.title,
+            quantity: item.quantity,
+            isChecked: false,
+            isTodo: item.isTodo,
+            sortOrder: idx,
+          })),
+        );
+      }
     }
 
     const [updatedShare] = await tx

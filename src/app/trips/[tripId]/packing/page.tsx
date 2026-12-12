@@ -8,6 +8,7 @@ import { getServerSession } from "@/lib/auth-session";
 import { resolveSafeNextPath } from "@/lib/safe-redirect";
 import { AppError } from "@/services/errors";
 import { getTripPackingList } from "@/services/packing";
+import { listUserPackingTemplates } from "@/services/packing-templates";
 
 export const dynamic = "force-dynamic";
 
@@ -24,8 +25,12 @@ export default async function TripPackingPage({ params }: TripPackingPageProps) 
   }
 
   let overview;
+  let packingTemplates;
   try {
-    overview = await getTripPackingList(session.user.id, tripId);
+    [overview, packingTemplates] = await Promise.all([
+      getTripPackingList(session.user.id, tripId),
+      listUserPackingTemplates(session.user.id),
+    ]);
   } catch (error) {
     if (error instanceof AppError && error.code === "NOT_FOUND") {
       notFound();
@@ -101,7 +106,10 @@ export default async function TripPackingPage({ params }: TripPackingPageProps) 
         packingItems={items}
       />
 
-      <TripPackingWorkspace overview={overview} />
+      <TripPackingWorkspace
+        overview={overview}
+        packingTemplates={packingTemplates}
+      />
     </main>
   );
 }

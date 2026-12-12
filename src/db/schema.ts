@@ -169,6 +169,14 @@ export const ACTIVITY_ENTITY_TYPES = [
 ] as const;
 export type ActivityEntityType = (typeof ACTIVITY_ENTITY_TYPES)[number];
 
+export const VAULT_ITEM_CATEGORIES = [
+  "loyalty",
+  "insurance",
+  "passport_reminder",
+  "emergency_note",
+] as const;
+export type VaultItemCategory = (typeof VAULT_ITEM_CATEGORIES)[number];
+
 // ---------------------------------------------------------------------------
 // Better Auth Tables
 // ---------------------------------------------------------------------------
@@ -286,6 +294,7 @@ export const trips = pgTable(
     quickLinks: jsonb("quick_links").$type<QuickLinkItem[] | null>(),
     lockedFxRates: jsonb("locked_fx_rates").$type<LockedFxRates | null>(),
     budgetLimitMinor: bigint("budget_limit_minor", { mode: "number" }),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
     version: integer("version").default(1).notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
@@ -1031,5 +1040,88 @@ export const rateLimitEntries = pgTable(
   },
   (table) => [
     index("rate_limit_entries_window_reset_idx").on(table.windowResetAt),
+  ],
+);
+
+export const userVaultItems = pgTable(
+  "user_vault_items",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    category: text("category").$type<VaultItemCategory>().notNull(),
+    label: text("label").notNull(),
+    encryptedValue: text("encrypted_value").notNull(),
+    expiresOn: date("expires_on", { mode: "string" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("user_vault_items_user_idx").on(table.userId),
+    check(
+      "user_vault_items_category_check",
+      sql`${table.category} IN ('loyalty', 'insurance', 'passport_reminder', 'emergency_note')`,
+    ),
+    check(
+      "user_vault_items_label_length_check",
+      sql`char_length(${table.label}) <= 100`,
+    ),
+  ],
+);
+
+export const packingTemplates = pgTable(
+  "packing_templates",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [index("packing_templates_user_idx").on(table.userId)],
+);
+
+export const packingTemplateItems = pgTable(
+  "packing_template_items",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    templateId: text("template_id")
+      .notNull()
+      .references(() => packingTemplates.id, { onDelete: "cascade" }),
+    category: text("category")
+      .$type<PackingCategory>()
+      .default("general")
+      .notNull(),
+    name: text("name").notNull(),
+    quantity: integer("quantity").default(1).notNull(),
+    sortOrder: integer("sort_order").default(0).notNull(),
+  },
+  (table) => [
+    index("packing_template_items_template_idx").on(table.templateId),
+    check(
+      "packing_template_items_category_check",
+      sql`${table.category} IN ('clothing', 'electronics', 'documents', 'medicine', 'toiletries', 'gear', 'general')`,
+    ),
+    check("packing_template_items_quantity_check", sql`${table.quantity} >= 1`),
   ],
 );

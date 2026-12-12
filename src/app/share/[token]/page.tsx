@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import Link from "next/link";
-import { ArrowLeft, Globe, MapPin, Ticket } from "lucide-react";
+import { Archive, ArrowLeft, Globe, MapPin, Ticket } from "lucide-react";
 import { PlanBDrawer } from "@/components/itinerary/plan-b-drawer";
 import {
   SpanBannerStrip,
@@ -233,6 +233,22 @@ export default async function PublicSharePage({
           </div>
 
           <ThemeSwitcher compact />
+          {trip.archivedAt ? (
+            <span
+              data-testid="share-archived-badge"
+              style={{
+                color: "var(--stamp-transit)",
+                borderColor:
+                  "color-mix(in srgb, var(--stamp-transit) 55%, transparent)",
+                backgroundColor:
+                  "color-mix(in srgb, var(--stamp-transit) 10%, transparent)",
+              }}
+              className="inline-flex items-center gap-1.5 rounded-sm border-2 border-double px-2.5 py-1 font-mono text-xs font-semibold"
+            >
+              <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>ARCHIVED · 唯讀紀念頁</span>
+            </span>
+          ) : null}
           <span className="inline-flex items-center gap-1.5 rounded-sm border border-border bg-surface px-2.5 py-1 font-mono text-xs text-muted-foreground">
             <Globe className="h-3.5 w-3.5" aria-hidden="true" />
             <span>唯讀公開範本</span>

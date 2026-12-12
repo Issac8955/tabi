@@ -61,7 +61,9 @@ export async function searchTripContent(
   tripId: string,
   rawQuery: string,
 ): Promise<{ query: string; results: TripSearchResultItem[] }> {
-  await requireTripRole(userId, tripId, ["owner", "editor", "viewer"]);
+  await requireTripRole(userId, tripId, ["owner", "editor", "viewer"], {
+    allowArchived: true,
+  });
 
   const parsed = tripSearchQuerySchema.safeParse({ q: rawQuery });
   if (!parsed.success) {

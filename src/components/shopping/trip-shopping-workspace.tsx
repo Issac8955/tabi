@@ -62,7 +62,9 @@ export function TripShoppingWorkspace({
   overview,
 }: TripShoppingWorkspaceProps) {
   const router = useRouter();
-  const canEditShared = overview.role === "owner" || overview.role === "editor";
+  const isArchived = Boolean(overview.trip.archivedAt);
+  const canEditShared =
+    !isArchived && (overview.role === "owner" || overview.role === "editor");
 
   const [scopeTab, setScopeTab] = useState<ShoppingScope>("personal");
   const [statusFilter, setStatusFilter] = useState<"all" | ShoppingStatus>(
@@ -176,7 +178,7 @@ export function TripShoppingWorkspace({
   }
 
   const canMutateScope =
-    scopeTab === "personal" ? true : canEditShared;
+    !isArchived && (scopeTab === "personal" ? true : canEditShared);
 
   return (
     <>
@@ -363,9 +365,10 @@ export function TripShoppingWorkspace({
                 item.linkedExpenseId && item.linkedExpenseExists,
               );
               const canEditThisItem =
-                item.scope === "personal"
+                !isArchived &&
+                (item.scope === "personal"
                   ? item.ownerUserId === overview.currentUserId
-                  : canEditShared;
+                  : canEditShared);
 
               return (
                 <article

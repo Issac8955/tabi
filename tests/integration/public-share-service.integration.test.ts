@@ -212,6 +212,7 @@ describe("Public Share & Template Clone service invariants (integration)", () =>
       baseCurrency: "JPY",
       centerLat: null,
       centerLng: null,
+      archivedAt: null,
       emergencyInfo: {
         insurancePolicyNumber: "POL-2026",
         localPolicePhone: "110",

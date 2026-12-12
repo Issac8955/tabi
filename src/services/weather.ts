@@ -317,7 +317,9 @@ export async function getTripWeather(
   tripId: string,
   deps?: WeatherServiceDeps,
 ): Promise<{ days: DayWeatherForecast[] }> {
-  await requireTripRole(userId, tripId, ["owner", "editor", "viewer"]);
+  await requireTripRole(userId, tripId, ["owner", "editor", "viewer"], {
+    allowArchived: true,
+  });
   const db = getDb();
 
   const [[trip], days, items] = await Promise.all([

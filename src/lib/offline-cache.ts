@@ -171,6 +171,13 @@ export function sanitizeTripRecord(raw: TripRecord): TripRecord {
       raw.budgetLimitMinor >= 0
         ? raw.budgetLimitMinor
         : null,
+    archivedAt:
+      raw.archivedAt instanceof Date
+        ? raw.archivedAt
+        : typeof raw.archivedAt === "string" &&
+            !Number.isNaN(Date.parse(raw.archivedAt))
+          ? new Date(raw.archivedAt)
+          : null,
     version:
       typeof raw.version === "number" &&
       Number.isInteger(raw.version) &&

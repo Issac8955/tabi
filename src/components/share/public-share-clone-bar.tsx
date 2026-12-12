@@ -25,6 +25,9 @@ export function PublicShareCloneBar({
 }: PublicShareCloneBarProps) {
   const [startDate, setStartDate] = useState("");
   const [title, setTitle] = useState(defaultCloneTitle);
+  const [includePins, setIncludePins] = useState(true);
+  const [includeBudgetStructure, setIncludeBudgetStructure] = useState(false);
+  const [includeSharedPacking, setIncludeSharedPacking] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const icsHref = startDate
@@ -75,6 +78,9 @@ export function PublicShareCloneBar({
       const result = await clonePublicSharedTripAction(rawToken, {
         startDate,
         title: title.trim() || undefined,
+        includePins,
+        includeBudgetStructure,
+        includeSharedPacking,
       });
 
       if (!result.ok) {
@@ -155,6 +161,44 @@ export function PublicShareCloneBar({
             <span>一鍵複製到我的旅程</span>
           </Button>
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-dashed border-border pt-2.5 text-xs">
+        <label className="inline-flex cursor-pointer items-center gap-1.5">
+          <input
+            type="checkbox"
+            data-testid="share-clone-opt-pins"
+            checked={includePins}
+            disabled={isSubmitting}
+            onChange={(e) => setIncludePins(e.target.checked)}
+            className="h-3.5 w-3.5 accent-foreground"
+          />
+          <span>帶入常駐地標</span>
+        </label>
+
+        <label className="inline-flex cursor-pointer items-center gap-1.5">
+          <input
+            type="checkbox"
+            data-testid="share-clone-opt-budget"
+            checked={includeBudgetStructure}
+            disabled={isSubmitting}
+            onChange={(e) => setIncludeBudgetStructure(e.target.checked)}
+            className="h-3.5 w-3.5 accent-foreground"
+          />
+          <span>帶入預算分類結構</span>
+        </label>
+
+        <label className="inline-flex cursor-pointer items-center gap-1.5">
+          <input
+            type="checkbox"
+            data-testid="share-clone-opt-packing"
+            checked={includeSharedPacking}
+            disabled={isSubmitting}
+            onChange={(e) => setIncludeSharedPacking(e.target.checked)}
+            className="h-3.5 w-3.5 accent-foreground"
+          />
+          <span>帶入共用打包清單</span>
+        </label>
       </div>
     </form>
   );

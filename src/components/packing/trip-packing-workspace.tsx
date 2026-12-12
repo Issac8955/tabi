@@ -1,10 +1,13 @@
 "use client";
 
 import { useMemo, useState, type FormEvent } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  BookmarkPlus,
   CheckSquare,
   Copy,
+  FileDown,
   Loader2,
   Lock,
   Luggage,
@@ -48,16 +51,22 @@ import {
 } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import type { PackingItemDetail, TripPackingOverview } from "@/services/packing";
+import type { PackingTemplateWithItems } from "@/services/packing-templates";
 
 interface TripPackingWorkspaceProps {
   overview: TripPackingOverview;
+  packingTemplates?: PackingTemplateWithItems[];
 }
 
 const NO_ASSIGNEE = "__unassigned__";
 
-export function TripPackingWorkspace({ overview }: TripPackingWorkspaceProps) {
+export function TripPackingWorkspace({
+  overview,
+  packingTemplates = [],
+}: TripPackingWorkspaceProps) {
   const router = useRouter();
   const isOnline = useOnlineStatus();
+  const isArchived = Boolean(overview.trip.archivedAt);
   const [activeScope, setActiveScope] = useState<PackingScope>("personal");
   const [categoryFilter, setCategoryFilter] = useState<"all" | PackingCategory>(
     "all",
@@ -82,9 +91,27 @@ export function TripPackingWorkspace({ overview }: TripPackingWorkspaceProps) {
   );
   const [isCopying, setIsCopying] = useState(false);
 
-  const canManageShared = overview.role === "owner" || overview.role === "editor";
+  // Reusable personal packing templates state
+  const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
+  const [templateName, setTemplateName] = useState("");
+  const [templateDesc, setTemplateDesc] = useState("");
+  const [saveIncludeScope, setSaveIncludeScope] = useState<
+    "all_visible" | "personal" | "shared"
+  >("all_visible");
+  const [isSavingTemplate, setIsSavingTemplate] = useState(false);
+
+  const [importTemplateOpen, setImportTemplateOpen] = useState(false);
+  const [selectedTemplateId, setSelectedTemplateId] = useState(
+    packingTemplates[0]?.id ?? "",
+  );
+  const [importTargetScope, setImportTargetScope] =
+    useState<PackingScope>("personal");
+  const [isImportingTemplate, setIsImportingTemplate] = useState(false);
+
+  const canManageShared =
+    !isArchived && (overview.role === "owner" || overview.role === "editor");
   const canAddInCurrentScope =
-    activeScope === "personal" || canManageShared;
+    !isArchived && (activeScope === "personal" || canManageShared);
 
   const personalItems = useMemo(
     () => overview.items.filter((item) => item.scope === "personal"),
@@ -168,7 +195,7 @@ export function TripPackingWorkspace({ overview }: TripPackingWorkspaceProps) {
   }
 
   function canToggleItem(item: PackingItemDetail): boolean {
-    if (!isOnline) return false;
+    if (!isOnline || isArchived) return false;
     if (item.scope === "personal") {
       return item.ownerUserId === overview.currentUserId;
     }
@@ -176,7 +203,7 @@ export function TripPackingWorkspace({ overview }: TripPackingWorkspaceProps) {
   }
 
   function canDeleteItem(item: PackingItemDetail): boolean {
-    if (!isOnline) return false;
+    if (!isOnline || isArchived) return false;
     if (item.scope === "personal") {
       return item.ownerUserId === overview.currentUserId;
     }
@@ -263,6 +290,92 @@ export function TripPackingWorkspace({ overview }: TripPackingWorkspaceProps) {
     }
   }
 
+  async function handleSaveAsTemplate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!isOnline) {
+      toast.error("目前為離線模式，無法另存打包範本。");
+      return;
+    }
+    const trimmedName = templateName.trim();
+    if (!trimmedName) {
+      toast.error("請輸入新範本名稱");
+      return;
+    }
+
+    setIsSavingTemplate(true);
+    try {
+      const res = await fetch(
+        `/api/trips/${overview.trip.id}/packing/save-as-template`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: trimmedName,
+            description: templateDesc.trim() ? templateDesc.trim() : null,
+            includeScope: saveIncludeScope,
+          }),
+        },
+      );
+      const json = (await res.json()) as { ok?: boolean; message?: string };
+      if (!res.ok || !json.ok) {
+        toast.error(json.message ?? "另存打包範本失敗");
+        return;
+      }
+      toast.success(`已另存為個人打包範本「${trimmedName}」`);
+      setSaveTemplateOpen(false);
+      setTemplateName("");
+      setTemplateDesc("");
+      router.refresh();
+    } catch {
+      toast.error("另存打包範本時發生異常，請稍後再試。");
+    } finally {
+      setIsSavingTemplate(false);
+    }
+  }
+
+  async function handleImportFromTemplate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!isOnline || isArchived) {
+      toast.error("目前無法匯入打包範本。");
+      return;
+    }
+    if (!selectedTemplateId) {
+      toast.error("請選擇要匯入的打包範本");
+      return;
+    }
+
+    setIsImportingTemplate(true);
+    try {
+      const res = await fetch(
+        `/api/trips/${overview.trip.id}/packing/import-template`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            templateId: selectedTemplateId,
+            targetScope: importTargetScope,
+          }),
+        },
+      );
+      const json = (await res.json()) as {
+        ok?: boolean;
+        data?: { importedCount: number };
+        message?: string;
+      };
+      if (!res.ok || !json.ok || !json.data) {
+        toast.error(json.message ?? "匯入打包範本失敗");
+        return;
+      }
+      toast.success(`已從範本匯入 ${json.data.importedCount} 項打包裝備`);
+      setImportTemplateOpen(false);
+      router.refresh();
+    } catch {
+      toast.error("匯入打包範本時發生異常，請稍後再試。");
+    } finally {
+      setIsImportingTemplate(false);
+    }
+  }
+
   return (
     <>
       <div className="space-y-5">
@@ -298,22 +411,60 @@ export function TripPackingWorkspace({ overview }: TripPackingWorkspaceProps) {
             </Button>
           </div>
 
-          {canManageShared && overview.copyableTrips.length > 0 ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={!isOnline}
-              onClick={() => {
-                setSelectedSourceTripId(overview.copyableTrips[0]?.id ?? "");
-                setCopyOpen(true);
-              }}
-              className="h-8 gap-1.5 bg-surface px-3 text-xs"
-            >
-              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>從既有旅程複製打包結構</span>
-            </Button>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            {overview.items.length > 0 ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="save-as-template-btn"
+                disabled={!isOnline}
+                onClick={() => {
+                  setTemplateName(`${overview.trip.title} 打包範本`);
+                  setSaveTemplateOpen(true);
+                }}
+                className="h-8 gap-1.5 bg-surface px-3 text-xs"
+              >
+                <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>另存為範本</span>
+              </Button>
+            ) : null}
+
+            {canManageShared ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="import-template-btn"
+                disabled={!isOnline}
+                onClick={() => {
+                  setSelectedTemplateId(packingTemplates[0]?.id ?? "");
+                  setImportTemplateOpen(true);
+                }}
+                className="h-8 gap-1.5 bg-surface px-3 text-xs"
+              >
+                <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>從範本匯入</span>
+              </Button>
+            ) : null}
+
+            {canManageShared && overview.copyableTrips.length > 0 ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!isOnline}
+                onClick={() => {
+                  setSelectedSourceTripId(overview.copyableTrips[0]?.id ?? "");
+                  setCopyOpen(true);
+                }}
+                className="h-8 gap-1.5 bg-surface px-3 text-xs"
+              >
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>從既有旅程複製打包結構</span>
+              </Button>
+            ) : null}
+          </div>
         </div>
 
         {/* Scope Banner & Progress */}
@@ -699,6 +850,184 @@ export function TripPackingWorkspace({ overview }: TripPackingWorkspaceProps) {
               <span>匯入打包結構</span>
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Save Current Packing List as Personal Template Modal */}
+      <Dialog open={saveTemplateOpen} onOpenChange={setSaveTemplateOpen}>
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-md">
+          <DialogHeader>
+            <DialogTitle>另存為個人打包範本</DialogTitle>
+            <DialogDescription>
+              將目前旅程可見的打包項目儲存至您的「個人打包範本庫」，方便日後開新團重複匯入。
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSaveAsTemplate} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="save-tpl-name">範本名稱</Label>
+              <Input
+                id="save-tpl-name"
+                data-testid="save-tpl-name-input"
+                type="text"
+                maxLength={100}
+                required
+                disabled={isSavingTemplate}
+                value={templateName}
+                onChange={(e) => setTemplateName(e.target.value)}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="save-tpl-desc">備註（選填）</Label>
+              <Input
+                id="save-tpl-desc"
+                type="text"
+                maxLength={240}
+                disabled={isSavingTemplate}
+                value={templateDesc}
+                onChange={(e) => setTemplateDesc(e.target.value)}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="save-tpl-scope">收錄範圍</Label>
+              <Select
+                disabled={isSavingTemplate}
+                value={saveIncludeScope}
+                onValueChange={(val) =>
+                  setSaveIncludeScope(
+                    val as "all_visible" | "personal" | "shared",
+                  )
+                }
+              >
+                <SelectTrigger id="save-tpl-scope">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all_visible">
+                    我的個人裝備 ＋ 團隊共用項目
+                  </SelectItem>
+                  <SelectItem value="personal">僅我的個人裝備</SelectItem>
+                  <SelectItem value="shared">僅團隊共用項目</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isSavingTemplate}
+                onClick={() => setSaveTemplateOpen(false)}
+              >
+                取消
+              </Button>
+              <Button
+                type="submit"
+                data-testid="save-tpl-submit-btn"
+                disabled={isSavingTemplate}
+              >
+                {isSavingTemplate ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : null}
+                <span>另存為範本</span>
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Import Personal Packing Template Modal */}
+      <Dialog open={importTemplateOpen} onOpenChange={setImportTemplateOpen}>
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-md">
+          <DialogHeader>
+            <DialogTitle>從個人範本庫匯入</DialogTitle>
+            <DialogDescription>
+              選擇已建立的個人打包範本，一鍵批次加入此旅程。
+            </DialogDescription>
+          </DialogHeader>
+
+          {packingTemplates.length === 0 ? (
+            <div className="space-y-3 py-2 text-xs text-muted-foreground">
+              <p>您目前尚未建立任何個人打包範本。</p>
+              <Button asChild variant="outline" size="sm">
+                <Link href="/trips/templates">前往管理打包範本庫</Link>
+              </Button>
+            </div>
+          ) : (
+            <form onSubmit={handleImportFromTemplate} className="space-y-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="import-tpl-select">選擇範本</Label>
+                <Select
+                  disabled={isImportingTemplate}
+                  value={selectedTemplateId}
+                  onValueChange={setSelectedTemplateId}
+                >
+                  <SelectTrigger
+                    id="import-tpl-select"
+                    data-testid="import-tpl-select"
+                  >
+                    <SelectValue placeholder="請選擇打包範本" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {packingTemplates.map((tpl) => (
+                      <SelectItem key={tpl.id} value={tpl.id}>
+                        {tpl.name}（{tpl.items.length} 項）
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="import-tpl-scope">匯入目標清單</Label>
+                <Select
+                  disabled={isImportingTemplate}
+                  value={importTargetScope}
+                  onValueChange={(val) =>
+                    setImportTargetScope(val as PackingScope)
+                  }
+                >
+                  <SelectTrigger id="import-tpl-scope">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="personal">
+                      匯入至「個人裝備」（僅自己可見）
+                    </SelectItem>
+                    <SelectItem value="shared">
+                      匯入至「團隊共用裝備」
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isImportingTemplate}
+                  onClick={() => setImportTemplateOpen(false)}
+                >
+                  取消
+                </Button>
+                <Button
+                  type="submit"
+                  data-testid="import-tpl-submit-btn"
+                  disabled={isImportingTemplate || !selectedTemplateId}
+                >
+                  {isImportingTemplate ? (
+                    <Loader2
+                      className="h-4 w-4 animate-spin"
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                  <span>確認匯入</span>
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
         </DialogContent>
       </Dialog>
     </>

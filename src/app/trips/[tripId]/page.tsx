@@ -39,7 +39,8 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
   }
 
   const { trip, days, items, role } = data;
-  const canEdit = role === "owner" || role === "editor";
+  const isArchived = Boolean(trip.archivedAt);
+  const canEdit = !isArchived && (role === "owner" || role === "editor");
   const scheduledCount = items.filter(
     (item) => item.status === "scheduled",
   ).length;

@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  Banknote,
+  Calculator,
   Link2,
   Lock,
   Pencil,
@@ -17,8 +19,14 @@ import {
   deleteSettlementAction,
 } from "@/actions/expenses";
 import { BudgetDashboard } from "@/components/expenses/budget-dashboard";
-import { ExpenseDialog } from "@/components/expenses/expense-dialog";
+import { CashKittyPanel } from "@/components/expenses/cash-kitty-panel";
+import {
+  ExpenseDialog,
+  type ExpensePrefillDraft,
+} from "@/components/expenses/expense-dialog";
 import { FxBudgetSettingsCard } from "@/components/expenses/fx-budget-settings-card";
+import { FxTaxCalculatorDrawer } from "@/components/expenses/fx-tax-calculator-drawer";
+import { PersonalFxBatchesPanel } from "@/components/expenses/personal-fx-batches-panel";
 import { RecordSettlementDialog } from "@/components/expenses/record-settlement-dialog";
 import { SettlementPanel } from "@/components/expenses/settlement-panel";
 import { CategoryStamp } from "@/components/itinerary/category-stamp";
@@ -48,10 +56,12 @@ import type {
   ExpenseDetail,
   TripExpensesOverview,
 } from "@/services/expenses";
+import type { UserFxBatchesOverview } from "@/services/fx-batches";
 
 interface TripExpensesWorkspaceProps {
   overview: TripExpensesOverview;
   currentUserId: string;
+  initialFxBatches?: UserFxBatchesOverview;
 }
 
 const FX_SOURCE_BADGE_LABELS: Record<FxRateSource, string> = {
@@ -71,6 +81,7 @@ const SPLIT_MODE_BADGE_LABELS: Record<string, string> = {
 export function TripExpensesWorkspace({
   overview,
   currentUserId,
+  initialFxBatches = { batches: [], summariesByPair: [] },
 }: TripExpensesWorkspaceProps) {
   const router = useRouter();
   const [categoryFilter, setCategoryFilter] = useState<
@@ -83,6 +94,10 @@ export function TripExpensesWorkspace({
   const [editingExpense, setEditingExpense] = useState<ExpenseDetail | null>(
     null,
   );
+  const [prefillDraft, setPrefillDraft] = useState<ExpensePrefillDraft | null>(
+    null,
+  );
+  const [calculatorOpen, setCalculatorOpen] = useState(false);
   const [settlementDialogOpen, setSettlementDialogOpen] = useState(false);
   const [activeTransfer, setActiveTransfer] =
     useState<CurrencySettlementTransfer | null>(null);
@@ -177,6 +192,18 @@ export function TripExpensesWorkspace({
     });
   }, [overview.expenses, overview.trip.baseCurrency, overview.lockedFxRates, liveFx.ratesToBase]);
 
+  const personalWeightedRates = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const summary of initialFxBatches.summariesByPair) {
+      if (summary.baseCurrency === overview.trip.baseCurrency) {
+        map[summary.targetCurrency] = summary.weightedRate;
+      } else if (map[summary.targetCurrency] === undefined) {
+        map[summary.targetCurrency] = summary.weightedRate;
+      }
+    }
+    return map;
+  }, [initialFxBatches.summariesByPair, overview.trip.baseCurrency]);
+
   const currencySettlements = useMemo(() => {
     const extraUserNames: Record<string, string> = {};
     for (const exp of hydratedExpenses) {
@@ -188,6 +215,21 @@ export function TripExpensesWorkspace({
       extraUserNames[st.fromUserId] = st.fromUserName;
       extraUserNames[st.toUserId] = st.toUserName;
     }
+    for (const kitty of overview.cashKitties) {
+      extraUserNames[kitty.custodianUserId] = kitty.custodianName;
+      for (const c of kitty.contributions) {
+        extraUserNames[c.contributorUserId] = c.contributorName;
+      }
+    }
+
+    const kittyContributions = overview.cashKitties.flatMap((kitty) =>
+      kitty.contributions.map((c) => ({
+        currency: kitty.currency,
+        custodianUserId: kitty.custodianUserId,
+        contributorUserId: c.contributorUserId,
+        amountMinor: c.amountMinor,
+      })),
+    );
 
     return computePerCurrencySettlements({
       members: overview.members.map((m) => ({
@@ -196,6 +238,7 @@ export function TripExpensesWorkspace({
       })),
       baseCurrency: overview.trip.baseCurrency,
       expenses: hydratedExpenses.filter((e) => !e.isPersonal),
+      kittyContributions,
       settlements: overview.settlements,
       lockedFxRates: overview.lockedFxRates,
       liveRatesToBase: liveFx.ratesToBase,
@@ -205,6 +248,7 @@ export function TripExpensesWorkspace({
     hydratedExpenses,
     overview.members,
     overview.trip.baseCurrency,
+    overview.cashKitties,
     overview.settlements,
     overview.lockedFxRates,
     liveFx.ratesToBase,
@@ -216,6 +260,9 @@ export function TripExpensesWorkspace({
         currentUserId,
         baseCurrency: overview.trip.baseCurrency,
         budgetLimitMinor: overview.trip.budgetLimitMinor,
+        tripStartDate: overview.trip.startDate,
+        tripEndDate: overview.trip.endDate,
+        tripTimezone: overview.trip.timezone,
         expenses: hydratedExpenses,
         lockedFxRates: overview.lockedFxRates,
         liveRatesToBase: liveFx.ratesToBase,
@@ -224,6 +271,9 @@ export function TripExpensesWorkspace({
       currentUserId,
       overview.trip.baseCurrency,
       overview.trip.budgetLimitMinor,
+      overview.trip.startDate,
+      overview.trip.endDate,
+      overview.trip.timezone,
       hydratedExpenses,
       overview.lockedFxRates,
       liveFx.ratesToBase,
@@ -243,11 +293,13 @@ export function TripExpensesWorkspace({
 
   function openCreateDialog() {
     setEditingExpense(null);
+    setPrefillDraft(null);
     setDialogOpen(true);
   }
 
   function openEditDialog(expense: ExpenseDetail) {
     setEditingExpense(expense);
+    setPrefillDraft(null);
     setDialogOpen(true);
   }
 
@@ -410,17 +462,31 @@ export function TripExpensesWorkspace({
             </div>
           </div>
 
-          {canEdit ? (
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
             <Button
               type="button"
               size="sm"
-              onClick={openCreateDialog}
-              className="shrink-0 self-start sm:self-center"
+              variant="outline"
+              data-testid="open-fx-calculator-btn"
+              onClick={() => setCalculatorOpen(true)}
+              className="min-h-[44px] bg-card px-3 text-xs"
             >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>新增支出</span>
+              <Calculator className="h-4 w-4" aria-hidden="true" />
+              <span>匯率／退稅速算</span>
             </Button>
-          ) : null}
+
+            {canEdit ? (
+              <Button
+                type="button"
+                size="sm"
+                onClick={openCreateDialog}
+                className="min-h-[44px] shrink-0"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span>新增支出</span>
+              </Button>
+            ) : null}
+          </div>
         </div>
 
         {/* 2-Column Ledger Layout */}
@@ -504,6 +570,22 @@ export function TripExpensesWorkspace({
                               >
                                 <Lock className="h-2.5 w-2.5" aria-hidden="true" />
                                 <span>僅自己可見</span>
+                              </Badge>
+                            ) : null}
+                            {expense.kittyName ? (
+                              <Badge
+                                variant="outline"
+                                style={{
+                                  borderColor:
+                                    "color-mix(in srgb, var(--stamp-lodging) 50%, transparent)",
+                                  backgroundColor:
+                                    "color-mix(in srgb, var(--stamp-lodging) 14%, transparent)",
+                                  color: "var(--stamp-lodging)",
+                                }}
+                                className="gap-1 font-mono text-[10px]"
+                              >
+                                <Banknote className="h-2.5 w-2.5" aria-hidden="true" />
+                                <span>公數：{expense.kittyName}</span>
                               </Badge>
                             ) : null}
                             <h3 className="break-words text-sm font-semibold text-foreground sm:text-base">
@@ -673,11 +755,44 @@ export function TripExpensesWorkspace({
             />
           </aside>
         </div>
+        {/* Cash Kitties Section (Shared Pool Envelopes) */}
+        <CashKittyPanel
+          tripId={overview.trip.id}
+          baseCurrency={overview.trip.baseCurrency}
+          currentUserId={currentUserId}
+          members={overview.members}
+          kitties={overview.cashKitties}
+          canEdit={canEdit}
+          onUpdated={() => router.refresh()}
+          onSpendFromKitty={(kitty) => {
+            setEditingExpense(null);
+            setPrefillDraft({
+              kittyId: kitty.id,
+              currency: kitty.currency,
+            });
+            setDialogOpen(true);
+          }}
+        />
+
+        {/* Personal FX Batches Section (Strictly Private ADR-5) */}
+        <PersonalFxBatchesPanel
+          tripId={overview.trip.id}
+          baseCurrency={overview.trip.baseCurrency}
+          defaultDate={overview.trip.startDate}
+          batches={initialFxBatches.batches}
+          summariesByPair={initialFxBatches.summariesByPair}
+          onUpdated={() => router.refresh()}
+        />
       </div>
 
       <ExpenseDialog
         open={dialogOpen}
-        onOpenChange={setDialogOpen}
+        onOpenChange={(open) => {
+          setDialogOpen(open);
+          if (!open) {
+            setPrefillDraft(null);
+          }
+        }}
         tripId={overview.trip.id}
         baseCurrency={overview.trip.baseCurrency}
         defaultDate={overview.trip.startDate}
@@ -686,8 +801,30 @@ export function TripExpensesWorkspace({
         itineraryItems={overview.itineraryItems}
         lockedFxRates={overview.lockedFxRates}
         liveRatesToBase={liveFx.ratesToBase}
+        cashKitties={overview.cashKitties}
+        splitPresets={overview.splitPresets}
+        personalWeightedRates={personalWeightedRates}
+        prefillDraft={prefillDraft}
         editingExpense={editingExpense}
         onSaved={() => router.refresh()}
+        onPresetsChanged={() => router.refresh()}
+      />
+
+      <FxTaxCalculatorDrawer
+        open={calculatorOpen}
+        onOpenChange={setCalculatorOpen}
+        tripId={overview.trip.id}
+        baseCurrency={overview.trip.baseCurrency}
+        lockedFxRates={overview.lockedFxRates}
+        liveRatesToBase={liveFx.ratesToBase}
+        personalWeightedRates={personalWeightedRates}
+        canEdit={canEdit}
+        onTransferToExpense={(draft) => {
+          setEditingExpense(null);
+          setPrefillDraft(draft);
+          setDialogOpen(true);
+        }}
+        onShoppingAdded={() => router.refresh()}
       />
 
       <RecordSettlementDialog

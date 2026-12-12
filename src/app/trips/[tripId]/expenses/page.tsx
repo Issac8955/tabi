@@ -10,6 +10,7 @@ import { buildOfflineExpensesSummary } from "@/lib/offline-cache";
 import { resolveSafeNextPath } from "@/lib/safe-redirect";
 import { AppError } from "@/services/errors";
 import { getTripExpensesOverview } from "@/services/expenses";
+import { listUserFxBatches } from "@/services/fx-batches";
 
 export const dynamic = "force-dynamic";
 
@@ -28,8 +29,12 @@ export default async function TripExpensesPage({
   }
 
   let overview;
+  let fxBatchesOverview;
   try {
-    overview = await getTripExpensesOverview(session.user.id, tripId);
+    [overview, fxBatchesOverview] = await Promise.all([
+      getTripExpensesOverview(session.user.id, tripId),
+      listUserFxBatches(session.user.id),
+    ]);
   } catch (error) {
     if (error instanceof AppError && error.code === "NOT_FOUND") {
       notFound();
@@ -115,6 +120,7 @@ export default async function TripExpensesPage({
       <TripExpensesWorkspace
         overview={overview}
         currentUserId={session.user.id}
+        initialFxBatches={fxBatchesOverview}
       />
     </main>
   );

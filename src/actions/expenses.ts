@@ -5,6 +5,12 @@ import { ZodError } from "zod";
 import type { ActionResult } from "@/lib/action-result";
 import { getServerSession } from "@/lib/auth-session";
 import {
+  createCashKittyContributionSchema,
+  createCashKittySchema,
+  type CreateCashKittyContributionInput,
+  type CreateCashKittyInput,
+} from "@/lib/validations/cash-kitty";
+import {
   createExpenseSchema,
   createSettlementSchema,
   updateExpenseSchema,
@@ -15,9 +21,25 @@ import {
   type UpsertExchangeRateInput,
 } from "@/lib/validations/expense";
 import {
+  createFxBatchSchema,
+  type CreateFxBatchInput,
+} from "@/lib/validations/fx-batch";
+import {
+  createSplitPresetSchema,
+  type CreateSplitPresetInput,
+} from "@/lib/validations/split-preset";
+import {
   updateTripFinanceSettingsSchema,
   type UpdateTripFinanceSettingsInput,
 } from "@/lib/validations/trip";
+import {
+  createCashKitty,
+  createCashKittyContribution,
+  deleteCashKitty,
+  deleteCashKittyContribution,
+  type CashKittyContributionDetail,
+  type CashKittyDetail,
+} from "@/services/cash-kitties";
 import { AppError } from "@/services/errors";
 import {
   createExpense,
@@ -30,6 +52,16 @@ import {
   type SettlementDetail,
   type TripExchangeRateRecord,
 } from "@/services/expenses";
+import {
+  createUserFxBatch,
+  deleteUserFxBatch,
+  type UserFxBatchDetail,
+} from "@/services/fx-batches";
+import {
+  createTripSplitPreset,
+  deleteTripSplitPreset,
+  type SplitPresetDetail,
+} from "@/services/split-presets";
 import { updateTripFinanceSettings, type TripRecord } from "@/services/trips";
 
 function toActionError<T>(error: unknown): ActionResult<T> {
@@ -236,6 +268,202 @@ export async function updateTripFinanceSettingsAction(
     );
     revalidateExpenseRoutes(tripId);
     return { ok: true, data: { trip } };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function createCashKittyAction(
+  tripId: string,
+  rawInput: CreateCashKittyInput,
+): Promise<ActionResult<{ kitty: CashKittyDetail }>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再建立公數現金袋",
+      };
+    }
+
+    const input = createCashKittySchema.parse(rawInput);
+    const kitty = await createCashKitty(session.user.id, tripId, input);
+    revalidateExpenseRoutes(tripId);
+    return { ok: true, data: { kitty } };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function deleteCashKittyAction(
+  tripId: string,
+  kittyId: string,
+): Promise<ActionResult<{ deletedId: string }>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再刪除公數現金袋",
+      };
+    }
+
+    const result = await deleteCashKitty(session.user.id, tripId, kittyId);
+    revalidateExpenseRoutes(tripId);
+    return { ok: true, data: result };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function createCashKittyContributionAction(
+  tripId: string,
+  kittyId: string,
+  rawInput: CreateCashKittyContributionInput,
+): Promise<ActionResult<{ contribution: CashKittyContributionDetail }>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再注資公數現金袋",
+      };
+    }
+
+    const input = createCashKittyContributionSchema.parse(rawInput);
+    const contribution = await createCashKittyContribution(
+      session.user.id,
+      tripId,
+      kittyId,
+      input,
+    );
+    revalidateExpenseRoutes(tripId);
+    return { ok: true, data: { contribution } };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function deleteCashKittyContributionAction(
+  tripId: string,
+  kittyId: string,
+  contributionId: string,
+): Promise<ActionResult<{ deletedId: string }>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再刪除注資紀錄",
+      };
+    }
+
+    const result = await deleteCashKittyContribution(
+      session.user.id,
+      tripId,
+      kittyId,
+      contributionId,
+    );
+    revalidateExpenseRoutes(tripId);
+    return { ok: true, data: result };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function createFxBatchAction(
+  rawInput: CreateFxBatchInput,
+  tripIdForRevalidate?: string | null,
+): Promise<ActionResult<{ batch: UserFxBatchDetail }>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再新增個人唱錢紀錄",
+      };
+    }
+
+    const input = createFxBatchSchema.parse(rawInput);
+    const batch = await createUserFxBatch(session.user.id, input);
+    if (tripIdForRevalidate) {
+      revalidateExpenseRoutes(tripIdForRevalidate);
+    }
+    return { ok: true, data: { batch } };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function deleteFxBatchAction(
+  batchId: string,
+  tripIdForRevalidate?: string | null,
+): Promise<ActionResult<{ deletedId: string }>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再刪除個人唱錢紀錄",
+      };
+    }
+
+    const result = await deleteUserFxBatch(session.user.id, batchId);
+    if (tripIdForRevalidate) {
+      revalidateExpenseRoutes(tripIdForRevalidate);
+    }
+    return { ok: true, data: result };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function createSplitPresetAction(
+  tripId: string,
+  rawInput: CreateSplitPresetInput,
+): Promise<ActionResult<{ preset: SplitPresetDetail }>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再建立分帳模板",
+      };
+    }
+
+    const input = createSplitPresetSchema.parse(rawInput);
+    const preset = await createTripSplitPreset(session.user.id, tripId, input);
+    revalidateExpenseRoutes(tripId);
+    return { ok: true, data: { preset } };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function deleteSplitPresetAction(
+  tripId: string,
+  presetId: string,
+): Promise<ActionResult<{ deletedId: string }>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再刪除分帳模板",
+      };
+    }
+
+    const result = await deleteTripSplitPreset(session.user.id, tripId, presetId);
+    revalidateExpenseRoutes(tripId);
+    return { ok: true, data: result };
   } catch (error) {
     return toActionError(error);
   }

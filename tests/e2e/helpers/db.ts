@@ -22,7 +22,7 @@ function getE2ePool(): pg.Pool {
 export async function truncateAllE2eTables(): Promise<void> {
   const pool = getE2ePool();
   await pool.query(
-    'TRUNCATE TABLE itinerary_notes, user_vault_items, packing_template_items, packing_templates, trip_activity_logs, rate_limit_entries, shopping_items, settlements, expense_payers, packing_items, trip_pins, trip_public_shares, trip_tickets, trip_expense_splits, trip_expenses, trip_exchange_rates, itinerary_item_votes, trip_invitations, itinerary_items, trip_days, trip_members, trips, rate_limit, verification, account, session, "user" RESTART IDENTITY CASCADE;',
+    'TRUNCATE TABLE cash_kitty_contributions, cash_kitties, user_fx_batches, expense_split_presets, itinerary_notes, user_vault_items, packing_template_items, packing_templates, trip_activity_logs, rate_limit_entries, shopping_items, settlements, expense_payers, packing_items, trip_pins, trip_public_shares, trip_tickets, trip_expense_splits, trip_expenses, trip_exchange_rates, itinerary_item_votes, trip_invitations, itinerary_items, trip_days, trip_members, trips, rate_limit, verification, account, session, "user" RESTART IDENTITY CASCADE;',
   );
 }
 

@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
 import { getDb, type Database } from "@/db";
 import {
+  cashKitties,
   expensePayers,
   itineraryItems,
   settlements,
@@ -46,6 +47,7 @@ import {
   type UpsertExchangeRateInput,
 } from "@/lib/validations/expense";
 import { recordTripActivity } from "./activity-log";
+import { loadTripCashKittiesInTx, type CashKittyDetail } from "./cash-kitties";
 import { AppError } from "./errors";
 import {
   fetchFrankfurterRates,
@@ -53,6 +55,7 @@ import {
   type FxServiceDeps,
 } from "./fx";
 import { requireTripRole } from "./permissions";
+import { loadTripSplitPresetsInTx, type SplitPresetDetail } from "./split-presets";
 import type { TripRecord } from "./trips";
 
 export type TripExchangeRateRecord = typeof tripExchangeRates.$inferSelect;
@@ -82,6 +85,8 @@ export interface ExpenseDetail {
   tripId: string;
   itineraryItemId: string | null;
   itineraryItemTitle: string | null;
+  kittyId: string | null;
+  kittyName: string | null;
   paidByUserId: string;
   paidByUserName: string;
   createdByUserId: string;
@@ -160,6 +165,8 @@ export interface TripExpensesOverview {
   settlement: TripSettlement;
   currencySettlements: CurrencySettlementGroup[];
   analytics: TripFinanceAnalytics;
+  cashKitties: CashKittyDetail[];
+  splitPresets: SplitPresetDetail[];
 }
 
 export type ExpenseDbExecutor = Pick<
@@ -492,10 +499,54 @@ function resolveNormalizedPayersAndSplits(
   };
 }
 
+async function resolveKittyForExpense(
+  tx: DbExecutor,
+  tripId: string,
+  input: ParsedExpenseInput,
+  grandTotalMinor: number,
+): Promise<{
+  kittyId: string;
+  kittyName: string;
+  custodianUserId: string;
+  payers: Array<{ userId: string; amountMinor: number }>;
+} | null> {
+  if (!input.kittyId) {
+    return null;
+  }
+  if (input.isPersonal) {
+    throw new AppError("VALIDATION_ERROR", "公數現金袋支出不可設為純個人記帳");
+  }
+
+  const [kitty] = await tx
+    .select()
+    .from(cashKitties)
+    .where(and(eq(cashKitties.id, input.kittyId), eq(cashKitties.tripId, tripId)))
+    .limit(1);
+
+  if (!kitty) {
+    throw new AppError("NOT_FOUND", "找不到指定的公數現金袋");
+  }
+
+  if (input.currency !== kitty.currency) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      `此公數現金袋幣種為 ${kitty.currency}，支出幣種必須一致`,
+    );
+  }
+
+  return {
+    kittyId: kitty.id,
+    kittyName: kitty.name,
+    custodianUserId: kitty.custodianUserId,
+    payers: [{ userId: kitty.custodianUserId, amountMinor: grandTotalMinor }],
+  };
+}
+
 function hydrateExpenseDetail(params: {
   expense: TripExpenseRow;
   paidByUserName: string;
   itineraryItemTitle: string | null;
+  kittyName: string | null;
   payers: ExpensePayerDetail[];
   splits: ExpenseSplitDetail[];
   baseCurrency: string;
@@ -548,6 +599,8 @@ function hydrateExpenseDetail(params: {
 
   return {
     ...expense,
+    kittyId: expense.kittyId ?? null,
+    kittyName: params.kittyName,
     grandTotalMinor,
     itineraryItemTitle: params.itineraryItemTitle,
     paidByUserName: params.paidByUserName,
@@ -586,6 +639,7 @@ async function loadExpenseDetailById(
     payerEntryRows,
     primaryPayerRows,
     linkedItems,
+    linkedKitties,
   ] = await Promise.all([
     resolveTripFinancialContext(tx, tripId),
     tx
@@ -629,6 +683,13 @@ async function loadExpenseDetailById(
           .where(eq(itineraryItems.id, expenseRow.itineraryItemId))
           .limit(1)
       : Promise.resolve([]),
+    expenseRow.kittyId
+      ? tx
+          .select({ name: cashKitties.name })
+          .from(cashKitties)
+          .where(eq(cashKitties.id, expenseRow.kittyId))
+          .limit(1)
+      : Promise.resolve([]),
   ]);
 
   const lockedFxRates = mergeTripLockedRates(
@@ -641,6 +702,7 @@ async function loadExpenseDetailById(
     expense: expenseRow,
     paidByUserName: primaryPayerRows[0]?.name ?? "已退出成員",
     itineraryItemTitle: linkedItems[0]?.title ?? null,
+    kittyName: linkedKitties[0]?.name ?? null,
     payers: payerEntryRows,
     splits: splitRows,
     baseCurrency: tripCtx.baseCurrency,
@@ -778,7 +840,14 @@ export async function getTripExpensesOverview(
     ),
   );
 
-  const [splitRows, payerRows, settlementUsers, live] = await Promise.all([
+  const [
+    splitRows,
+    payerRows,
+    settlementUsers,
+    cashKittiesList,
+    splitPresetsList,
+    live,
+  ] = await Promise.all([
     visibleExpenseIds.length > 0
       ? db
           .select({
@@ -813,6 +882,8 @@ export async function getTripExpensesOverview(
           .from(user)
           .where(inArray(user.id, missingSettlementUserIds))
       : Promise.resolve([]),
+    loadTripCashKittiesInTx(db, tripId),
+    loadTripSplitPresetsInTx(db, tripId),
     fetchFrankfurterRates(trip.baseCurrency, deps),
   ]);
 
@@ -857,6 +928,14 @@ export async function getTripExpensesOverview(
   for (const u of settlementUsers) {
     extraUserNames[u.id] = u.name;
   }
+  const kittyNameById = new Map<string, string>();
+  for (const kitty of cashKittiesList) {
+    kittyNameById.set(kitty.id, kitty.name);
+    extraUserNames[kitty.custodianUserId] = kitty.custodianName;
+    for (const c of kitty.contributions) {
+      extraUserNames[c.contributorUserId] = c.contributorName;
+    }
+  }
 
   const expenses: ExpenseDetail[] = expenseRows.map(
     ({ expense, paidByUserName }) => {
@@ -866,6 +945,9 @@ export async function getTripExpensesOverview(
         paidByUserName,
         itineraryItemTitle: expense.itineraryItemId
           ? (itemTitleById.get(expense.itineraryItemId) ?? null)
+          : null,
+        kittyName: expense.kittyId
+          ? (kittyNameById.get(expense.kittyId) ?? null)
           : null,
         payers: payersByExpenseId.get(expense.id) ?? [],
         splits: splitsByExpenseId.get(expense.id) ?? [],
@@ -957,6 +1039,15 @@ export async function getTripExpensesOverview(
     extraUserNames,
   });
 
+  const kittyContributionsForSettlement = cashKittiesList.flatMap((kitty) =>
+    kitty.contributions.map((c) => ({
+      currency: kitty.currency,
+      custodianUserId: kitty.custodianUserId,
+      contributorUserId: c.contributorUserId,
+      amountMinor: c.amountMinor,
+    })),
+  );
+
   const currencySettlements = computePerCurrencySettlements({
     members: memberRows.map((m) => ({
       userId: m.userId,
@@ -964,6 +1055,7 @@ export async function getTripExpensesOverview(
     })),
     baseCurrency: trip.baseCurrency,
     expenses: sharedExpenses,
+    kittyContributions: kittyContributionsForSettlement,
     settlements: settlementRows,
     lockedFxRates,
     liveRatesToBase,
@@ -974,6 +1066,9 @@ export async function getTripExpensesOverview(
     currentUserId: userId,
     baseCurrency: trip.baseCurrency,
     budgetLimitMinor: trip.budgetLimitMinor,
+    tripStartDate: trip.startDate,
+    tripEndDate: trip.endDate,
+    tripTimezone: trip.timezone,
     expenses,
     lockedFxRates,
     liveRatesToBase,
@@ -998,6 +1093,8 @@ export async function getTripExpensesOverview(
     settlement: legacySettlement,
     currencySettlements,
     analytics,
+    cashKitties: cashKittiesList,
+    splitPresets: splitPresetsList,
   };
 }
 
@@ -1025,8 +1122,19 @@ export async function insertExpenseInTx(
   const { primaryPaidByUserId, payers, splitMode, splits, grandTotalMinor } =
     resolveNormalizedPayersAndSplits(userId, input);
 
+  const kittyOverride = await resolveKittyForExpense(
+    tx,
+    tripId,
+    input,
+    grandTotalMinor,
+  );
+  const effectivePrimaryPaidByUserId = kittyOverride
+    ? kittyOverride.custodianUserId
+    : primaryPaidByUserId;
+  const effectivePayers = kittyOverride ? kittyOverride.payers : payers;
+
   const allowedUsers = await resolveAllowedUserIds(tx, tripId, new Set());
-  for (const payer of payers) {
+  for (const payer of effectivePayers) {
     if (!allowedUsers.has(payer.userId)) {
       throw new AppError("VALIDATION_ERROR", "付款人必須為此旅程的成員");
     }
@@ -1072,7 +1180,8 @@ export async function insertExpenseInTx(
     .values({
       tripId,
       itineraryItemId: input.itineraryItemId,
-      paidByUserId: primaryPaidByUserId,
+      kittyId: kittyOverride ? kittyOverride.kittyId : null,
+      paidByUserId: effectivePrimaryPaidByUserId,
       createdByUserId: userId,
       title: input.title,
       category: input.category,
@@ -1094,7 +1203,7 @@ export async function insertExpenseInTx(
   }
 
   await tx.insert(expensePayers).values(
-    payers.map((p) => ({
+    effectivePayers.map((p) => ({
       expenseId: created.id,
       userId: p.userId,
       amountMinor: p.amountMinor,
@@ -1242,7 +1351,18 @@ export async function updateExpense(
     const { primaryPaidByUserId, payers, splitMode, splits, grandTotalMinor } =
       resolveNormalizedPayersAndSplits(userId, input);
 
-    for (const payer of payers) {
+    const kittyOverride = await resolveKittyForExpense(
+      tx,
+      tripId,
+      input,
+      grandTotalMinor,
+    );
+    const effectivePrimaryPaidByUserId = kittyOverride
+      ? kittyOverride.custodianUserId
+      : primaryPaidByUserId;
+    const effectivePayers = kittyOverride ? kittyOverride.payers : payers;
+
+    for (const payer of effectivePayers) {
       if (!allowedUsers.has(payer.userId)) {
         throw new AppError("VALIDATION_ERROR", "付款人必須為此旅程的成員");
       }
@@ -1287,7 +1407,8 @@ export async function updateExpense(
       .update(tripExpenses)
       .set({
         itineraryItemId: input.itineraryItemId,
-        paidByUserId: primaryPaidByUserId,
+        kittyId: kittyOverride ? kittyOverride.kittyId : null,
+        paidByUserId: effectivePrimaryPaidByUserId,
         title: input.title,
         category: input.category,
         expenseDate: input.expenseDate,
@@ -1312,7 +1433,7 @@ export async function updateExpense(
     ]);
 
     await tx.insert(expensePayers).values(
-      payers.map((p) => ({
+      effectivePayers.map((p) => ({
         expenseId,
         userId: p.userId,
         amountMinor: p.amountMinor,

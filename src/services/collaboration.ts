@@ -21,7 +21,7 @@ import {
 } from "@/lib/validations/collaboration";
 import { recordTripActivity } from "./activity-log";
 import { AppError } from "./errors";
-import { requireTripRole } from "./permissions";
+import { requireTripRole, TRIP_ARCHIVED_REASON } from "./permissions";
 
 export type InvitationStatus = "active" | "accepted" | "revoked" | "expired";
 
@@ -103,7 +103,9 @@ export async function listTripMembers(
   userId: string,
   tripId: string,
 ): Promise<TripMemberSummary[]> {
-  await requireTripRole(userId, tripId, ["owner", "editor", "viewer"]);
+  await requireTripRole(userId, tripId, ["owner", "editor", "viewer"], {
+    allowArchived: true,
+  });
   const db = getDb();
 
   const rows = await db
@@ -255,7 +257,7 @@ export async function listTripInvitations(
   userId: string,
   tripId: string,
 ): Promise<TripInvitationSummary[]> {
-  await requireTripRole(userId, tripId, ["owner"]);
+  await requireTripRole(userId, tripId, ["owner"], { allowArchived: true });
   const db = getDb();
 
   const rows = await db
@@ -514,6 +516,24 @@ export async function acceptTripInvitation(
 
     if (inv.role !== "editor" && inv.role !== "viewer") {
       throw new AppError("VALIDATION_ERROR", "無效的邀請角色");
+    }
+
+    const [targetTrip] = await tx
+      .select({ archivedAt: trips.archivedAt })
+      .from(trips)
+      .where(eq(trips.id, inv.tripId))
+      .limit(1);
+
+    if (!targetTrip) {
+      throw new AppError("NOT_FOUND", "找不到旅程");
+    }
+
+    if (targetTrip.archivedAt !== null) {
+      throw new AppError(
+        "FORBIDDEN",
+        "此旅程已歸檔鎖定，無法加入新成員",
+        { details: { reason: TRIP_ARCHIVED_REASON } },
+      );
     }
 
     const [existingMember] = await tx

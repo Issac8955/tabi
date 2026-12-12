@@ -130,7 +130,9 @@ export function TripExpensesWorkspace({
     };
   }, [overview.trip.id, overview.expenses.length]);
 
-  const canEdit = overview.role === "owner" || overview.role === "editor";
+  const isArchived = Boolean(overview.trip.archivedAt);
+  const canEdit =
+    !isArchived && (overview.role === "owner" || overview.role === "editor");
 
   // Re-hydrate expenses, per-currency settlements, and analytics with client-updated live FX
   const hydratedExpenses = useMemo(() => {

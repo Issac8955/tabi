@@ -71,7 +71,9 @@ export async function listTripActivityLogs(
     beforeCreatedAt?: Date;
   },
 ): Promise<{ logs: TripActivityLogItem[] }> {
-  await requireTripRole(userId, tripId, ["owner", "editor", "viewer"]);
+  await requireTripRole(userId, tripId, ["owner", "editor", "viewer"], {
+    allowArchived: true,
+  });
   const db = getDb();
 
   const rawLimit = options?.limit ?? 50;

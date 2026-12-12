@@ -2,25 +2,33 @@ import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   itineraryItems,
+  packingItems,
   tripDays,
   tripExchangeRates,
   tripExpenses,
   tripMembers,
+  tripPins,
   trips,
   type EmergencyInfo,
   type QuickLinkItem,
   type TripRole,
 } from "@/db/schema";
-import { calculateTripDayCount } from "@/lib/date";
+import { addDaysToIsoDate, calculateTripDayCount } from "@/lib/date";
 import { sanitizeLockedFxRates } from "@/lib/fx";
+import { isValidLocalPhone } from "@/lib/itinerary-ops";
+import { isSafeHttpUrl } from "@/lib/maps";
 import { rateFloatToMicros } from "@/lib/money";
+import { buildDefaultCloneTitle } from "@/lib/validations/share";
 import {
+  cloneTripBlueprintSchema,
   createTripSchema,
   sanitizeEmergencyInfo,
   sanitizeQuickLinks,
+  setTripArchivedSchema,
   updateTripEmergencyAndLinksSchema,
   updateTripFinanceSettingsSchema,
   updateTripSchema,
+  type CloneTripBlueprintInput,
   type CreateTripInput,
   type ParsedTripInput,
   type ParsedUpdateTripInput,
@@ -47,6 +55,7 @@ export interface TripSummary {
   quickLinks: QuickLinkItem[] | null;
   lockedFxRates: Record<string, number> | null;
   budgetLimitMinor: number | null;
+  archivedAt: Date | null;
   version: number;
   createdAt: Date;
   updatedAt: Date;
@@ -162,11 +171,12 @@ export async function getTripWithDays(
   userId: string,
   tripId: string,
 ): Promise<TripWithDays> {
-  const membership = await requireTripRole(userId, tripId, [
-    "owner",
-    "editor",
-    "viewer",
-  ]);
+  const membership = await requireTripRole(
+    userId,
+    tripId,
+    ["owner", "editor", "viewer"],
+    { allowArchived: true },
+  );
   const db = getDb();
 
   const [[trip], days, items] = await Promise.all([
@@ -223,6 +233,7 @@ export interface TripHeaderQuickInfo {
   tripTitle: string;
   destination: string;
   role: TripRole;
+  archivedAt: Date | null;
   emergencyInfo: EmergencyInfo | null;
   quickLinks: QuickLinkItem[];
 }
@@ -231,11 +242,12 @@ export async function getTripHeaderQuickInfo(
   userId: string,
   tripId: string,
 ): Promise<TripHeaderQuickInfo> {
-  const membership = await requireTripRole(userId, tripId, [
-    "owner",
-    "editor",
-    "viewer",
-  ]);
+  const membership = await requireTripRole(
+    userId,
+    tripId,
+    ["owner", "editor", "viewer"],
+    { allowArchived: true },
+  );
   const db = getDb();
 
   const [trip] = await db
@@ -243,6 +255,7 @@ export async function getTripHeaderQuickInfo(
       id: trips.id,
       title: trips.title,
       destination: trips.destination,
+      archivedAt: trips.archivedAt,
       emergencyInfo: trips.emergencyInfo,
       quickLinks: trips.quickLinks,
     })
@@ -259,6 +272,7 @@ export async function getTripHeaderQuickInfo(
     tripTitle: trip.title,
     destination: trip.destination,
     role: membership.role,
+    archivedAt: trip.archivedAt ?? null,
     emergencyInfo: sanitizeEmergencyInfo(trip.emergencyInfo),
     quickLinks: sanitizeQuickLinks(trip.quickLinks),
   };
@@ -658,7 +672,7 @@ export async function deleteTrip(
   tripId: string,
   options?: { confirmTitle?: string },
 ): Promise<{ deletedTripId: string }> {
-  await requireTripRole(userId, tripId, ["owner"]);
+  await requireTripRole(userId, tripId, ["owner"], { allowArchived: true });
   const db = getDb();
 
   return db.transaction(async (tx) => {
@@ -684,5 +698,299 @@ export async function deleteTrip(
     await tx.delete(trips).where(eq(trips.id, tripId));
 
     return { deletedTripId: tripId };
+  });
+}
+
+export async function setTripArchived(
+  userId: string,
+  tripId: string,
+  rawArchived: boolean,
+): Promise<{ trip: TripRecord }> {
+  await requireTripRole(userId, tripId, ["owner"], { allowArchived: true });
+  const parsed = setTripArchivedSchema.safeParse({ archived: rawArchived });
+  if (!parsed.success) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      parsed.error.issues[0]?.message ?? "歸檔參數無效",
+    );
+  }
+
+  const archived = parsed.data.archived;
+  const db = getDb();
+  const now = new Date();
+
+  return db.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(trips)
+      .set({
+        archivedAt: archived ? now : null,
+        version: sql`${trips.version} + 1`,
+        updatedAt: now,
+      })
+      .where(eq(trips.id, tripId))
+      .returning();
+
+    if (!updated) {
+      throw new AppError("NOT_FOUND", "找不到旅程");
+    }
+
+    await recordTripActivity(tx, {
+      tripId,
+      actorUserId: userId,
+      actionType: archived ? "trip.archived" : "trip.unarchived",
+      entityType: "trip",
+      entitySummary: archived
+        ? `已將旅程「${updated.title}」設為已歸檔唯讀回憶冊`
+        : `已解除旅程「${updated.title}」的歸檔唯讀鎖定`,
+    });
+
+    return { trip: updated };
+  });
+}
+
+/**
+ * Clones an existing trip as a clean blueprint inside a single DB transaction.
+ * Strictly strips all tickets, personal/group expenses, settlements, shopping items,
+ * notes, invitations, public shares, and original trip members.
+ */
+export async function cloneTripFromBlueprint(
+  userId: string,
+  sourceTripId: string,
+  rawInput: CloneTripBlueprintInput,
+): Promise<{ trip: TripRecord }> {
+  await requireTripRole(userId, sourceTripId, ["owner", "editor", "viewer"], {
+    allowArchived: true,
+  });
+  const parsed = cloneTripBlueprintSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      parsed.error.issues[0]?.message ?? "複製藍圖參數格式無效",
+    );
+  }
+
+  const input = parsed.data;
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const [sourceTrip] = await tx
+      .select()
+      .from(trips)
+      .where(eq(trips.id, sourceTripId))
+      .limit(1);
+
+    if (!sourceTrip) {
+      throw new AppError("NOT_FOUND", "找不到來源旅程");
+    }
+
+    const [days, scheduledItems, pins, rates, sharedPacking] = await Promise.all([
+      tx
+        .select()
+        .from(tripDays)
+        .where(eq(tripDays.tripId, sourceTripId))
+        .orderBy(asc(tripDays.dayNumber)),
+      tx
+        .select()
+        .from(itineraryItems)
+        .where(
+          and(
+            eq(itineraryItems.tripId, sourceTripId),
+            eq(itineraryItems.status, "scheduled"),
+          ),
+        )
+        .orderBy(asc(itineraryItems.sortOrder), asc(itineraryItems.createdAt)),
+      input.includePins
+        ? tx
+            .select()
+            .from(tripPins)
+            .where(eq(tripPins.tripId, sourceTripId))
+            .orderBy(asc(tripPins.createdAt), asc(tripPins.label))
+        : Promise.resolve([]),
+      input.includeBudgetStructure
+        ? tx
+            .select()
+            .from(tripExchangeRates)
+            .where(eq(tripExchangeRates.tripId, sourceTripId))
+        : Promise.resolve([]),
+      input.includeSharedPacking
+        ? tx
+            .select()
+            .from(packingItems)
+            .where(
+              and(
+                eq(packingItems.tripId, sourceTripId),
+                eq(packingItems.scope, "shared"),
+              ),
+            )
+            .orderBy(asc(packingItems.sortOrder), asc(packingItems.createdAt))
+        : Promise.resolve([]),
+    ]);
+
+    const dayCount =
+      days.length > 0
+        ? days.length
+        : calculateTripDayCount(sourceTrip.startDate, sourceTrip.endDate);
+    const newEndDate = addDaysToIsoDate(
+      input.startDate,
+      Math.max(0, dayCount - 1),
+    );
+    const newTitle = input.title ?? buildDefaultCloneTitle(sourceTrip.title);
+
+    const [createdTrip] = await tx
+      .insert(trips)
+      .values({
+        title: newTitle,
+        destination: sourceTrip.destination,
+        startDate: input.startDate,
+        endDate: newEndDate,
+        timezone: sourceTrip.timezone,
+        baseCurrency: sourceTrip.baseCurrency,
+        centerLat: sourceTrip.centerLat,
+        centerLng: sourceTrip.centerLng,
+        archivedAt: null,
+        budgetLimitMinor: input.includeBudgetStructure
+          ? sourceTrip.budgetLimitMinor
+          : null,
+        lockedFxRates: input.includeBudgetStructure
+          ? sanitizeLockedFxRates(
+              sourceTrip.lockedFxRates,
+              sourceTrip.baseCurrency,
+            )
+          : null,
+      })
+      .returning();
+
+    if (!createdTrip) {
+      throw new AppError("INTERNAL_ERROR", "複製旅程藍圖失敗");
+    }
+
+    await tx.insert(tripMembers).values({
+      tripId: createdTrip.id,
+      userId,
+      role: "owner",
+    });
+
+    const sourceDays =
+      days.length > 0
+        ? days
+        : Array.from({ length: dayCount }, (_, idx) => ({
+            id: `virtual-${idx + 1}`,
+            dayNumber: idx + 1,
+            title: null,
+          }));
+
+    const insertedDays = await tx
+      .insert(tripDays)
+      .values(
+        sourceDays.map((day) => ({
+          tripId: createdTrip.id,
+          dayNumber: day.dayNumber,
+          title: day.title,
+          notes: null,
+        })),
+      )
+      .returning({
+        id: tripDays.id,
+        dayNumber: tripDays.dayNumber,
+      });
+
+    const sourceDayNumberById = new Map(days.map((d) => [d.id, d.dayNumber]));
+    const newDayIdByNumber = new Map(
+      insertedDays.map((d) => [d.dayNumber, d.id]),
+    );
+
+    const itemsToInsert = scheduledItems
+      .map((item) => {
+        if (!item.tripDayId) return null;
+        const dayNumber = sourceDayNumberById.get(item.tripDayId);
+        if (dayNumber === undefined) return null;
+        const targetDayId = newDayIdByNumber.get(dayNumber);
+        if (!targetDayId) return null;
+
+        let targetSpanEndDayId: string | null = null;
+        if (item.spanEndDayId) {
+          const endDayNumber = sourceDayNumberById.get(item.spanEndDayId);
+          if (endDayNumber !== undefined && endDayNumber > dayNumber) {
+            targetSpanEndDayId = newDayIdByNumber.get(endDayNumber) ?? null;
+          }
+        }
+
+        const isPlanB = targetSpanEndDayId ? false : Boolean(item.isPlanB);
+
+        return {
+          tripId: createdTrip.id,
+          tripDayId: targetDayId,
+          spanEndDayId: targetSpanEndDayId,
+          status: "scheduled" as const,
+          bookingStatus: item.bookingStatus,
+          isPlanB,
+          category: item.category,
+          title: item.title,
+          startTime: item.startTime,
+          endTime: item.endTime,
+          locationName: item.locationName,
+          address: item.address,
+          localName: item.localName,
+          localAddress: item.localAddress,
+          localPhone:
+            item.localPhone && isValidLocalPhone(item.localPhone)
+              ? item.localPhone
+              : null,
+          mapUrl:
+            item.mapUrl && isSafeHttpUrl(item.mapUrl) ? item.mapUrl : null,
+          lat: item.lat,
+          lng: item.lng,
+          transitMeta: item.transitMeta,
+          sortOrder: item.sortOrder,
+          notes: null,
+        };
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+    if (itemsToInsert.length > 0) {
+      await tx.insert(itineraryItems).values(itemsToInsert);
+    }
+
+    if (input.includePins && pins.length > 0) {
+      await tx.insert(tripPins).values(
+        pins.map((pin) => ({
+          tripId: createdTrip.id,
+          label: pin.label,
+          category: pin.category,
+          lat: pin.lat,
+          lng: pin.lng,
+          note: pin.note,
+        })),
+      );
+    }
+
+    if (input.includeBudgetStructure && rates.length > 0) {
+      await tx.insert(tripExchangeRates).values(
+        rates.map((rate) => ({
+          tripId: createdTrip.id,
+          currency: rate.currency,
+          rateToBaseMicros: rate.rateToBaseMicros,
+        })),
+      );
+    }
+
+    if (input.includeSharedPacking && sharedPacking.length > 0) {
+      await tx.insert(packingItems).values(
+        sharedPacking.map((item, idx) => ({
+          tripId: createdTrip.id,
+          scope: "shared" as const,
+          ownerUserId: userId,
+          assigneeUserId: null,
+          category: item.category,
+          title: item.title,
+          quantity: item.quantity,
+          isChecked: false,
+          isTodo: item.isTodo,
+          sortOrder: idx,
+        })),
+      );
+    }
+
+    return { trip: createdTrip };
   });
 }

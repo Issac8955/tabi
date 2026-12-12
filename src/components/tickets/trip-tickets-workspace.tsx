@@ -34,7 +34,9 @@ export function TripTicketsWorkspace({ overview }: TripTicketsWorkspaceProps) {
   const [checkinTicket, setCheckinTicket] = useState<TicketDetail | null>(null);
   const [busyTicketId, setBusyTicketId] = useState<string | null>(null);
 
-  const canEdit = overview.role === "owner" || overview.role === "editor";
+  const isArchived = Boolean(overview.trip.archivedAt);
+  const canEdit =
+    !isArchived && (overview.role === "owner" || overview.role === "editor");
   const canMutateOnline = canEdit && isOnline;
 
   const privateCount = useMemo(

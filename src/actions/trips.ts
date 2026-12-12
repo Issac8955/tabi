@@ -5,17 +5,22 @@ import { ZodError } from "zod";
 import type { ActionResult } from "@/lib/action-result";
 import { getServerSession } from "@/lib/auth-session";
 import {
+  cloneTripBlueprintSchema,
   createTripSchema,
   deleteTripConfirmSchema,
+  setTripArchivedSchema,
   updateTripEmergencyAndLinksSchema,
   updateTripSchema,
+  type CloneTripBlueprintInput,
   type CreateTripInput,
   type UpdateTripInput,
 } from "@/lib/validations/trip";
 import { AppError } from "@/services/errors";
 import {
+  cloneTripFromBlueprint,
   createTrip,
   deleteTrip,
+  setTripArchived,
   updateTrip,
   updateTripEmergencyAndLinks,
   type TripDayRecord,
@@ -151,6 +156,67 @@ export async function updateTripEmergencyAndLinksAction(
     revalidatePath(`/trips/${tripId}/packing`);
     revalidatePath(`/trips/${tripId}/settings`);
     return { ok: true, data: { trip } };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function setTripArchivedAction(
+  tripId: string,
+  archived: boolean,
+): Promise<ActionResult<{ trip: TripRecord }>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再變更旅程歸檔狀態",
+      };
+    }
+
+    const input = setTripArchivedSchema.parse({ archived });
+    const result = await setTripArchived(
+      session.user.id,
+      tripId,
+      input.archived,
+    );
+    revalidatePath("/trips");
+    revalidatePath(`/trips/${tripId}`);
+    revalidatePath(`/trips/${tripId}/today`);
+    revalidatePath(`/trips/${tripId}/expenses`);
+    revalidatePath(`/trips/${tripId}/shopping`);
+    revalidatePath(`/trips/${tripId}/tickets`);
+    revalidatePath(`/trips/${tripId}/packing`);
+    revalidatePath(`/trips/${tripId}/settings`);
+    return { ok: true, data: result };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function cloneTripBlueprintAction(
+  sourceTripId: string,
+  rawInput: CloneTripBlueprintInput,
+): Promise<ActionResult<{ trip: TripRecord }>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再複製旅程藍圖",
+      };
+    }
+
+    const input = cloneTripBlueprintSchema.parse(rawInput);
+    const result = await cloneTripFromBlueprint(
+      session.user.id,
+      sourceTripId,
+      input,
+    );
+    revalidatePath("/trips");
+    return { ok: true, data: result };
   } catch (error) {
     return toActionError(error);
   }

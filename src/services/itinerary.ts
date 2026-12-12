@@ -259,11 +259,12 @@ export async function getTripItinerary(
   userId: string,
   tripId: string,
 ): Promise<TripItineraryData> {
-  const membership = await requireTripRole(userId, tripId, [
-    "owner",
-    "editor",
-    "viewer",
-  ]);
+  const membership = await requireTripRole(
+    userId,
+    tripId,
+    ["owner", "editor", "viewer"],
+    { allowArchived: true },
+  );
   const db = getDb();
 
   const [[trip], days, items, votes] = await Promise.all([

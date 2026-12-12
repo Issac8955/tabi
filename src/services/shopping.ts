@@ -136,11 +136,12 @@ export async function getTripShoppingList(
   userId: string,
   tripId: string,
 ): Promise<TripShoppingOverview> {
-  const membership = await requireTripRole(userId, tripId, [
-    "owner",
-    "editor",
-    "viewer",
-  ]);
+  const membership = await requireTripRole(
+    userId,
+    tripId,
+    ["owner", "editor", "viewer"],
+    { allowArchived: true },
+  );
   const db = getDb();
 
   const [[trip], itemRows, memberRows, rateRows] = await Promise.all([

@@ -31,7 +31,9 @@ export async function listTripPins(
   userId: string,
   tripId: string,
 ): Promise<TripPinRecord[]> {
-  await requireTripRole(userId, tripId, ["owner", "editor", "viewer"]);
+  await requireTripRole(userId, tripId, ["owner", "editor", "viewer"], {
+    allowArchived: true,
+  });
   const db = getDb();
 
   return db

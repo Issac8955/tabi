@@ -12,6 +12,7 @@ import {
   Search,
   Settings,
 } from "lucide-react";
+import { CloneTripDialog } from "@/components/trips/clone-trip-dialog";
 import { TripRoleBadge } from "@/components/trips/trip-role-badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -28,7 +29,9 @@ interface TripsDashboardClientProps {
 }
 
 function TripDashboardCard({ trip }: { trip: TripDashboardEntry<TripSummary> }) {
-  const canEdit = trip.role === "owner" || trip.role === "editor";
+  const isArchivedLocked = Boolean(trip.archivedAt);
+  const canEdit =
+    !isArchivedLocked && (trip.role === "owner" || trip.role === "editor");
 
   return (
     <Card
@@ -74,12 +77,26 @@ function TripDashboardCard({ trip }: { trip: TripDashboardEntry<TripSummary> }) 
               </span>
             ) : null}
 
-            {trip.bucket === "archived" ? (
+            {isArchivedLocked ? (
+              <span
+                data-testid="trip-frozen-badge"
+                style={{
+                  color: "var(--stamp-transit)",
+                  borderColor:
+                    "color-mix(in srgb, var(--stamp-transit) 55%, transparent)",
+                  backgroundColor:
+                    "color-mix(in srgb, var(--stamp-transit) 10%, transparent)",
+                }}
+                className="rounded-sm border-2 border-double px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+              >
+                ARCHIVED · 唯讀
+              </span>
+            ) : trip.bucket === "archived" ? (
               <span
                 data-testid="trip-archived-badge"
                 className="rounded-sm border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
               >
-                已歸檔
+                已結束
               </span>
             ) : null}
 
@@ -134,14 +151,21 @@ function TripDashboardCard({ trip }: { trip: TripDashboardEntry<TripSummary> }) 
             </Button>
           </div>
 
-          {canEdit ? (
-            <Button asChild variant="outline" size="sm" className="bg-surface">
-              <Link href={`/trips/${trip.id}/settings`}>
-                <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>設定</span>
-              </Link>
-            </Button>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <CloneTripDialog
+              sourceTripId={trip.id}
+              sourceTitle={trip.title}
+              dayCount={trip.dayCount}
+            />
+            {canEdit || trip.role === "owner" ? (
+              <Button asChild variant="outline" size="sm" className="bg-surface">
+                <Link href={`/trips/${trip.id}/settings`}>
+                  <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{isArchivedLocked ? "檢視／解鎖" : "設定"}</span>
+                </Link>
+              </Button>
+            ) : null}
+          </div>
         </div>
       </div>
     </Card>
@@ -150,6 +174,9 @@ function TripDashboardCard({ trip }: { trip: TripDashboardEntry<TripSummary> }) 
 
 export function TripsDashboardClient({ trips }: TripsDashboardClientProps) {
   const [selectedYear, setSelectedYear] = useState<string>("all");
+  const [viewSection, setViewSection] = useState<
+    "all" | "active" | "archived"
+  >("all");
   const [query, setQuery] = useState<string>("");
 
   const grouped = useMemo(
@@ -161,68 +188,106 @@ export function TripsDashboardClient({ trips }: TripsDashboardClientProps) {
     [trips, selectedYear, query],
   );
 
+  const showOngoing =
+    viewSection !== "archived" && grouped.ongoing.length > 0;
+  const showUpcoming =
+    viewSection !== "archived" && grouped.upcoming.length > 0;
+  const showArchived =
+    viewSection !== "active" && grouped.archived.length > 0;
+  const visibleCount =
+    (showOngoing ? grouped.ongoing.length : 0) +
+    (showUpcoming ? grouped.upcoming.length : 0) +
+    (showArchived ? grouped.archived.length : 0);
+
   return (
     <div className="space-y-6">
-      {/* Year Filter Chips + Keyword Search Bar */}
-      <div className="flex flex-col gap-3 rounded-md border border-border bg-card p-3.5 sm:flex-row sm:items-center sm:justify-between">
+      {/* View Switcher + Year Filter Chips + Keyword Search Bar */}
+      <div className="space-y-3 rounded-md border border-border bg-card p-3.5">
         <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            data-testid="year-chip-all"
-            onClick={() => setSelectedYear("all")}
-            className={cn(
-              "rounded-sm border px-2.5 py-1 font-mono text-xs transition-colors",
-              selectedYear === "all"
-                ? "border-foreground bg-foreground text-background"
-                : "border-border bg-surface text-muted-foreground hover:text-foreground",
-            )}
-          >
-            全部（{trips.length}）
-          </button>
-
-          {grouped.availableYears.map((year) => (
+          {(
+            [
+              { key: "all", label: "全部旅程" },
+              { key: "active", label: "進行中與規劃中" },
+              { key: "archived", label: "已歸檔回憶冊" },
+            ] as const
+          ).map((tab) => (
             <button
-              key={year}
+              key={tab.key}
               type="button"
-              data-testid={`year-chip-${year}`}
-              onClick={() => setSelectedYear(year)}
+              data-testid={`trips-view-${tab.key}`}
+              onClick={() => setViewSection(tab.key)}
               className={cn(
-                "rounded-sm border px-2.5 py-1 font-mono text-xs tabular-nums transition-colors",
-                selectedYear === year
+                "rounded-sm border px-2.5 py-1 font-mono text-xs transition-colors",
+                viewSection === tab.key
                   ? "border-foreground bg-foreground text-background"
                   : "border-border bg-surface text-muted-foreground hover:text-foreground",
               )}
             >
-              {year}
+              {tab.label}
             </button>
           ))}
         </div>
 
-        <div className="relative w-full sm:w-64">
-          <Search
-            className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <Input
-            type="search"
-            data-testid="trips-search-input"
-            aria-label="篩選旅程名稱或目的地"
-            placeholder="篩選旅程名稱或目的地…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="h-8 bg-surface pl-8 text-xs"
-          />
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="year-chip-all"
+              onClick={() => setSelectedYear("all")}
+              className={cn(
+                "rounded-sm border px-2.5 py-1 font-mono text-xs transition-colors",
+                selectedYear === "all"
+                  ? "border-foreground bg-foreground text-background"
+                  : "border-border bg-surface text-muted-foreground hover:text-foreground",
+              )}
+            >
+              全部年份（{trips.length}）
+            </button>
+
+            {grouped.availableYears.map((year) => (
+              <button
+                key={year}
+                type="button"
+                data-testid={`year-chip-${year}`}
+                onClick={() => setSelectedYear(year)}
+                className={cn(
+                  "rounded-sm border px-2.5 py-1 font-mono text-xs tabular-nums transition-colors",
+                  selectedYear === year
+                    ? "border-foreground bg-foreground text-background"
+                    : "border-border bg-surface text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {year}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative w-full sm:w-64">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              type="search"
+              data-testid="trips-search-input"
+              aria-label="篩選旅程名稱或目的地"
+              placeholder="篩選旅程名稱或目的地…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              className="h-8 bg-surface pl-8 text-xs"
+            />
+          </div>
         </div>
       </div>
 
-      {grouped.totalFilteredCount === 0 ? (
+      {visibleCount === 0 ? (
         <Card className="border-dashed border-border bg-card p-6 text-center text-xs text-muted-foreground">
-          沒有符合目前年份或關鍵字篩選條件的旅程。
+          沒有符合目前分類、年份或關鍵字篩選條件的旅程。
         </Card>
       ) : null}
 
       {/* 1. Ongoing Trips */}
-      {grouped.ongoing.length > 0 ? (
+      {showOngoing ? (
         <section
           data-testid="trips-section-ongoing"
           className="space-y-3"
@@ -245,7 +310,7 @@ export function TripsDashboardClient({ trips }: TripsDashboardClientProps) {
       ) : null}
 
       {/* 2. Upcoming Trips */}
-      {grouped.upcoming.length > 0 ? (
+      {showUpcoming ? (
         <section
           data-testid="trips-section-upcoming"
           className="space-y-3"
@@ -268,7 +333,7 @@ export function TripsDashboardClient({ trips }: TripsDashboardClientProps) {
       ) : null}
 
       {/* 3. Archived Trips */}
-      {grouped.archived.length > 0 ? (
+      {showArchived ? (
         <section
           data-testid="trips-section-archived"
           className="space-y-3"
@@ -276,7 +341,7 @@ export function TripsDashboardClient({ trips }: TripsDashboardClientProps) {
           <div className="flex items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 font-mono text-xs font-semibold tracking-wider text-muted-foreground uppercase">
               <Archive className="h-4 w-4" aria-hidden="true" />
-              <span>已歸檔旅程 · ARCHIVED</span>
+              <span>已歸檔回憶冊 · ARCHIVED</span>
             </h2>
             <span className="font-mono text-xs text-muted-foreground tabular-nums">
               {grouped.archived.length} 筆

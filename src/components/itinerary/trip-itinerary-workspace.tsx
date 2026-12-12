@@ -114,7 +114,8 @@ export function TripItineraryWorkspace({
 }: TripItineraryWorkspaceProps) {
   const router = useRouter();
   const isOnline = useOnlineStatus();
-  const effectiveCanEdit = canEdit && isOnline;
+  const isArchived = Boolean(trip.archivedAt);
+  const effectiveCanEdit = canEdit && isOnline && !isArchived;
   const [itemsState, setItemsState] = useState<ItineraryItemWithVotes[]>(items);
   const [pinsState, setPinsState] = useState<TripPinRecord[]>(initialPins);
   const [weatherByDayId, setWeatherByDayId] = useState<
@@ -694,6 +695,10 @@ export function TripItineraryWorkspace({
   }
 
   async function handleToggleVote(itemId: string) {
+    if (isArchived) {
+      toast.error("此旅程已歸檔鎖定為唯讀回憶冊，無法投票。");
+      return;
+    }
     if (!isOnline) {
       toast.error("離線狀態無法進行投票。");
       return;
@@ -1221,7 +1226,7 @@ export function TripItineraryWorkspace({
                           days={days}
                           canEdit={effectiveCanEdit}
                           canDrag={effectiveCanEdit && wishlistSort === "manual"}
-                          isOffline={!isOnline}
+                          isOffline={!isOnline || isArchived}
                           isFirst={index === 0}
                           isLast={index === displayedWishlistItems.length - 1}
                           isBusy={busyItemId === item.id}

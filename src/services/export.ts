@@ -161,7 +161,7 @@ export async function exportTripJsonBackup(
   userId: string,
   tripId: string,
 ): Promise<TripJsonBackupPayload> {
-  await requireTripRole(userId, tripId, ["owner"]);
+  await requireTripRole(userId, tripId, ["owner"], { allowArchived: true });
   const db = getDb();
 
   const [

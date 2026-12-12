@@ -72,6 +72,7 @@ describe("PR #7 share auth & owner JSON backup security", () => {
       quickLinks: null,
       lockedFxRates: null,
       budgetLimitMinor: null,
+      archivedAt: null,
       version: 2,
       createdAt: now,
       updatedAt: now,

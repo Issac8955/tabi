@@ -1,10 +1,12 @@
 import { notFound, redirect } from "next/navigation";
-import { Globe, Settings, Users } from "lucide-react";
+import { CopyPlus, Globe, Settings, Users } from "lucide-react";
 import { TripInvitationsPanel } from "@/components/collaboration/trip-invitations-panel";
 import { TripMembersPanel } from "@/components/collaboration/trip-members-panel";
 import { FxBudgetSettingsCard } from "@/components/expenses/fx-budget-settings-card";
 import { TripPublicSharePanel } from "@/components/share/trip-public-share-panel";
+import { CloneTripDialog } from "@/components/trips/clone-trip-dialog";
 import { DeleteTripCard } from "@/components/trips/delete-trip-card";
+import { TripArchiveCard } from "@/components/trips/trip-archive-card";
 import { TripJsonBackupCard } from "@/components/trips/trip-json-backup-card";
 import { TripRoleBadge } from "@/components/trips/trip-role-badge";
 import { TripSettingsForm } from "@/components/trips/trip-settings-form";
@@ -46,8 +48,9 @@ export default async function TripSettingsPage({
     throw error;
   }
 
-  const { trip, role, scheduledCountByDayNumber } = data;
-  const canEdit = role === "owner" || role === "editor";
+  const { trip, days, role, scheduledCountByDayNumber } = data;
+  const isArchived = Boolean(trip.archivedAt);
+  const canEdit = !isArchived && (role === "owner" || role === "editor");
   const isOwner = role === "owner";
 
   const [members, invitations, shareStatus, fxInfo] = await Promise.all([
@@ -146,11 +149,16 @@ export default async function TripSettingsPage({
             tripId={trip.id}
             currentUserId={session.user.id}
             isOwner={isOwner}
+            isArchived={isArchived}
             members={members}
           />
 
           {isOwner ? (
-            <TripInvitationsPanel tripId={trip.id} invitations={invitations} />
+            <TripInvitationsPanel
+              tripId={trip.id}
+              isArchived={isArchived}
+              invitations={invitations}
+            />
           ) : null}
         </div>
       </Card>
@@ -182,10 +190,52 @@ export default async function TripSettingsPage({
 
             <TripPublicSharePanel
               tripId={trip.id}
+              isArchived={isArchived}
               activeShare={shareStatus.activeShare}
             />
           </div>
         </Card>
+      ) : null}
+
+      {/* Blueprint Clone Card (All Trip Members) */}
+      <Card className="overflow-hidden border-border bg-card">
+        <div className="flex items-center justify-between gap-3 border-b border-border bg-secondary/50 px-5 py-3">
+          <div className="flex items-center gap-2">
+            <CopyPlus className="h-4 w-4 text-foreground" aria-hidden="true" />
+            <span className="font-mono text-xs font-semibold tracking-widest uppercase">
+              BLUEPRINT CLONE · 進階藍圖開新團
+            </span>
+          </div>
+          <span className="font-mono text-xs text-muted-foreground tabular-nums">
+            {days.length} 天
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-4 bg-surface p-6">
+          <div className="space-y-1">
+            <h2 className="text-base font-semibold text-foreground">
+              以此旅程為藍圖建立新旅程
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              可選擇一併帶入常駐地標、預算分類結構或共用打包清單，並自動剝離所有私人票證與個人帳務。
+            </p>
+          </div>
+          <CloneTripDialog
+            sourceTripId={trip.id}
+            sourceTitle={trip.title}
+            dayCount={days.length}
+            triggerLabel="以此旅程開新團"
+            triggerTestId="settings-blueprint-clone-btn"
+          />
+        </div>
+      </Card>
+
+      {/* Archive Freeze Toggle (Owner Only) */}
+      {isOwner ? (
+        <TripArchiveCard
+          tripId={trip.id}
+          tripTitle={trip.title}
+          archivedAt={trip.archivedAt}
+        />
       ) : null}
 
       {/* Full JSON Backup (Owner Only) */}

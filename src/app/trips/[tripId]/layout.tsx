@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { TripArchivedBanner } from "@/components/trips/trip-archived-banner";
 import { TripTabsNav } from "@/components/trips/trip-tabs-nav";
 import { getServerSession } from "@/lib/auth-session";
 import { AppError } from "@/services/errors";
@@ -33,7 +34,10 @@ export default async function TripDetailLayout({
     throw error;
   }
 
-  const canEdit = quickInfo.role === "owner" || quickInfo.role === "editor";
+  const isArchived = Boolean(quickInfo.archivedAt);
+  const canEdit =
+    !isArchived &&
+    (quickInfo.role === "owner" || quickInfo.role === "editor");
 
   return (
     <>
@@ -45,6 +49,12 @@ export default async function TripDetailLayout({
         emergencyInfo={quickInfo.emergencyInfo}
         quickLinks={quickInfo.quickLinks}
       />
+      {isArchived ? (
+        <TripArchivedBanner
+          tripId={tripId}
+          isOwner={quickInfo.role === "owner"}
+        />
+      ) : null}
       {children}
     </>
   );

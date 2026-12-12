@@ -11,6 +11,7 @@ const serverEnvSchema = z.object({
   BETTER_AUTH_URL: z.string().url().optional(),
   GOOGLE_CLIENT_ID: z.string().min(1).optional(),
   GOOGLE_CLIENT_SECRET: z.string().min(1).optional(),
+  VAULT_ENCRYPTION_KEY: z.string().min(1).optional(),
   VERCEL_ENV: z.enum(["development", "preview", "production"]).optional(),
   VERCEL_URL: z.string().min(1).optional(),
   VERCEL_BRANCH_URL: z.string().min(1).optional(),

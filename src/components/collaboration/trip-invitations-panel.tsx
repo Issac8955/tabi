@@ -27,6 +27,7 @@ import type {
 
 interface TripInvitationsPanelProps {
   tripId: string;
+  isArchived?: boolean;
   invitations: TripInvitationSummary[];
 }
 
@@ -59,6 +60,7 @@ function formatDateIso(date: Date | string): string {
 
 export function TripInvitationsPanel({
   tripId,
+  isArchived = false,
   invitations,
 }: TripInvitationsPanelProps) {
   const router = useRouter();
@@ -146,7 +148,7 @@ export function TripInvitationsPanel({
         <div className="space-y-1.5">
           <Label htmlFor="invite-role">加入權限</Label>
           <Select
-            disabled={isCreating}
+            disabled={isCreating || isArchived}
             value={role}
             onValueChange={(value) => setRole(value as InvitableRole)}
           >
@@ -163,7 +165,7 @@ export function TripInvitationsPanel({
         <div className="space-y-1.5">
           <Label htmlFor="invite-expiry">有效期限</Label>
           <Select
-            disabled={isCreating}
+            disabled={isCreating || isArchived}
             value={expiresInDays}
             onValueChange={setExpiresInDays}
           >
@@ -179,7 +181,7 @@ export function TripInvitationsPanel({
           </Select>
         </div>
 
-        <Button type="submit" disabled={isCreating}>
+        <Button type="submit" disabled={isCreating || isArchived}>
           {isCreating ? (
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
           ) : (
@@ -263,7 +265,7 @@ export function TripInvitationsPanel({
                     ) : null}
                   </div>
 
-                  {inv.status === "active" ? (
+                  {inv.status === "active" && !isArchived ? (
                     <Button
                       type="button"
                       variant="ghost"

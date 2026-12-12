@@ -8,6 +8,7 @@ export interface TripDashboardSortable {
   startDate: string;
   endDate: string;
   timezone?: string;
+  archivedAt?: Date | string | null;
 }
 
 export type TripDashboardEntry<T> = T & {
@@ -48,11 +49,18 @@ export function diffIsoDays(fromIso: string, toIso: string): number {
 }
 
 export function classifyTripTimeline(
-  trip: Pick<TripDashboardSortable, "startDate" | "endDate" | "timezone">,
+  trip: Pick<
+    TripDashboardSortable,
+    "startDate" | "endDate" | "timezone" | "archivedAt"
+  >,
   now: Date = new Date(),
 ): { bucket: TripTimelineBucket; daysUntilStart: number } {
   const todayIso = getTodayIsoInTimezone(trip.timezone || "UTC", now);
   const daysUntilStart = diffIsoDays(todayIso, trip.startDate);
+
+  if (trip.archivedAt !== undefined && trip.archivedAt !== null) {
+    return { bucket: "archived", daysUntilStart };
+  }
 
   if (todayIso >= trip.startDate && todayIso <= trip.endDate) {
     return { bucket: "ongoing", daysUntilStart: 0 };

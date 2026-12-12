@@ -173,8 +173,8 @@
 
 | PR | 代號與標題 | 核心交付物 | Migration | 狀態 |
 | :---: | :--- | :--- | :---: | :---: |
-| **PR #1** | `feat/m3-pr-1-vault-templates-archive`｜個人常備匣、打包範本庫與旅程歸檔鎖定 | `user_vault_items`（AES-256-GCM Fail-Closed）、護照／保單到期警示、跨旅程打包範本庫、`trips.archivedAt` 唯讀鎖定與共用歸檔寫入守衛（`allowArchived`） | `0013` | 待開發 |
-| **PR #2** | `feat/m3-pr-2-ontrip-ops-tools`｜當日行程升級與現場工具 | 雙時鐘、下一站倒數、`ARRIVED` 到達蓋章、共用／私人隨手筆記、單日延誤順延（跳過鎖定項＋重疊警告＋`23:59` 截停）、GPS 距離排序、本機臨時位置標記、`.scanner-safe` 入境速查卡、地圖導航切換 | `0014` | 待開發 |
+| **PR #1** | `feat/m3-pr-1-vault-templates-archive`｜個人常備匣、打包範本庫與旅程歸檔鎖定 | `user_vault_items`（AES-256-GCM Fail-Closed）、護照／保單到期警示、跨旅程打包範本庫、`trips.archivedAt` 唯讀鎖定與共用歸檔寫入守衛（`allowArchived`） | `0013` | 已完成 |
+| **PR #2** | `feat/m3-pr-2-ontrip-ops-tools`｜當日行程升級與現場工具 | 雙時鐘、下一站倒數、`ARRIVED` 到達蓋章、共用／私人隨手筆記、單日延誤順延（跳過鎖定項＋重疊警告＋`23:59` 截停）、GPS 距離排序、本機臨時位置標記、`.scanner-safe` 入境速查卡、地圖導航切換 | `0014` | 已完成 |
 | **PR #3** | `feat/m3-pr-3-cash-kitty-fx`｜公數現金袋、分批唱錢匯率與支出統計 | 團隊公數現金袋與流水、個人分批唱錢加權平均匯率庫（嚴格 Anti-IDOR）、匯率與退稅速算機、常用分帳組合模板、支出分類與每日預算圖表 | `0015` | 待開發 |
 | **PR #4** | `feat/m3-pr-4-collab-votes-snapshots`｜行程留言、多選一投票、任務指派與單日快照 | 單項留言串與 `@成員` 提及、多選一方案投票與排入行程、待辦負責人與截止日＋準備進度、單日行程快照（上限 3 份 FIFO，新增項移入 Plan B） | `0016` | 待開發 |
 | **PR #5** | `feat/m3-pr-5-notifications-web-push`｜站內通知中心與原生 Web Push（VAPID） | 站內通知中心與未讀計數、VAPID Web Push 訂閱管理、個人／裝置時區夜間靜音、`after()` 背景發送與 `404`/`410` 清理、登出解除訂閱 | `0017` | 待開發 |
@@ -183,8 +183,8 @@
 | **PR #8** | `feat/m3-pr-8-v3-hardening-e2e`｜v3.0 整合測試、390px 壓測與文件收尾 | 全套 M3 單元／整合／Playwright E2E 回歸（100% Mock 外部 API 與推播）、查詢效能健檢、390px 壓測、`README.md` 與 `v3.0.0` 封板 | 無 | 待開發 |
 
 ### 進度追蹤檢核清單
-- [ ] **PR #1**：個人常備匣、打包範本庫與旅程歸檔鎖定（Migration `0013`）
-- [ ] **PR #2**：當日行程升級與現場工具（順延、定位標記、入境卡與導航）（Migration `0014`）
+- [x] **PR #1**：個人常備匣、打包範本庫與旅程歸檔鎖定（Migration `0013`）
+- [x] **PR #2**：當日行程升級與現場工具（順延、定位標記、入境卡與導航）（Migration `0014`）
 - [ ] **PR #3**：公數現金袋、分批唱錢匯率與支出統計（Migration `0015`）
 - [ ] **PR #4**：行程留言、多選一投票、任務指派與單日快照（Migration `0016`）
 - [ ] **PR #5**：站內通知中心與原生 Web Push（VAPID）（Migration `0017`）

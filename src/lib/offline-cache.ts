@@ -32,6 +32,11 @@ export const OFFLINE_IDB_VERSION = 1;
 export const OFFLINE_LOCAL_STORAGE_PREFIX = "tabi:offline:";
 export const OFFLINE_CACHE_STORAGE_PREFIX = "tabi-";
 
+export type StorageLike = Pick<
+  Storage,
+  "length" | "key" | "getItem" | "setItem" | "removeItem"
+>;
+
 const IDB_META_STORE = "meta";
 const IDB_SNAPSHOT_STORE = "snapshots";
 const META_ACTIVE_USER_KEY = "active_user_id";
@@ -224,6 +229,8 @@ export function sanitizeItineraryItemRecord(
     status: raw.status,
     bookingStatus: safeBookingStatus,
     isPlanB: Boolean(raw.isPlanB),
+    isTimeLocked: Boolean(raw.isTimeLocked),
+    arrivedAt: raw.arrivedAt ? toValidDate(raw.arrivedAt) : null,
     category: raw.category,
     title: String(raw.title),
     startTime: raw.startTime ?? null,
@@ -752,6 +759,10 @@ export async function ensureActiveOfflineUser(
   const previousUserId = await activeStore.getActiveUserId();
   if (previousUserId && previousUserId !== userId) {
     await activeStore.clearAll();
+    const storage = getLocalStorageSafely();
+    if (storage) {
+      storage.removeItem(`tabi-temp-anchors-${previousUserId}`);
+    }
   }
   await activeStore.setActiveUserId(userId);
 }
@@ -1086,7 +1097,11 @@ export async function clearClientOfflineState(
     const keysToRemove: string[] = [];
     for (let i = 0; i < storage.length; i += 1) {
       const key = storage.key(i);
-      if (key && key.startsWith(OFFLINE_LOCAL_STORAGE_PREFIX)) {
+      if (
+        key &&
+        (key.startsWith(OFFLINE_LOCAL_STORAGE_PREFIX) ||
+          key.startsWith("tabi-temp-anchors-"))
+      ) {
         keysToRemove.push(key);
       }
     }

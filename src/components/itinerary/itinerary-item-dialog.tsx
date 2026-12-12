@@ -81,6 +81,7 @@ interface ItemFormState {
   spanEndDayId: string; // "single" or tripDayId
   bookingStatus: BookingStatusValue;
   isPlanB: boolean;
+  isTimeLocked: boolean;
   category: ItineraryCategory;
   title: string;
   startTime: string;
@@ -119,6 +120,7 @@ function buildInitialState(
       spanEndDayId: editingItem.spanEndDayId ?? "single",
       bookingStatus: editingItem.bookingStatus ?? "unbooked",
       isPlanB: Boolean(editingItem.isPlanB),
+      isTimeLocked: Boolean(editingItem.isTimeLocked),
       category: editingItem.category,
       title: editingItem.title,
       startTime: editingItem.startTime ?? "",
@@ -154,6 +156,7 @@ function buildInitialState(
     spanEndDayId: "single",
     bookingStatus: "unbooked",
     isPlanB: Boolean(defaultTripDayId && defaultIsPlanB),
+    isTimeLocked: false,
     category: "attraction",
     title: "",
     startTime: "",
@@ -344,6 +347,7 @@ export function ItineraryItemDialog({
       status: isWishlist ? ("wishlist" as const) : ("scheduled" as const),
       bookingStatus: form.bookingStatus,
       isPlanB: !isWishlist && effectiveSpanEndDayId === null ? form.isPlanB : false,
+      isTimeLocked: !isWishlist ? form.isTimeLocked : false,
       category: form.category,
       title: form.title,
       startTime: form.startTime || null,
@@ -639,23 +643,45 @@ export function ItineraryItemDialog({
           </div>
 
           {!isWishlist && effectiveSpanEndDayId === null ? (
-            <label className="flex items-center gap-2 rounded-sm border border-border bg-card px-3 py-2 text-xs text-foreground">
-              <input
-                id="item-is-plan-b"
-                type="checkbox"
-                checked={form.isPlanB}
-                disabled={isSubmitting}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    isPlanB: e.target.checked,
-                    spanEndDayId: e.target.checked ? "single" : form.spanEndDayId,
-                  })
-                }
-                className="h-3.5 w-3.5 rounded border-border accent-foreground"
-              />
-              <span>放入當日 Plan B 備案抽屜（不計入主路線與時間重疊）</span>
-            </label>
+            <div className="space-y-2">
+              <label className="flex items-center gap-2 rounded-sm border border-border bg-card px-3 py-2 text-xs text-foreground">
+                <input
+                  id="item-is-plan-b"
+                  type="checkbox"
+                  checked={form.isPlanB}
+                  disabled={isSubmitting}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      isPlanB: e.target.checked,
+                      spanEndDayId: e.target.checked ? "single" : form.spanEndDayId,
+                    })
+                  }
+                  className="h-3.5 w-3.5 rounded border-border accent-foreground"
+                />
+                <span>放入當日 Plan B 備案抽屜（不計入主路線與時間重疊）</span>
+              </label>
+
+              {!form.isPlanB ? (
+                <label className="flex items-center gap-2 rounded-sm border border-border bg-card px-3 py-2 text-xs text-foreground">
+                  <input
+                    id="item-is-time-locked"
+                    data-testid="item-is-time-locked-checkbox"
+                    type="checkbox"
+                    checked={form.isTimeLocked}
+                    disabled={isSubmitting}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        isTimeLocked: e.target.checked,
+                      })
+                    }
+                    className="h-3.5 w-3.5 rounded border-border accent-foreground"
+                  />
+                  <span>時間鎖定（延誤順延時跳過此預約／班次，保持原時間）</span>
+                </label>
+              ) : null}
+            </div>
           ) : null}
 
           <div className="space-y-1.5">

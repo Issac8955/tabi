@@ -49,6 +49,8 @@ function makeItem(
     lat: null,
     lng: null,
     transitMeta: null,
+    isTimeLocked: false,
+    arrivedAt: null,
     sortOrder: 0,
     notes: null,
     version: 1,

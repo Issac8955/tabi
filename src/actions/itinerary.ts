@@ -9,7 +9,9 @@ import {
   copyTripDaySchema,
   createItineraryItemSchema,
   moveItineraryItemSchema,
+  patchItineraryItemOpsSchema,
   reorderItineraryItemSchema,
+  shiftTripDayScheduleSchema,
   swapTripDaysSchema,
   updateItineraryItemSchema,
   updateTripDaySchema,
@@ -17,7 +19,9 @@ import {
   type CopyTripDayInput,
   type CreateItineraryItemInput,
   type MoveItineraryItemInput,
+  type PatchItineraryItemOpsInput,
   type ReorderItineraryItemInput,
+  type ShiftTripDayScheduleInput,
   type SwapTripDaysInput,
   type UpdateItineraryItemInput,
   type UpdateTripDayInput,
@@ -32,12 +36,15 @@ import {
   moveAndReorderItineraryItem,
   promotePlanBItem,
   reorderItineraryItem,
+  shiftTripDaySchedule,
   swapTripDays,
   swapWithPlanBItem,
   toggleWishlistVote,
   updateItineraryItem,
+  updateItineraryItemOnTripOps,
   updateTripDay,
   type ItineraryItemRecord,
+  type ShiftTripDayScheduleResult,
 } from "@/services/itinerary";
 import type { TripDayRecord } from "@/services/trips";
 
@@ -392,6 +399,64 @@ export async function batchCreateItineraryItemsAction(
     const result = await batchCreateItineraryItems(
       session.user.id,
       tripId,
+      input,
+    );
+    revalidateTripRoutes(tripId);
+    return { ok: true, data: result };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function updateItineraryItemOpsAction(
+  tripId: string,
+  itemId: string,
+  rawInput: PatchItineraryItemOpsInput,
+): Promise<ActionResult<{ item: ItineraryItemRecord }>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再更新行程現場狀態",
+      };
+    }
+
+    const input = patchItineraryItemOpsSchema.parse(rawInput);
+    const item = await updateItineraryItemOnTripOps(
+      session.user.id,
+      tripId,
+      itemId,
+      input,
+    );
+    revalidateTripRoutes(tripId);
+    return { ok: true, data: { item } };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function shiftTripDayScheduleAction(
+  tripId: string,
+  dayIdOrNumber: string | number,
+  rawInput: ShiftTripDayScheduleInput,
+): Promise<ActionResult<ShiftTripDayScheduleResult>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再調整當日行程時間",
+      };
+    }
+
+    const input = shiftTripDayScheduleSchema.parse(rawInput);
+    const result = await shiftTripDaySchedule(
+      session.user.id,
+      tripId,
+      dayIdOrNumber,
       input,
     );
     revalidateTripRoutes(tripId);

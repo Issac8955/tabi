@@ -81,6 +81,8 @@ const sampleItem: ItineraryItemRecord = {
   status: "scheduled",
   bookingStatus: "unbooked",
   isPlanB: false,
+  isTimeLocked: false,
+  arrivedAt: null,
   category: "flight",
   title: "CX504 抵達 NRT",
   startTime: "14:20",

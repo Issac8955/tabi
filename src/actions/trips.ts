@@ -11,9 +11,11 @@ import {
   setTripArchivedSchema,
   updateTripEmergencyAndLinksSchema,
   updateTripSchema,
+  updateTripTimezoneSchema,
   type CloneTripBlueprintInput,
   type CreateTripInput,
   type UpdateTripInput,
+  type UpdateTripTimezoneInput,
 } from "@/lib/validations/trip";
 import { AppError } from "@/services/errors";
 import {
@@ -23,6 +25,7 @@ import {
   setTripArchived,
   updateTrip,
   updateTripEmergencyAndLinks,
+  updateTripTimezone,
   type TripDayRecord,
   type TripRecord,
 } from "@/services/trips";
@@ -217,6 +220,32 @@ export async function cloneTripBlueprintAction(
     );
     revalidatePath("/trips");
     return { ok: true, data: result };
+  } catch (error) {
+    return toActionError(error);
+  }
+}
+
+export async function updateTripTimezoneAction(
+  tripId: string,
+  rawInput: UpdateTripTimezoneInput,
+): Promise<ActionResult<{ trip: TripRecord }>> {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return {
+        ok: false,
+        code: "UNAUTHORIZED",
+        message: "請先登入後再更新旅程時區",
+      };
+    }
+
+    const input = updateTripTimezoneSchema.parse(rawInput);
+    const trip = await updateTripTimezone(session.user.id, tripId, input);
+    revalidatePath("/trips");
+    revalidatePath(`/trips/${tripId}`);
+    revalidatePath(`/trips/${tripId}/today`);
+    revalidatePath(`/trips/${tripId}/settings`);
+    return { ok: true, data: { trip } };
   } catch (error) {
     return toActionError(error);
   }

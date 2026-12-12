@@ -9,12 +9,14 @@ import { getServerSession } from "@/lib/auth-session";
 import {
   updateTripFinanceSettingsSchema,
   updateTripSchema,
+  updateTripTimezoneSchema,
 } from "@/lib/validations/trip";
 import {
   deleteTrip,
   getTripWithDays,
   updateTrip,
   updateTripFinanceSettings,
+  updateTripTimezone,
 } from "@/services/trips";
 
 export const dynamic = "force-dynamic";
@@ -72,6 +74,21 @@ export async function PATCH(request: Request, context: RouteContext) {
         tripId,
         financeInput,
       );
+      return apiJson({ trip }, 200);
+    }
+
+    const isTimezoneOnlyPatch =
+      typeof rawBody === "object" &&
+      rawBody !== null &&
+      !("title" in rawBody) &&
+      !("destination" in rawBody) &&
+      !("startDate" in rawBody) &&
+      !("endDate" in rawBody) &&
+      "timezone" in rawBody;
+
+    if (isTimezoneOnlyPatch) {
+      const tzInput = updateTripTimezoneSchema.parse(rawBody);
+      const trip = await updateTripTimezone(session.user.id, tripId, tzInput);
       return apiJson({ trip }, 200);
     }
 

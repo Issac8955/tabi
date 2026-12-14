@@ -51,6 +51,7 @@ interface ItineraryStubCardProps {
   isLast: boolean;
   isBusy: boolean;
   hasTimeOverlap?: boolean;
+  isHighlighted?: boolean;
   onEdit: (item: ItineraryItemWithVotes) => void;
   onDelete: (item: ItineraryItemWithVotes) => void;
   onReorder: (itemId: string, direction: "up" | "down") => void;
@@ -75,6 +76,7 @@ export function ItineraryStubCard({
   isLast,
   isBusy,
   hasTimeOverlap = false,
+  isHighlighted = false,
   onEdit,
   onDelete,
   onReorder,
@@ -109,8 +111,9 @@ export function ItineraryStubCard({
         id={`item-${item.id}`}
         data-testid="itinerary-stub-card"
         className={cn(
-          "flex overflow-hidden rounded-md border border-border bg-surface transition-colors",
+          "scroll-mt-48 flex overflow-hidden rounded-md border border-border bg-surface transition-colors",
           isDragging && "border-dashed border-foreground/60 opacity-50",
+          isHighlighted && "border-foreground bg-card ring-1 ring-foreground/30",
         )}
       >
         {/* Left Fixed Monospace Time Column + Drag Handle */}

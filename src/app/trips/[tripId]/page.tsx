@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { notFound, redirect } from "next/navigation";
 import { Calendar, MapPin, Ticket } from "lucide-react";
 import { TripItineraryWorkspace } from "@/components/itinerary/trip-itinerary-workspace";
@@ -14,9 +15,13 @@ export const dynamic = "force-dynamic";
 
 interface TripDetailPageProps {
   params: Promise<{ tripId: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
 
-export default async function TripDetailPage({ params }: TripDetailPageProps) {
+export default async function TripDetailPage({
+  params,
+  searchParams,
+}: TripDetailPageProps) {
   const { tripId } = await params;
   const session = await getServerSession();
   if (!session) {
@@ -38,6 +43,7 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
     throw error;
   }
 
+  const resolvedSearchParams = await searchParams;
   const { trip, days, items, role } = data;
   const isArchived = Boolean(trip.archivedAt);
   const canEdit = !isArchived && (role === "owner" || role === "editor");
@@ -113,13 +119,21 @@ export default async function TripDetailPage({ params }: TripDetailPageProps) {
       />
 
       {/* Interactive Timeline & Wishlist Workspace */}
-      <TripItineraryWorkspace
-        trip={trip}
-        days={days}
-        items={items}
-        initialPins={pins}
-        canEdit={canEdit}
-      />
+      <Suspense fallback={null}>
+        <TripItineraryWorkspace
+          trip={trip}
+          days={days}
+          items={items}
+          initialPins={pins}
+          canEdit={canEdit}
+          initialSearchParams={{
+            view: resolvedSearchParams.view,
+            day: resolvedSearchParams.day,
+            highlightItem: resolvedSearchParams.highlightItem,
+            highlightPin: resolvedSearchParams.highlightPin,
+          }}
+        />
+      </Suspense>
     </main>
   );
 }

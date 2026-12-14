@@ -176,3 +176,14 @@ Tabi 的介面參考實體登機證、車票票根與紙本旅遊手帳，並為
 ### 5. `390px` 手機優先約束
 - Milestone 3 新增之所有高密度互動面板——包含**匯率與退稅速算機、Plan B 距離排序清單、單項留言／多選一投票抽屜、公數現金袋收支操作及衝突調解抽屜**——於 `390px` 視窗寬度下**嚴禁出現橫向捲動（`scrollWidth <= clientWidth`）**。
 - 所有主要行動按鈕、打卡蓋章鈕、遮罩展開與複製鈕必須維持至少 **`44×44px` 觸控熱區**（或透過等大透明點擊區域補足），確保單手握持與行進間點擊準確。
+
+### 6. 手機版行程導覽系統（PR #3.5：分段切換、吸頂日期索引列與全覽摺疊摘要）
+- **頂層行程／靈感池分段切換（Segmented Control）**：
+  - 軌道採用 `bg-secondary/70` 配 `1px solid var(--border)`，啟用分段以紙感卡片 `bg-surface` 與 `font-semibold` 區隔（日間 `#FFFFFF`／夜間 `#22201D`），未啟用分段維持鉛筆灰 `text-muted-foreground`；右側靈感池內嵌等寬計數徽章（`font-mono text-[11px] tabular-nums`），全體切換按鈕高度 `min-h-[44px]`。
+  - 手機版（`< lg`）將靈感池自時間軸底部抽離，確保用戶於任一天數皆可 **1 Tap 直達靈感池**；桌面版（`>= lg`）維持雙欄拖曳體驗並保留頂部分段直達全寬靈感池之能力。
+- **吸頂手帳日期索引列（Sticky Notebook Day Index Bar）**：
+  - 緊貼 `TripTabsNav` 下方（透過動態 `--tabi-trip-nav-height` 吸頂對齊），並將水平捲動嚴格封裝於索引條內部（`tabi-tabs-scroll overflow-x-auto`），`390px` 視口下嚴禁整頁出現水平溢出（`scrollWidth <= clientWidth`）。
+  - 頁籤包含 `[全覽]` 與 `[D1]`..`[Dn]`（`min-h-[44px]`、`min-w-[52px]`/`[54px]`），附等寬簡短月/日（`3/1`）；選中頁籤套用黑墨／暖米紙本反轉高亮（`bg-primary text-primary-foreground border-foreground`），進行中旅程的當天頁籤加蓋低飽和 `今日` 印章（`--stamp-food`）。
+- **全覽單日收合摘要卡（Collapsed Day Summary Card）**：
+  - 全覽模式下每日標題列具備 `44×44px` 收合觸發鈕，工具列提供一鍵「全部收合 / 全部展開」。
+  - 單日收合時壓縮為高資訊密度票卡（`bg-card` + `border-border`）：主按鈕區（`min-h-[48px]`）呈現 `Day X · M/D (週幾) · N 站`、精簡狀態章（`今日`、`全數到達`、`鎖定 N`）與前 2–3 個景點截斷預覽（`…`），右側虛線分隔（`border-l border-dashed border-border`）保留 `D{X} 專注` 快捷按鈕（`min-h-[44px] min-w-[48px]`）。

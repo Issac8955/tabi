@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   closestCorners,
   DndContext,
@@ -25,6 +26,12 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   ArrowUpDown,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Clock,
+  Compass,
   Copy,
   Lightbulb,
   List,
@@ -44,6 +51,7 @@ import {
   updateItineraryItemAction,
 } from "@/actions/itinerary";
 import { CategoryStamp } from "@/components/itinerary/category-stamp";
+import { CollapsedDaySummaryCard } from "@/components/itinerary/collapsed-day-summary-card";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { DayHeaderEditor } from "@/components/itinerary/day-header-editor";
 import { DayWeatherStrip } from "@/components/itinerary/day-weather-strip";
@@ -53,8 +61,10 @@ import {
 } from "@/components/itinerary/day-ops-dialog";
 import { DroppableContainer } from "@/components/itinerary/droppable-container";
 import { ItineraryItemDialog } from "@/components/itinerary/itinerary-item-dialog";
+import { ItineraryNavBar } from "@/components/itinerary/itinerary-nav-bar";
 import { PlanBDrawer } from "@/components/itinerary/plan-b-drawer";
 import { QuickImportDialog } from "@/components/itinerary/quick-import-dialog";
+import { RippleShiftDialog } from "@/components/itinerary/ripple-shift-dialog";
 import { SortableStubCard } from "@/components/itinerary/sortable-stub-card";
 import { SpanBannerStrip } from "@/components/itinerary/span-banner-strip";
 import { TripRouteMapPanel } from "@/components/itinerary/trip-route-map-panel";
@@ -65,13 +75,20 @@ import {
   calculateDayLegDistances,
   detectDayTimeOverlaps,
 } from "@/lib/itinerary-analysis";
+import {
+  buildItineraryNavUrl,
+  detectOngoingTripDayNumber,
+  formatCollapsedDaySummary,
+  parseItineraryNavQuery,
+  resolveHighlightItemTarget,
+  type ItineraryTopView,
+} from "@/lib/itinerary-nav";
 import { computeSpanBannersByDayId } from "@/lib/itinerary-ops";
 import { isValidCoordinates } from "@/lib/maps";
 import {
   formatDistanceKm,
   getInitialCenterForTrip,
 } from "@/lib/route-map";
-import { cn } from "@/lib/utils";
 import type { DayWeatherForecast } from "@/lib/weather";
 import {
   sortWishlistItems,
@@ -87,6 +104,12 @@ interface TripItineraryWorkspaceProps {
   items: ItineraryItemWithVotes[];
   initialPins?: TripPinRecord[];
   canEdit: boolean;
+  initialSearchParams?: {
+    view?: string | string[];
+    day?: string | string[];
+    highlightItem?: string | string[];
+    highlightPin?: string | string[];
+  };
 }
 
 const WISHLIST_CONTAINER_ID = "wishlist";
@@ -111,11 +134,45 @@ export function TripItineraryWorkspace({
   items,
   initialPins = [],
   canEdit,
+  initialSearchParams,
 }: TripItineraryWorkspaceProps) {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const isOnline = useOnlineStatus();
   const isArchived = Boolean(trip.archivedAt);
   const effectiveCanEdit = canEdit && isOnline && !isArchived;
+
+  const dayNumbers = useMemo(() => days.map((d) => d.dayNumber), [days]);
+  const todayDayNumber = useMemo(
+    () =>
+      detectOngoingTripDayNumber({
+        startDate: trip.startDate,
+        endDate: trip.endDate,
+        timezone: trip.timezone,
+        dayNumbers,
+      }),
+    [trip.startDate, trip.endDate, trip.timezone, dayNumbers],
+  );
+
+  const initialNavState = useMemo(
+    () =>
+      parseItineraryNavQuery({
+        viewParam: initialSearchParams?.view ?? searchParams.get("view"),
+        dayParam: initialSearchParams?.day ?? searchParams.get("day"),
+        highlightItemParam:
+          initialSearchParams?.highlightItem ??
+          searchParams.get("highlightItem"),
+        highlightPinParam:
+          initialSearchParams?.highlightPin ?? searchParams.get("highlightPin"),
+        validDayNumbers: dayNumbers,
+        defaultTodayDayNumber: todayDayNumber,
+      }),
+    // Only evaluate initial URL state once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
   const [itemsState, setItemsState] = useState<ItineraryItemWithVotes[]>(items);
   const [pinsState, setPinsState] = useState<TripPinRecord[]>(initialPins);
   const [weatherByDayId, setWeatherByDayId] = useState<
@@ -125,13 +182,33 @@ export function TripItineraryWorkspace({
   const [quickImportDay, setQuickImportDay] = useState<TripDayRecord | null>(
     null,
   );
+  const [rippleShiftDay, setRippleShiftDay] = useState<TripDayRecord | null>(
+    null,
+  );
   const [planBExpandTriggers, setPlanBExpandTriggers] = useState<
     Record<string, number>
   >({});
-  const [activeView, setActiveView] = useState<"list" | "map">("list");
-  const [mobileFilter, setMobileFilter] = useState<
-    "all" | "timeline" | "wishlist"
-  >("all");
+  const [topView, setTopView] = useState<ItineraryTopView>(
+    initialNavState.view,
+  );
+  const [focusedDayNumber, setFocusedDayNumber] = useState<number | null>(
+    initialNavState.focusedDayNumber,
+  );
+  const [collapsedDayIds, setCollapsedDayIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [highlightedItemId, setHighlightedItemId] = useState<string | null>(
+    null,
+  );
+  const [pendingScrollTarget, setPendingScrollTarget] = useState<{
+    itemId: string;
+    fallbackDayNumber: number | null;
+  } | null>(null);
+  const navStateRef = useRef({
+    topView: initialNavState.view,
+    focusedDayNumber: initialNavState.focusedDayNumber,
+  });
+  const lastConsumedHighlightRef = useRef<string | null>(null);
   const [wishlistSort, setWishlistSort] = useState<WishlistSortMode>("manual");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [defaultTripDayId, setDefaultTripDayId] = useState<string | null>(
@@ -744,8 +821,344 @@ export function TripItineraryWorkspace({
     }
   }
 
-  const showTimeline = mobileFilter === "all" || mobileFilter === "timeline";
-  const showWishlist = mobileFilter === "all" || mobileFilter === "wishlist";
+  function updateNavState(
+    nextView: ItineraryTopView,
+    nextDayNumber: number | null,
+    options: { explicitAll?: boolean } = {},
+  ) {
+    navStateRef.current = {
+      topView: nextView,
+      focusedDayNumber: nextDayNumber,
+    };
+    setTopView(nextView);
+    setFocusedDayNumber(nextDayNumber);
+    const nextUrl = buildItineraryNavUrl(pathname, {
+      view: nextView,
+      focusedDayNumber: nextDayNumber,
+      isOngoingTrip: todayDayNumber !== null,
+      explicitAll: options.explicitAll,
+    });
+    router.replace(nextUrl, { scroll: false });
+  }
+
+  function toggleDayCollapsed(dayId: string) {
+    setCollapsedDayIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(dayId)) {
+        next.delete(dayId);
+      } else {
+        next.add(dayId);
+      }
+      return next;
+    });
+  }
+
+  function toggleAllDaysCollapsed() {
+    setCollapsedDayIds((prev) => {
+      const allCollapsed =
+        days.length > 0 && days.every((day) => prev.has(day.id));
+      if (allCollapsed) {
+        return new Set();
+      }
+      return new Set(days.map((day) => day.id));
+    });
+  }
+
+  useEffect(() => {
+    const highlightItemParam = searchParams.get("highlightItem");
+    const viewParam = searchParams.get("view");
+    const dayParam = searchParams.get("day");
+
+    if (highlightItemParam) {
+      if (lastConsumedHighlightRef.current === highlightItemParam) {
+        return;
+      }
+
+      const target = resolveHighlightItemTarget({
+        itemId: highlightItemParam,
+        items: itemsState,
+        days,
+      });
+      lastConsumedHighlightRef.current = highlightItemParam;
+
+      if (!target) {
+        return;
+      }
+
+      if (target.view === "wishlist") {
+        navStateRef.current = {
+          topView: "wishlist",
+          focusedDayNumber: null,
+        };
+        setTopView("wishlist");
+        setFocusedDayNumber(null);
+        window.history.replaceState(
+          null,
+          "",
+          buildItineraryNavUrl(pathname, {
+            view: "wishlist",
+            focusedDayNumber: null,
+          }),
+        );
+      } else if (target.dayNumber !== null) {
+        const currentNav = navStateRef.current;
+        const stayingInAllDays =
+          currentNav.topView === "timeline" &&
+          currentNav.focusedDayNumber === null;
+        const nextFocusedDay = stayingInAllDays ? null : target.dayNumber;
+
+        navStateRef.current = {
+          topView: "timeline",
+          focusedDayNumber: nextFocusedDay,
+        };
+        setTopView("timeline");
+        setFocusedDayNumber(nextFocusedDay);
+
+        if (target.dayId) {
+          setCollapsedDayIds((prev) => {
+            if (!prev.has(target.dayId!)) {
+              return prev;
+            }
+            const next = new Set(prev);
+            next.delete(target.dayId!);
+            return next;
+          });
+        }
+
+        if (target.isPlanB && target.dayId) {
+          setPlanBExpandTriggers((prev) => ({
+            ...prev,
+            [target.dayId!]: (prev[target.dayId!] ?? 0) + 1,
+          }));
+        }
+
+        window.history.replaceState(
+          null,
+          "",
+          buildItineraryNavUrl(pathname, {
+            view: "timeline",
+            focusedDayNumber: nextFocusedDay,
+            isOngoingTrip: todayDayNumber !== null,
+            explicitAll: stayingInAllDays,
+          }),
+        );
+      }
+
+      setPendingScrollTarget({
+        itemId: highlightItemParam,
+        fallbackDayNumber: target.dayNumber,
+      });
+      return;
+    }
+
+    lastConsumedHighlightRef.current = null;
+
+    if (viewParam === "map") {
+      navStateRef.current = { topView: "map", focusedDayNumber: null };
+      setTopView("map");
+      setFocusedDayNumber(null);
+      return;
+    }
+
+    if (viewParam === "wishlist") {
+      navStateRef.current = { topView: "wishlist", focusedDayNumber: null };
+      setTopView("wishlist");
+      setFocusedDayNumber(null);
+      return;
+    }
+
+    if (viewParam !== null || dayParam !== null) {
+      const parsed = parseItineraryNavQuery({
+        viewParam,
+        dayParam,
+        validDayNumbers: dayNumbers,
+        defaultTodayDayNumber: todayDayNumber,
+      });
+      navStateRef.current = {
+        topView: parsed.view,
+        focusedDayNumber: parsed.focusedDayNumber,
+      };
+      setTopView(parsed.view);
+      setFocusedDayNumber(parsed.focusedDayNumber);
+    }
+  }, [
+    days,
+    dayNumbers,
+    itemsState,
+    pathname,
+    router,
+    searchParams,
+    todayDayNumber,
+  ]);
+
+  useEffect(() => {
+    if (!pendingScrollTarget) {
+      return;
+    }
+
+    let raf1 = 0;
+    let raf2 = 0;
+    let clearTimer: ReturnType<typeof setTimeout> | null = null;
+
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        const itemEl = document.getElementById(
+          `item-${pendingScrollTarget.itemId}`,
+        );
+        const fallbackEl =
+          !itemEl && pendingScrollTarget.fallbackDayNumber !== null
+            ? document.getElementById(
+                `day-${pendingScrollTarget.fallbackDayNumber}`,
+              )
+            : null;
+        const targetEl = itemEl ?? fallbackEl;
+
+        if (targetEl && typeof targetEl.scrollIntoView === "function") {
+          const prefersReducedMotion =
+            window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+          targetEl.scrollIntoView({
+            behavior: prefersReducedMotion ? "auto" : "smooth",
+            block: "center",
+          });
+        }
+
+        setHighlightedItemId(pendingScrollTarget.itemId);
+        setPendingScrollTarget(null);
+
+        clearTimer = setTimeout(() => {
+          setHighlightedItemId((current) =>
+            current === pendingScrollTarget.itemId ? null : current,
+          );
+        }, 2400);
+      });
+    });
+
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+      if (clearTimer) {
+        clearTimeout(clearTimer);
+      }
+    };
+  }, [
+    collapsedDayIds,
+    focusedDayNumber,
+    pendingScrollTarget,
+    topView,
+  ]);
+
+  const focusedDay = useMemo(
+    () =>
+      focusedDayNumber !== null
+        ? (days.find((d) => d.dayNumber === focusedDayNumber) ?? null)
+        : null,
+    [days, focusedDayNumber],
+  );
+
+  const visibleDays = useMemo(
+    () => (focusedDay ? [focusedDay] : days),
+    [days, focusedDay],
+  );
+
+  const focusedDayIndex = focusedDay
+    ? days.findIndex((d) => d.id === focusedDay.id)
+    : -1;
+  const prevFocusedDay =
+    focusedDayIndex > 0 ? (days[focusedDayIndex - 1] ?? null) : null;
+  const nextFocusedDay =
+    focusedDayIndex >= 0 && focusedDayIndex < days.length - 1
+      ? (days[focusedDayIndex + 1] ?? null)
+      : null;
+
+  const allDaysCollapsed =
+    days.length > 0 && days.every((day) => collapsedDayIds.has(day.id));
+
+  function renderWishlistPanel(isDedicatedView: boolean) {
+    return (
+      <div data-testid="wishlist-panel" className="min-w-0 space-y-3">
+        <Card className="overflow-hidden border-border bg-card">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/45 px-4 py-2.5">
+            <div className="flex items-center gap-2">
+              <Lightbulb
+                className="h-4 w-4 text-foreground"
+                aria-hidden="true"
+              />
+              <span className="font-mono text-xs font-semibold tracking-wider text-foreground uppercase tabular-nums">
+                WISHLIST · {rawWishlistItems.length}
+              </span>
+            </div>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                setWishlistSort((prev) =>
+                  prev === "manual" ? "votes" : "manual",
+                )
+              }
+              className="min-h-[36px] gap-1 bg-surface px-2.5 text-xs"
+            >
+              <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
+              <span>
+                {wishlistSort === "votes" ? "按票數排序" : "手動排序"}
+              </span>
+            </Button>
+          </div>
+
+          <div className="bg-surface px-4 py-2.5 text-xs text-muted-foreground">
+            {wishlistSort === "votes"
+              ? "目前依旅伴投票數由高至低顯示（切回手動排序可拖拉）。"
+              : isDedicatedView
+                ? "點擊卡片投票或使用「排入天數」直接排進指定日期。"
+                : "所有旅伴皆可投票；可拖拉卡片排入左側天數或使用下拉選單。"}
+          </div>
+        </Card>
+
+        {/* PR #4 group poll slot will mount cleanly above/inside the wishlist pool */}
+        <DroppableContainer containerId={WISHLIST_CONTAINER_ID}>
+          <SortableContext
+            id={WISHLIST_CONTAINER_ID}
+            items={displayedWishlistItems.map((i) => i.id)}
+            strategy={verticalListSortingStrategy}
+          >
+            {displayedWishlistItems.length === 0 ? (
+              <Card className="border-dashed border-border bg-card p-6 text-center">
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  靈感清單目前為空。先把想去的餐廳或備案放進來，讓旅伴一起投票吧。
+                </p>
+              </Card>
+            ) : (
+              <div className="space-y-2">
+                {displayedWishlistItems.map((item, index) => (
+                  <SortableStubCard
+                    key={item.id}
+                    item={item}
+                    destination={trip.destination}
+                    tripStartDate={trip.startDate}
+                    days={days}
+                    canEdit={effectiveCanEdit}
+                    canDrag={effectiveCanEdit && wishlistSort === "manual"}
+                    isOffline={!isOnline || isArchived}
+                    isFirst={index === 0}
+                    isLast={index === displayedWishlistItems.length - 1}
+                    isBusy={busyItemId === item.id}
+                    isHighlighted={highlightedItemId === item.id}
+                    onEdit={openEdit}
+                    onDelete={handleDelete}
+                    onReorder={handleReorder}
+                    onMoveToWishlist={handleMoveToWishlist}
+                    onScheduleToDay={handleScheduleToDay}
+                    onToggleVote={handleToggleVote}
+                  />
+                ))}
+              </div>
+            )}
+          </SortableContext>
+        </DroppableContainer>
+      </div>
+    );
+  }
 
   return (
     <>
@@ -758,9 +1171,15 @@ export function TripItineraryWorkspace({
               <Button
                 type="button"
                 size="sm"
-                variant={activeView === "list" ? "default" : "ghost"}
-                onClick={() => setActiveView("list")}
-                className="h-7 gap-1.5 px-2.5 text-xs"
+                variant={topView !== "map" ? "default" : "ghost"}
+                onClick={() => {
+                  if (topView === "map") {
+                    updateNavState("timeline", focusedDayNumber);
+                  } else if (topView !== "timeline") {
+                    updateNavState("timeline", focusedDayNumber);
+                  }
+                }}
+                className="min-h-[36px] gap-1.5 px-2.5 text-xs"
               >
                 <List className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>行程列表</span>
@@ -768,53 +1187,24 @@ export function TripItineraryWorkspace({
               <Button
                 type="button"
                 size="sm"
-                variant={activeView === "map" ? "default" : "ghost"}
-                onClick={() => setActiveView("map")}
-                className="h-7 gap-1.5 px-2.5 text-xs tabular-nums"
+                variant={topView === "map" ? "default" : "ghost"}
+                onClick={() => updateNavState("map", null)}
+                className="min-h-[36px] gap-1.5 px-2.5 text-xs tabular-nums"
               >
                 <MapIcon className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>路線地圖（{pinnedScheduledCount} 站）</span>
               </Button>
             </div>
-
-            {activeView === "list" ? (
-              <div className="flex flex-wrap items-center gap-1.5 lg:hidden">
-                {(
-                  [
-                    { id: "all", label: "全部" },
-                    { id: "timeline", label: "時間軸" },
-                    {
-                      id: "wishlist",
-                      label: `靈感（${rawWishlistItems.length}）`,
-                    },
-                  ] as const
-                ).map((option) => (
-                  <Button
-                    key={option.id}
-                    type="button"
-                    size="sm"
-                    variant={mobileFilter === option.id ? "default" : "outline"}
-                    onClick={() => setMobileFilter(option.id)}
-                    className={cn(
-                      "h-8 px-3 text-xs",
-                      mobileFilter !== option.id && "bg-surface",
-                    )}
-                  >
-                    {option.label}
-                  </Button>
-                ))}
-              </div>
-            ) : null}
           </div>
 
           <p className="hidden font-mono text-xs text-muted-foreground xl:block">
-            {activeView === "map"
+            {topView === "map"
               ? "依行程順序顯示每日路線與直線距離，點擊標記檢視站點詳情"
               : !isOnline
                 ? "離線模式：僅可唯讀檢視行程、當地地址與地圖"
                 : effectiveCanEdit
                   ? "可拖拉左側卡片調整順序、跨日移動或拖入右側靈感清單"
-                  : "唯讀檢視：可於右側靈感清單為心儀項目投票"}
+                  : "唯讀檢視：可於靈感清單為心儀項目投票"}
           </p>
 
           {canEdit ? (
@@ -825,7 +1215,7 @@ export function TripItineraryWorkspace({
                 size="sm"
                 disabled={!isOnline}
                 onClick={() => openCreateForDay(null)}
-                className="bg-surface"
+                className="min-h-[36px] bg-surface"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 <span>新增靈感</span>
@@ -834,7 +1224,10 @@ export function TripItineraryWorkspace({
                 type="button"
                 size="sm"
                 disabled={!isOnline}
-                onClick={() => openCreateForDay(days[0]?.id ?? null)}
+                onClick={() =>
+                  openCreateForDay(focusedDay?.id ?? days[0]?.id ?? null)
+                }
+                className="min-h-[36px]"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 <span>新增行程項目</span>
@@ -843,7 +1236,31 @@ export function TripItineraryWorkspace({
           ) : null}
         </div>
 
-        {activeView === "map" ? (
+        {/* Sticky Top View Switcher + Notebook Day Index Bar */}
+        {topView !== "map" ? (
+          <ItineraryNavBar
+            topView={topView}
+            focusedDayNumber={focusedDayNumber}
+            days={days}
+            tripStartDate={trip.startDate}
+            todayDayNumber={todayDayNumber}
+            wishlistCount={rawWishlistItems.length}
+            onSelectView={(nextView) => {
+              if (nextView === "wishlist") {
+                updateNavState("wishlist", null);
+              } else {
+                updateNavState("timeline", focusedDayNumber);
+              }
+            }}
+            onSelectDay={(nextDayNumber) => {
+              updateNavState("timeline", nextDayNumber, {
+                explicitAll: nextDayNumber === null,
+              });
+            }}
+          />
+        ) : null}
+
+        {topView === "map" ? (
           <TripRouteMapPanel
             trip={trip}
             days={days}
@@ -869,33 +1286,52 @@ export function TripItineraryWorkspace({
           onDragEnd={handleDragEnd}
           onDragCancel={handleDragCancel}
         >
+          {topView === "wishlist" ? (
+            <div className="min-w-0">{renderWishlistPanel(true)}</div>
+          ) : (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
             {/* Left Column: Day-by-Day Timeline */}
-            <div
-              className={cn(
-                "min-w-0 space-y-5",
-                !showTimeline && "hidden lg:block",
-              )}
-            >
-              {days.length > 1 ? (
-                <nav
-                  aria-label="快速跳轉天數"
-                  className="flex flex-wrap gap-1.5"
+            <div className="min-w-0 space-y-5">
+              {/* All-Days Accordion Toolbar */}
+              {focusedDayNumber === null && days.length > 0 ? (
+                <div
+                  data-testid="all-days-toolbar"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card px-3.5 py-2 print:hidden"
                 >
-                  {days.map((day) => (
-                    <a
-                      key={day.id}
-                      href={`#day-${day.dayNumber}`}
-                      className="rounded-sm border border-border bg-surface px-2.5 py-1 font-mono text-xs text-muted-foreground tabular-nums hover:border-foreground hover:text-foreground"
-                    >
-                      DAY {String(day.dayNumber).padStart(2, "0")}
-                    </a>
-                  ))}
-                </nav>
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-muted-foreground tabular-nums">
+                    <span className="font-semibold text-foreground">
+                      全覽模式 · 共 {days.length} 天
+                    </span>
+                    {collapsedDayIds.size > 0 ? (
+                      <span>· 已收合 {collapsedDayIds.size} 天</span>
+                    ) : null}
+                  </div>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid="toggle-all-days-collapse"
+                    onClick={toggleAllDaysCollapsed}
+                    className="min-h-[44px] gap-1.5 bg-surface px-3 text-xs"
+                  >
+                    {allDaysCollapsed ? (
+                      <>
+                        <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>全部展開</span>
+                      </>
+                    ) : (
+                      <>
+                        <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>全部收合</span>
+                      </>
+                    )}
+                  </Button>
+                </div>
               ) : null}
 
               <div className="space-y-5">
-                {days.map((day) => {
+                {visibleDays.map((day) => {
                   const dayItems = scheduledByDayId.get(day.id) ?? [];
                   const dayPlanBItems = planBByDayId.get(day.id) ?? [];
                   const daySpanBanners = spanBannersByDayId.get(day.id) ?? [];
@@ -903,29 +1339,154 @@ export function TripItineraryWorkspace({
                     trip.startDate,
                     day.dayNumber - 1,
                   );
+                  const isToday = todayDayNumber === day.dayNumber;
+                  const isFocusedSingleDay = focusedDayNumber !== null;
+                  const isCollapsed =
+                    !isFocusedSingleDay && collapsedDayIds.has(day.id);
+
+                  if (isCollapsed) {
+                    const summary = formatCollapsedDaySummary({
+                      dayNumber: day.dayNumber,
+                      calendarDate,
+                      items: dayItems,
+                      spanBannerCount: daySpanBanners.length,
+                      planBCount: dayPlanBItems.length,
+                    });
+
+                    return (
+                      <section
+                        key={day.id}
+                        id={`day-${day.dayNumber}`}
+                        data-testid={`day-section-${day.dayNumber}`}
+                        className="scroll-mt-48"
+                      >
+                        <CollapsedDaySummaryCard
+                          day={day}
+                          summary={summary}
+                          isToday={isToday}
+                          onExpand={() => toggleDayCollapsed(day.id)}
+                          onFocusDay={() =>
+                            updateNavState("timeline", day.dayNumber)
+                          }
+                        />
+                      </section>
+                    );
+                  }
+
                   const dayWeather = weatherByDayId[day.id] ?? null;
                   const distanceAnalysis = calculateDayLegDistances(dayItems);
                   const overlapAnalysis = detectDayTimeOverlaps(dayItems);
                   const overlappingIdSet = new Set(
                     overlapAnalysis.overlappingItemIds,
                   );
+                  const arrivedCount = dayItems.filter((item) =>
+                    Boolean(item.arrivedAt),
+                  ).length;
 
                   return (
                     <section
                       key={day.id}
                       id={`day-${day.dayNumber}`}
                       data-testid={`day-section-${day.dayNumber}`}
-                      className="space-y-2.5"
+                      className="scroll-mt-48 space-y-2.5"
                     >
+                      {isFocusedSingleDay ? (
+                        <div
+                          data-testid="single-day-ops-bar"
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card px-3.5 py-2 print:hidden"
+                        >
+                          <div className="flex flex-wrap items-center gap-2 font-mono text-xs tabular-nums">
+                            <span className="font-semibold text-foreground">
+                              {isToday
+                                ? `今日現場 · DAY ${String(day.dayNumber).padStart(2, "0")}`
+                                : `DAY ${String(day.dayNumber).padStart(2, "0")} 單日專注`}
+                            </span>
+                            <span className="text-muted-foreground">
+                              · {dayItems.length} 站
+                              {arrivedCount > 0
+                                ? ` · 已達 ${arrivedCount}`
+                                : ""}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {effectiveCanEdit && dayItems.length > 0 ? (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                data-testid="single-day-ripple-shift-btn"
+                                onClick={() => setRippleShiftDay(day)}
+                                className="min-h-[44px] gap-1.5 bg-surface px-3 text-xs"
+                              >
+                                <Clock
+                                  className="h-3.5 w-3.5"
+                                  aria-hidden="true"
+                                />
+                                <span>延誤順延</span>
+                              </Button>
+                            ) : null}
+
+                            {isToday ? (
+                              <Button
+                                asChild
+                                variant="outline"
+                                size="sm"
+                                className="min-h-[44px] gap-1.5 bg-surface px-3 text-xs"
+                              >
+                                <Link href={`/trips/${trip.id}/today`}>
+                                  <Compass
+                                    className="h-3.5 w-3.5"
+                                    aria-hidden="true"
+                                  />
+                                  <span>今日現場工具</span>
+                                </Link>
+                              </Button>
+                            ) : null}
+                          </div>
+                        </div>
+                      ) : null}
+
                       <Card className="overflow-hidden border-border bg-card">
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/45 px-4 py-2.5">
-                          <div className="flex items-center gap-2.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {!isFocusedSingleDay ? (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                data-testid={`day-collapse-toggle-${day.dayNumber}`}
+                                aria-expanded={true}
+                                aria-label={`收合 Day ${day.dayNumber}`}
+                                onClick={() => toggleDayCollapsed(day.id)}
+                                className="min-h-[44px] min-w-[44px] bg-surface px-2.5 text-xs print:hidden"
+                              >
+                                <ChevronDown
+                                  className="h-4 w-4"
+                                  aria-hidden="true"
+                                />
+                              </Button>
+                            ) : null}
                             <span className="font-mono text-xs font-semibold tracking-wider text-foreground tabular-nums">
                               DAY {String(day.dayNumber).padStart(2, "0")}
                             </span>
                             <span className="font-mono text-xs text-muted-foreground tabular-nums">
                               {calendarDate}
                             </span>
+                            {isToday ? (
+                              <span
+                                style={{
+                                  color: "var(--stamp-food)",
+                                  borderColor:
+                                    "color-mix(in srgb, var(--stamp-food) 45%, transparent)",
+                                  backgroundColor:
+                                    "color-mix(in srgb, var(--stamp-food) 12%, transparent)",
+                                }}
+                                className="rounded-sm border px-1.5 py-0.5 font-mono text-[10px] leading-none font-semibold"
+                              >
+                                今日
+                              </span>
+                            ) : null}
                           </div>
 
                           {canEdit ? (
@@ -1118,6 +1679,9 @@ export function TripItineraryWorkspace({
                                       hasTimeOverlap={overlappingIdSet.has(
                                         item.id,
                                       )}
+                                      isHighlighted={
+                                        highlightedItemId === item.id
+                                      }
                                       onEdit={openEdit}
                                       onDelete={handleDelete}
                                       onReorder={handleReorder}
@@ -1153,97 +1717,68 @@ export function TripItineraryWorkspace({
                         onEdit={openEdit}
                         onDelete={handleDelete}
                       />
+
+                      {isFocusedSingleDay && days.length > 1 ? (
+                        <div className="flex items-center justify-between gap-2 pt-2 print:hidden">
+                          {prevFocusedDay ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() =>
+                                updateNavState(
+                                  "timeline",
+                                  prevFocusedDay.dayNumber,
+                                )
+                              }
+                              className="min-h-[44px] gap-1 bg-surface px-3 font-mono text-xs tabular-nums"
+                            >
+                              <ChevronLeft
+                                className="h-3.5 w-3.5"
+                                aria-hidden="true"
+                              />
+                              <span>D{prevFocusedDay.dayNumber}</span>
+                            </Button>
+                          ) : (
+                            <span />
+                          )}
+
+                          {nextFocusedDay ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() =>
+                                updateNavState(
+                                  "timeline",
+                                  nextFocusedDay.dayNumber,
+                                )
+                              }
+                              className="min-h-[44px] gap-1 bg-surface px-3 font-mono text-xs tabular-nums"
+                            >
+                              <span>D{nextFocusedDay.dayNumber}</span>
+                              <ChevronRight
+                                className="h-3.5 w-3.5"
+                                aria-hidden="true"
+                              />
+                            </Button>
+                          ) : (
+                            <span />
+                          )}
+                        </div>
+                      ) : null}
                     </section>
                   );
                 })}
               </div>
             </div>
 
-            {/* Right Column: Wishlist Pool with Voting */}
-            <aside
-              className={cn(
-                "min-w-0 space-y-3 lg:sticky lg:top-6",
-                !showWishlist && "hidden lg:block",
-              )}
-            >
-              <Card className="overflow-hidden border-border bg-card">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/45 px-4 py-2.5">
-                  <div className="flex items-center gap-2">
-                    <Lightbulb
-                      className="h-4 w-4 text-foreground"
-                      aria-hidden="true"
-                    />
-                    <span className="font-mono text-xs font-semibold tracking-wider text-foreground uppercase tabular-nums">
-                      WISHLIST · {rawWishlistItems.length}
-                    </span>
-                  </div>
-
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() =>
-                      setWishlistSort((prev) =>
-                        prev === "manual" ? "votes" : "manual",
-                      )
-                    }
-                    className="h-7 gap-1 bg-surface px-2.5 text-xs"
-                  >
-                    <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
-                    <span>
-                      {wishlistSort === "votes" ? "按票數排序" : "手動排序"}
-                    </span>
-                  </Button>
-                </div>
-
-                <div className="bg-surface px-4 py-2.5 text-xs text-muted-foreground">
-                  {wishlistSort === "votes"
-                    ? "目前依旅伴投票數由高至低顯示（切回手動排序可拖拉）。"
-                    : "所有旅伴皆可投票；可拖拉卡片排入左側天數或使用下拉選單。"}
-                </div>
-              </Card>
-
-              <DroppableContainer containerId={WISHLIST_CONTAINER_ID}>
-                <SortableContext
-                  id={WISHLIST_CONTAINER_ID}
-                  items={displayedWishlistItems.map((i) => i.id)}
-                  strategy={verticalListSortingStrategy}
-                >
-                  {displayedWishlistItems.length === 0 ? (
-                    <Card className="border-dashed border-border bg-card p-6 text-center">
-                      <p className="text-xs leading-relaxed text-muted-foreground">
-                        靈感清單目前為空。先把想去的餐廳或備案放進來，讓旅伴一起投票吧。
-                      </p>
-                    </Card>
-                  ) : (
-                    <div className="space-y-2">
-                      {displayedWishlistItems.map((item, index) => (
-                        <SortableStubCard
-                          key={item.id}
-                          item={item}
-                          destination={trip.destination}
-                          tripStartDate={trip.startDate}
-                          days={days}
-                          canEdit={effectiveCanEdit}
-                          canDrag={effectiveCanEdit && wishlistSort === "manual"}
-                          isOffline={!isOnline || isArchived}
-                          isFirst={index === 0}
-                          isLast={index === displayedWishlistItems.length - 1}
-                          isBusy={busyItemId === item.id}
-                          onEdit={openEdit}
-                          onDelete={handleDelete}
-                          onReorder={handleReorder}
-                          onMoveToWishlist={handleMoveToWishlist}
-                          onScheduleToDay={handleScheduleToDay}
-                          onToggleVote={handleToggleVote}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </SortableContext>
-              </DroppableContainer>
+            {/* Right Column (Desktop >= lg): Wishlist Pool with Voting */}
+            <aside className="hidden min-w-0 space-y-3 lg:sticky lg:top-28 lg:block">
+              {renderWishlistPanel(false)}
             </aside>
           </div>
+          )}
 
           <DragOverlay>
             {activeDragItem ? (
@@ -1300,6 +1835,34 @@ export function TripItineraryWorkspace({
         day={quickImportDay}
         onImported={() => router.refresh()}
       />
+
+      {rippleShiftDay ? (
+        <RippleShiftDialog
+          open={Boolean(rippleShiftDay)}
+          onOpenChange={(open) => {
+            if (!open) {
+              setRippleShiftDay(null);
+            }
+          }}
+          tripId={trip.id}
+          tripVersion={trip.version}
+          dayNumber={rippleShiftDay.dayNumber}
+          dayId={rippleShiftDay.id}
+          dayItems={scheduledByDayId.get(rippleShiftDay.id) ?? []}
+          onShifted={(updatedItems) => {
+            const updatedById = new Map(
+              updatedItems.map((updated) => [updated.id, updated]),
+            );
+            setItemsState((prev) =>
+              prev.map((existing) => {
+                const updated = updatedById.get(existing.id);
+                return updated ? { ...existing, ...updated } : existing;
+              }),
+            );
+            router.refresh();
+          }}
+        />
+      ) : null}
     </>
   );
 }

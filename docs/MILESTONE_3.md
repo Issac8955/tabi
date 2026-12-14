@@ -161,6 +161,7 @@
 | **`0013`** | **PR #1** | `trips.archived_at`、`user_vault_items`、`packing_templates`、`packing_template_items` |
 | **`0014`** | **PR #2** | `trips.timezone` 規範確認／延伸設定、行程項目時間鎖定（`is_time_locked`）與到達時間（`arrived_at`）、景點隨手筆記表 |
 | **`0015`** | **PR #3** | 公數現金袋與流水表、個人唱錢批次表、分帳組合模板表 |
+| **無** | **PR #3.5** | 純前端手機版行程導覽升級（吸頂日期索引列、頂層分段切換與全覽摺疊），無新增資料表或欄位 |
 | **`0016`** | **PR #4** | 行程留言與提及表、投票與選項／選票表、待辦負責人與截止日、`trip_day_snapshots` |
 | **`0017`** | **PR #5** | 站內通知表、Web Push 訂閱表、通知與靜音偏好欄位 |
 | **`0018`** | **PR #6** | `offline_mutations`（`user_id` ＋ `client_mutation_id` 唯一約束冪等防重表） |
@@ -176,6 +177,7 @@
 | **PR #1** | `feat/m3-pr-1-vault-templates-archive`｜個人常備匣、打包範本庫與旅程歸檔鎖定 | `user_vault_items`（AES-256-GCM Fail-Closed）、護照／保單到期警示、跨旅程打包範本庫、`trips.archivedAt` 唯讀鎖定與共用歸檔寫入守衛（`allowArchived`） | `0013` | 已完成 |
 | **PR #2** | `feat/m3-pr-2-ontrip-ops-tools`｜當日行程升級與現場工具 | 雙時鐘、下一站倒數、`ARRIVED` 到達蓋章、共用／私人隨手筆記、單日延誤順延（跳過鎖定項＋重疊警告＋`23:59` 截停）、GPS 距離排序、本機臨時位置標記、`.scanner-safe` 入境速查卡、地圖導航切換 | `0014` | 已完成 |
 | **PR #3** | `feat/m3-pr-3-cash-kitty-fx`｜公數現金袋、分批唱錢匯率與支出統計 | 團隊公數現金袋與流水、個人分批唱錢加權平均匯率庫（嚴格 Anti-IDOR）、匯率與退稅速算機、常用分帳組合模板、支出分類與每日預算圖表 | `0015` | 已完成 |
+| **PR #3.5** | `feat/m3-pr3.5-mobile-itinerary-nav`｜手機版行程導覽升級 | 頂層 `[行程時間軸]`／`[靈感池 · N]` 分段切換、吸頂手帳日期索引列（含今日自動對焦）、URL Query 狀態記憶與降級、全覽單日摺疊摘要卡與「全部收合／展開」、`Cmd+K` 跨視圖跳轉相容 | 無 | 已完成 |
 | **PR #4** | `feat/m3-pr-4-collab-votes-snapshots`｜行程留言、多選一投票、任務指派與單日快照 | 單項留言串與 `@成員` 提及、多選一方案投票與排入行程、待辦負責人與截止日＋準備進度、單日行程快照（上限 3 份 FIFO，新增項移入 Plan B） | `0016` | 待開發 |
 | **PR #5** | `feat/m3-pr-5-notifications-web-push`｜站內通知中心與原生 Web Push（VAPID） | 站內通知中心與未讀計數、VAPID Web Push 訂閱管理、個人／裝置時區夜間靜音、`after()` 背景發送與 `404`/`410` 清理、登出解除訂閱 | `0017` | 待開發 |
 | **PR #6** | `feat/m3-pr-6-flight-offline-sync`｜飛航離線寫入佇列與登機前預載 | 按 `userId` 分區之 IndexedDB 寫入佇列（限 5 項操作）、登機前一鍵預載（`OFFLINE READY`、禁抓 OSM 瓦片）、前景重放、`offline_mutations` 冪等、衝突調解抽屜、登出全清 | `0018` | 待開發 |
@@ -186,6 +188,7 @@
 - [x] **PR #1**：個人常備匣、打包範本庫與旅程歸檔鎖定（Migration `0013`）
 - [x] **PR #2**：當日行程升級與現場工具（順延、定位標記、入境卡與導航）（Migration `0014`）
 - [x] **PR #3**：公數現金袋、分批唱錢匯率與支出統計（Migration `0015`）
+- [x] **PR #3.5**：手機版行程導覽升級（吸頂日期索引列、靈感池獨立切換與全覽每日摺疊）（無 Migration）
 - [ ] **PR #4**：行程留言、多選一投票、任務指派與單日快照（Migration `0016`）
 - [ ] **PR #5**：站內通知中心與原生 Web Push（VAPID）（Migration `0017`）
 - [ ] **PR #6**：飛航離線寫入佇列與登機前預載（Migration `0018`）

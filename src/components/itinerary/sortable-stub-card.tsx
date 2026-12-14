@@ -18,6 +18,7 @@ interface SortableStubCardProps {
   isLast: boolean;
   isBusy: boolean;
   hasTimeOverlap?: boolean;
+  isHighlighted?: boolean;
   onEdit: (item: ItineraryItemWithVotes) => void;
   onDelete: (item: ItineraryItemWithVotes) => void;
   onReorder: (itemId: string, direction: "up" | "down") => void;

@@ -421,4 +421,122 @@ test.describe("M3 PR #3.5: Mobile Sticky Day Index, Dedicated Wishlist Switcher 
 
     expect(mockHandle.unmockedExternalRequests).toEqual([]);
   });
+
+  test("preserves window vertical scroll position when clicking sticky navigation tabs and day chips at 390px", async ({
+    page,
+  }) => {
+    const mockHandle = await installExternalApiMocks(page);
+
+    await signUpViaUi(page, {
+      name: "Scroll Guard Traveler",
+      email: "m3-pr35-scroll@example.com",
+      password: "TravelerNav123!",
+    });
+
+    const tripId = await createTripViaUi(page, {
+      title: "大阪滾動位置實測",
+      destination: "Osaka",
+      startDate: "2027-04-01",
+      endDate: "2027-04-06",
+    });
+
+    const daysRes = await page.request.get(`/api/trips/${tripId}/items`);
+    const daysJson = (await daysRes.json()) as {
+      data: { days: Array<{ id: string; dayNumber: number }> };
+    };
+    const dayByNum = new Map(
+      daysJson.data.days.map((d) => [d.dayNumber, d.id]),
+    );
+
+    for (let i = 1; i <= 6; i += 1) {
+      await page.request.post(`/api/trips/${tripId}/items`, {
+        data: {
+          tripDayId: dayByNum.get(1),
+          status: "scheduled",
+          category: "attraction",
+          title: `Day1 站點 ${i}`,
+        },
+      });
+      await page.request.post(`/api/trips/${tripId}/items`, {
+        data: {
+          tripDayId: dayByNum.get(2),
+          status: "scheduled",
+          category: "food",
+          title: `Day2 美食 ${i}`,
+        },
+      });
+      await page.request.post(`/api/trips/${tripId}/items`, {
+        data: {
+          status: "wishlist",
+          category: "shopping",
+          title: `靈感備案 ${i}`,
+        },
+      });
+    }
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/trips/${tripId}?day=1`);
+    await page.waitForLoadState("networkidle");
+    await expect(page.getByTestId("day-section-1")).toContainText("Day1 站點 6");
+
+    // Scroll down past the Boarding Pass Header so the sticky nav sits pinned under TripTabsNav
+    await page.evaluate(() => window.scrollTo(0, 420));
+    await page.waitForTimeout(100);
+    const scrollInfo = await page.evaluate(() => ({
+      scrollY: window.scrollY,
+      scrollHeight: document.documentElement.scrollHeight,
+      clientHeight: document.documentElement.clientHeight,
+    }));
+    expect(scrollInfo.scrollHeight).toBeGreaterThan(scrollInfo.clientHeight + 400);
+    expect(scrollInfo.scrollY).toBeGreaterThanOrEqual(350);
+
+    // Clicking D2 must NOT force scroll back to top
+    await page.getByTestId("day-index-day-2").click();
+    await page.waitForURL((url) => url.searchParams.get("day") === "2");
+    await expect(page.getByTestId("day-section-2")).toContainText("Day2 美食 1");
+    await page.waitForTimeout(250);
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThanOrEqual(
+      350,
+    );
+
+    // Clicking D1 must NOT force scroll back to top
+    await page.getByTestId("day-index-day-1").click();
+    await page.waitForURL((url) => url.searchParams.get("day") === "1");
+    await expect(page.getByTestId("day-section-1")).toContainText("Day1 站點 1");
+    await page.waitForTimeout(250);
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThanOrEqual(
+      350,
+    );
+
+    // Clicking 全覽 must NOT force scroll back to top
+    await page.getByTestId("day-index-all").click();
+    await page.waitForURL((url) => url.searchParams.get("day") === "all");
+    await expect(page.getByTestId("all-days-toolbar")).toBeVisible();
+    await page.waitForTimeout(250);
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThanOrEqual(
+      350,
+    );
+
+    // Clicking [靈感池] and back to [行程時間軸] must NOT force scroll back to top
+    await page.getByTestId("view-tab-wishlist").click();
+    await page.waitForURL((url) => url.searchParams.get("view") === "wishlist");
+    await expect(page.getByTestId("wishlist-panel")).toContainText("靈感備案 1");
+    await page.waitForTimeout(250);
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThanOrEqual(
+      350,
+    );
+
+    await page.getByTestId("view-tab-timeline").click();
+    await page.waitForURL(
+      (url) =>
+        url.pathname === `/trips/${tripId}` && !url.searchParams.has("view"),
+    );
+    await expect(page.getByTestId("all-days-toolbar")).toBeVisible();
+    await page.waitForTimeout(250);
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThanOrEqual(
+      350,
+    );
+
+    expect(mockHandle.unmockedExternalRequests).toEqual([]);
+  });
 });

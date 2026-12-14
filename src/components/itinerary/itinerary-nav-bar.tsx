@@ -31,6 +31,7 @@ export function ItineraryNavBar({
   onSelectView,
   onSelectDay,
 }: ItineraryNavBarProps) {
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const hasInitializedScrollRef = useRef(false);
 
@@ -42,11 +43,12 @@ export function ItineraryNavBar({
       return;
     }
 
+    const scroller = scrollerRef.current;
     const activeEl = tabRefs.current[activeDayKey];
     const isInitial = !hasInitializedScrollRef.current;
     hasInitializedScrollRef.current = true;
 
-    if (!activeEl || typeof activeEl.scrollIntoView !== "function") {
+    if (!scroller || !activeEl) {
       return;
     }
 
@@ -54,11 +56,26 @@ export function ItineraryNavBar({
       typeof window !== "undefined" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-    activeEl.scrollIntoView({
-      inline: "center",
-      block: "nearest",
-      behavior: isInitial || prefersReducedMotion ? "auto" : "smooth",
-    });
+    const scrollerRect = scroller.getBoundingClientRect();
+    const elRect = activeEl.getBoundingClientRect();
+    const rawTargetLeft =
+      scroller.scrollLeft +
+      (elRect.left - scrollerRect.left) -
+      (scrollerRect.width - elRect.width) / 2;
+    const maxScrollLeft = Math.max(
+      0,
+      scroller.scrollWidth - scroller.clientWidth,
+    );
+    const clampedLeft = Math.min(Math.max(0, rawTargetLeft), maxScrollLeft);
+
+    if (typeof scroller.scrollTo === "function") {
+      scroller.scrollTo({
+        left: clampedLeft,
+        behavior: isInitial || prefersReducedMotion ? "auto" : "smooth",
+      });
+    } else {
+      scroller.scrollLeft = clampedLeft;
+    }
   }, [activeDayKey, days.length, topView]);
 
   return (
@@ -122,7 +139,10 @@ export function ItineraryNavBar({
           data-testid="sticky-day-index-bar"
           className="flex w-full min-w-0 items-center"
         >
-          <div className="tabi-tabs-scroll flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-0.5">
+          <div
+            ref={scrollerRef}
+            className="tabi-tabs-scroll flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-0.5"
+          >
             <button
               type="button"
               ref={(el) => {

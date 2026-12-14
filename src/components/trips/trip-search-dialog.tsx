@@ -140,9 +140,21 @@ export function TripSearchDialog({
         onOpenEmergency();
         return;
       }
+      if (
+        item.target.tab === "itinerary" &&
+        typeof window !== "undefined" &&
+        window.location.pathname === `/trips/${tripId}`
+      ) {
+        window.dispatchEvent(
+          new CustomEvent("tabi:trip-search-jump", {
+            detail: { href: item.target.href },
+          }),
+        );
+        return;
+      }
       router.push(item.target.href);
     },
-    [onOpenChange, onOpenEmergency, router],
+    [onOpenChange, onOpenEmergency, router, tripId],
   );
 
   function handleInputKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {

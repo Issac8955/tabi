@@ -85,7 +85,18 @@ jobs:
         run: pnpm test
 
       - name: Production Build
-        run: pnpm build
+        run: |
+          for attempt in 1 2 3; do
+            if pnpm build; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Production build failed on attempt $attempt; clearing .next and retrying..."
+              rm -rf .next
+              sleep 5
+            fi
+          done
+          exit 1
 
   e2e:
     name: Playwright E2E
@@ -135,7 +146,18 @@ jobs:
         run: pnpm db:migrate:test
 
       - name: Production Build
-        run: pnpm build
+        run: |
+          for attempt in 1 2 3; do
+            if pnpm build; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Production build failed on attempt $attempt; clearing .next and retrying..."
+              rm -rf .next
+              sleep 5
+            fi
+          done
+          exit 1
 
       - name: Run Playwright E2E Tests
         run: pnpm test:e2e

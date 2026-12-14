@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -821,25 +821,32 @@ export function TripItineraryWorkspace({
     }
   }
 
-  function updateNavState(
-    nextView: ItineraryTopView,
-    nextDayNumber: number | null,
-    options: { explicitAll?: boolean } = {},
-  ) {
-    navStateRef.current = {
-      topView: nextView,
-      focusedDayNumber: nextDayNumber,
-    };
-    setTopView(nextView);
-    setFocusedDayNumber(nextDayNumber);
-    const nextUrl = buildItineraryNavUrl(pathname, {
-      view: nextView,
-      focusedDayNumber: nextDayNumber,
-      isOngoingTrip: todayDayNumber !== null,
-      explicitAll: options.explicitAll,
-    });
-    router.replace(nextUrl, { scroll: false });
-  }
+  const updateNavState = useCallback(
+    (
+      nextView: ItineraryTopView,
+      nextDayNumber: number | null,
+      options: { explicitAll?: boolean } = {},
+    ) => {
+      navStateRef.current = {
+        topView: nextView,
+        focusedDayNumber: nextDayNumber,
+      };
+      setTopView(nextView);
+      setFocusedDayNumber(nextDayNumber);
+      const nextUrl = buildItineraryNavUrl(pathname, {
+        view: nextView,
+        focusedDayNumber: nextDayNumber,
+        isOngoingTrip: todayDayNumber !== null,
+        explicitAll: options.explicitAll,
+      });
+      if (typeof window !== "undefined") {
+        window.history.replaceState(null, "", nextUrl);
+      } else {
+        router.replace(nextUrl, { scroll: false });
+      }
+    },
+    [pathname, router, todayDayNumber],
+  );
 
   function toggleDayCollapsed(dayId: string) {
     setCollapsedDayIds((prev) => {
@@ -864,22 +871,13 @@ export function TripItineraryWorkspace({
     });
   }
 
-  useEffect(() => {
-    const highlightItemParam = searchParams.get("highlightItem");
-    const viewParam = searchParams.get("view");
-    const dayParam = searchParams.get("day");
-
-    if (highlightItemParam) {
-      if (lastConsumedHighlightRef.current === highlightItemParam) {
-        return;
-      }
-
+  const applyHighlightItemJump = useCallback(
+    (highlightItemId: string) => {
       const target = resolveHighlightItemTarget({
-        itemId: highlightItemParam,
+        itemId: highlightItemId,
         items: itemsState,
         days,
       });
-      lastConsumedHighlightRef.current = highlightItemParam;
 
       if (!target) {
         return;
@@ -945,9 +943,60 @@ export function TripItineraryWorkspace({
       }
 
       setPendingScrollTarget({
-        itemId: highlightItemParam,
+        itemId: highlightItemId,
         fallbackDayNumber: target.dayNumber,
       });
+    },
+    [days, itemsState, pathname, todayDayNumber],
+  );
+
+  useEffect(() => {
+    function handleSamePageSearchJump(event: Event) {
+      const detail = (event as CustomEvent<{ href?: string }>).detail;
+      if (!detail?.href) {
+        return;
+      }
+
+      try {
+        const parsedUrl = new URL(detail.href, window.location.origin);
+        const viewParam = parsedUrl.searchParams.get("view");
+        const highlightItemParam =
+          parsedUrl.searchParams.get("highlightItem");
+
+        if (viewParam === "map") {
+          updateNavState("map", null);
+          return;
+        }
+
+        if (highlightItemParam) {
+          applyHighlightItemJump(highlightItemParam);
+        }
+      } catch {
+        // Ignore malformed jump href
+      }
+    }
+
+    window.addEventListener("tabi:trip-search-jump", handleSamePageSearchJump);
+    return () => {
+      window.removeEventListener(
+        "tabi:trip-search-jump",
+        handleSamePageSearchJump,
+      );
+    };
+  }, [applyHighlightItemJump, updateNavState]);
+
+  useEffect(() => {
+    const highlightItemParam = searchParams.get("highlightItem");
+    const viewParam = searchParams.get("view");
+    const dayParam = searchParams.get("day");
+
+    if (highlightItemParam) {
+      if (lastConsumedHighlightRef.current === highlightItemParam) {
+        return;
+      }
+
+      lastConsumedHighlightRef.current = highlightItemParam;
+      applyHighlightItemJump(highlightItemParam);
       return;
     }
 
@@ -981,15 +1030,7 @@ export function TripItineraryWorkspace({
       setTopView(parsed.view);
       setFocusedDayNumber(parsed.focusedDayNumber);
     }
-  }, [
-    days,
-    dayNumbers,
-    itemsState,
-    pathname,
-    router,
-    searchParams,
-    todayDayNumber,
-  ]);
+  }, [applyHighlightItemJump, dayNumbers, searchParams, todayDayNumber]);
 
   useEffect(() => {
     if (!pendingScrollTarget) {

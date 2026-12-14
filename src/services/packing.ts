@@ -8,6 +8,11 @@ import {
   type TripRole,
 } from "@/db/schema";
 import {
+  computeTripReadiness,
+  getTodayIsoInTripTimezone,
+  type TripReadinessSummary,
+} from "@/lib/trip-readiness";
+import {
   copyPackingTemplateSchema,
   createPackingItemSchema,
   updatePackingItemSchema,
@@ -46,6 +51,7 @@ export interface TripPackingOverview {
   items: PackingItemDetail[];
   members: PackingTripMemberOption[];
   copyableTrips: CopyableSourceTripOption[];
+  readiness: TripReadinessSummary;
 }
 
 type DbExecutor = Pick<Database, "select" | "insert" | "update" | "delete">;
@@ -189,16 +195,25 @@ export async function getTripPackingList(
     throw new AppError("NOT_FOUND", "找不到旅程");
   }
 
+  const items: PackingItemDetail[] = itemRows.map((row) => ({
+    ...row.item,
+    assigneeName: row.assigneeName ?? null,
+  }));
+  const todayIso = getTodayIsoInTripTimezone(trip.timezone);
+  const readiness = computeTripReadiness({
+    items,
+    currentUserId: userId,
+    todayIso,
+  });
+
   return {
     trip,
     role: membership.role,
     currentUserId: userId,
-    items: itemRows.map((row) => ({
-      ...row.item,
-      assigneeName: row.assigneeName ?? null,
-    })),
+    items,
     members: memberRows,
     copyableTrips: sourceTripRows,
+    readiness,
   };
 }
 
@@ -266,6 +281,7 @@ export async function createPackingItem(
         quantity: input.quantity,
         isChecked: false,
         isTodo: input.scope === "shared" ? input.isTodo : false,
+        dueDate: input.scope === "shared" ? input.dueDate : null,
         sortOrder: nextSortOrder,
       })
       .returning();
@@ -328,6 +344,7 @@ export async function updatePackingItem(
       input.quantity === undefined &&
       input.isTodo === undefined &&
       input.assigneeUserId === undefined &&
+      input.dueDate === undefined &&
       input.sortOrder === undefined;
 
     if (existing.scope === "shared") {
@@ -367,6 +384,9 @@ export async function updatePackingItem(
           : {}),
         ...(input.assigneeUserId !== undefined
           ? { assigneeUserId: nextAssigneeId }
+          : {}),
+        ...(input.dueDate !== undefined
+          ? { dueDate: existing.scope === "shared" ? input.dueDate : null }
           : {}),
         ...(input.sortOrder !== undefined
           ? { sortOrder: input.sortOrder }
@@ -598,6 +618,7 @@ export async function copyPackingTemplateFromTrip(
           quantity: item.quantity,
           isChecked: false,
           isTodo: item.scope === "shared" ? item.isTodo : false,
+          dueDate: null,
           sortOrder: baseSortOrder + idx,
         })),
       )

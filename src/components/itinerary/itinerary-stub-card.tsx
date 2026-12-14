@@ -14,6 +14,7 @@ import {
   Lock,
   Maximize2,
   MapPin,
+  MessageSquare,
   Pencil,
   ThumbsUp,
   Trash2,
@@ -52,6 +53,7 @@ interface ItineraryStubCardProps {
   isBusy: boolean;
   hasTimeOverlap?: boolean;
   isHighlighted?: boolean;
+  commentCount?: number;
   onEdit: (item: ItineraryItemWithVotes) => void;
   onDelete: (item: ItineraryItemWithVotes) => void;
   onReorder: (itemId: string, direction: "up" | "down") => void;
@@ -59,6 +61,7 @@ interface ItineraryStubCardProps {
   onDemoteToPlanB?: (item: ItineraryItemWithVotes) => void;
   onScheduleToDay: (item: ItineraryItemWithVotes, tripDayId: string) => void;
   onToggleVote: (itemId: string) => void;
+  onOpenComments?: (item: ItineraryItemWithVotes) => void;
 }
 
 export function ItineraryStubCard({
@@ -77,6 +80,7 @@ export function ItineraryStubCard({
   isBusy,
   hasTimeOverlap = false,
   isHighlighted = false,
+  commentCount = 0,
   onEdit,
   onDelete,
   onReorder,
@@ -84,6 +88,7 @@ export function ItineraryStubCard({
   onDemoteToPlanB,
   onScheduleToDay,
   onToggleVote,
+  onOpenComments,
 }: ItineraryStubCardProps) {
   const [showLocalAddress, setShowLocalAddress] = useState(false);
 
@@ -326,6 +331,22 @@ export function ItineraryStubCard({
               <Maximize2 className="h-3 w-3" aria-hidden="true" />
               <span>出示當地地址</span>
             </Button>
+
+            {onOpenComments ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid={`item-comments-btn-${item.id}`}
+                onClick={() => onOpenComments(item)}
+                className="h-7 gap-1 bg-card px-2.5 font-mono text-xs tabular-nums"
+              >
+                <MessageSquare className="h-3 w-3" aria-hidden="true" />
+                <span>
+                  留言{commentCount > 0 ? ` · ${commentCount}` : ""}
+                </span>
+              </Button>
+            ) : null}
 
             {canEdit ? (
               <>

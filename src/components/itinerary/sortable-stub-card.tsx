@@ -19,6 +19,7 @@ interface SortableStubCardProps {
   isBusy: boolean;
   hasTimeOverlap?: boolean;
   isHighlighted?: boolean;
+  commentCount?: number;
   onEdit: (item: ItineraryItemWithVotes) => void;
   onDelete: (item: ItineraryItemWithVotes) => void;
   onReorder: (itemId: string, direction: "up" | "down") => void;
@@ -26,6 +27,7 @@ interface SortableStubCardProps {
   onDemoteToPlanB?: (item: ItineraryItemWithVotes) => void;
   onScheduleToDay: (item: ItineraryItemWithVotes, tripDayId: string) => void;
   onToggleVote: (itemId: string) => void;
+  onOpenComments?: (item: ItineraryItemWithVotes) => void;
 }
 
 export function SortableStubCard(props: SortableStubCardProps) {

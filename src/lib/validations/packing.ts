@@ -1,5 +1,41 @@
 import { z } from "zod";
 import { PACKING_CATEGORIES, PACKING_SCOPES } from "@/lib/constants";
+import { isValidIsoDate } from "@/lib/date";
+
+const dueDateCreateSchema = z
+  .string()
+  .trim()
+  .optional()
+  .nullable()
+  .transform((value, ctx) => {
+    if (!value || value.length === 0) return null;
+    if (!isValidIsoDate(value)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "截止日期須為有效的 YYYY-MM-DD 格式",
+      });
+      return z.NEVER;
+    }
+    return value;
+  });
+
+const dueDateUpdateSchema = z
+  .string()
+  .trim()
+  .optional()
+  .nullable()
+  .transform((value, ctx) => {
+    if (value === undefined) return undefined;
+    if (value === null || value.length === 0) return null;
+    if (!isValidIsoDate(value)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "截止日期須為有效的 YYYY-MM-DD 格式",
+      });
+      return z.NEVER;
+    }
+    return value;
+  });
 
 export const createPackingItemSchema = z.object({
   scope: z
@@ -30,6 +66,7 @@ export const createPackingItemSchema = z.object({
     .optional()
     .nullable()
     .transform((value) => (value && value.length > 0 ? value : null)),
+  dueDate: dueDateCreateSchema,
 });
 
 export const updatePackingItemSchema = z
@@ -61,6 +98,7 @@ export const updatePackingItemSchema = z
       .transform((value) =>
         value === undefined ? undefined : value && value.length > 0 ? value : null,
       ),
+    dueDate: dueDateUpdateSchema,
     sortOrder: z.number().int().min(0).optional(),
   })
   .refine((data) => Object.values(data).some((v) => v !== undefined), {

@@ -106,6 +106,13 @@
       "when": 1797084740000,
       "tag": "0015_m3_kitty_fx_analytics",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797256614631,
+      "tag": "0016_m3_collab_polls_snapshots",
+      "breakpoints": true
     }
   ]
 }

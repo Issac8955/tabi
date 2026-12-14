@@ -2,14 +2,19 @@ import { Suspense } from "react";
 import { notFound, redirect } from "next/navigation";
 import { Calendar, MapPin, Ticket } from "lucide-react";
 import { TripItineraryWorkspace } from "@/components/itinerary/trip-itinerary-workspace";
+import { DepartureReadinessBanner } from "@/components/packing/departure-readiness-banner";
 import { TripOfflineSyncBar } from "@/components/pwa/trip-offline-sync-bar";
 import { TripRoleBadge } from "@/components/trips/trip-role-badge";
 import { Card } from "@/components/ui/card";
 import { getServerSession } from "@/lib/auth-session";
 import { resolveSafeNextPath } from "@/lib/safe-redirect";
+import { listTripMembers } from "@/services/collaboration";
 import { AppError } from "@/services/errors";
 import { getTripItinerary } from "@/services/itinerary";
+import { listTripCommentCounts } from "@/services/itinerary-comments";
+import { getTripPackingList } from "@/services/packing";
 import { listTripPins } from "@/services/pins";
+import { listTripPolls } from "@/services/trip-polls";
 
 export const dynamic = "force-dynamic";
 
@@ -31,11 +36,20 @@ export default async function TripDetailPage({
 
   let data;
   let pins;
+  let members;
+  let polls;
+  let commentCounts;
+  let packingOverview;
   try {
-    [data, pins] = await Promise.all([
-      getTripItinerary(session.user.id, tripId),
-      listTripPins(session.user.id, tripId),
-    ]);
+    [data, pins, members, polls, commentCounts, packingOverview] =
+      await Promise.all([
+        getTripItinerary(session.user.id, tripId),
+        listTripPins(session.user.id, tripId),
+        listTripMembers(session.user.id, tripId),
+        listTripPolls(session.user.id, tripId),
+        listTripCommentCounts(session.user.id, tripId),
+        getTripPackingList(session.user.id, tripId),
+      ]);
   } catch (error) {
     if (error instanceof AppError && error.code === "NOT_FOUND") {
       notFound();
@@ -118,6 +132,14 @@ export default async function TripDetailPage({
         itinerary={{ days, items }}
       />
 
+      {packingOverview.readiness.totalTodos > 0 ? (
+        <DepartureReadinessBanner
+          tripId={trip.id}
+          readiness={packingOverview.readiness}
+          compact
+        />
+      ) : null}
+
       {/* Interactive Timeline & Wishlist Workspace */}
       <Suspense fallback={null}>
         <TripItineraryWorkspace
@@ -126,6 +148,11 @@ export default async function TripDetailPage({
           items={items}
           initialPins={pins}
           canEdit={canEdit}
+          members={members}
+          currentUserId={session.user.id}
+          isTripOwner={role === "owner"}
+          initialPolls={polls}
+          initialCommentCounts={commentCounts}
           initialSearchParams={{
             view: resolvedSearchParams.view,
             day: resolvedSearchParams.day,

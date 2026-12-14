@@ -185,6 +185,30 @@ export const ITINERARY_NOTE_VISIBILITIES = ["shared", "private"] as const;
 export type ItineraryNoteVisibility =
   (typeof ITINERARY_NOTE_VISIBILITIES)[number];
 
+export const TRIP_POLL_STATUSES = ["open", "closed", "resolved"] as const;
+export type TripPollStatus = (typeof TRIP_POLL_STATUSES)[number];
+
+export interface DaySnapshotItemData {
+  originalItemId: string;
+  title: string;
+  category: ItineraryCategory;
+  bookingStatus: BookingStatus;
+  startTime: string | null;
+  endTime: string | null;
+  locationName: string | null;
+  address: string | null;
+  localName: string | null;
+  localAddress: string | null;
+  localPhone: string | null;
+  mapUrl: string | null;
+  lat: number | null;
+  lng: number | null;
+  transitMeta: TransitMeta | null;
+  sortOrder: number;
+  isTimeLocked: boolean;
+  notes: string | null;
+}
+
 // ---------------------------------------------------------------------------
 // Better Auth Tables
 // ---------------------------------------------------------------------------
@@ -987,6 +1011,7 @@ export const packingItems = pgTable(
     quantity: integer("quantity").default(1).notNull(),
     isChecked: boolean("is_checked").default(false).notNull(),
     isTodo: boolean("is_todo").default(false).notNull(),
+    dueDate: date("due_date", { mode: "string" }),
     sortOrder: integer("sort_order").default(0).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
@@ -1003,6 +1028,7 @@ export const packingItems = pgTable(
       table.ownerUserId,
     ),
     index("packing_items_trip_todo_idx").on(table.tripId, table.isTodo),
+    index("packing_items_assignee_idx").on(table.assigneeUserId),
     check(
       "packing_items_scope_check",
       sql`${table.scope} IN ('personal', 'shared')`,
@@ -1344,6 +1370,187 @@ export const expenseSplitPresets = pgTable(
     check(
       "expense_split_presets_name_length_check",
       sql`char_length(${table.name}) BETWEEN 1 AND 80`,
+    ),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// M3 PR #4: Comments, Wishlist Polls, and Single-Day Snapshots
+// ---------------------------------------------------------------------------
+
+export const itineraryComments = pgTable(
+  "itinerary_comments",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    tripId: text("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    itineraryItemId: text("itinerary_item_id")
+      .notNull()
+      .references(() => itineraryItems.id, { onDelete: "cascade" }),
+    authorId: text("author_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    content: text("content").notNull(),
+    mentionedUserIds: jsonb("mentioned_user_ids")
+      .$type<string[]>()
+      .default(sql`'[]'::jsonb`)
+      .notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("itinerary_comments_trip_idx").on(table.tripId),
+    index("itinerary_comments_item_created_idx").on(
+      table.itineraryItemId,
+      table.createdAt,
+    ),
+    index("itinerary_comments_author_idx").on(table.authorId),
+    check(
+      "itinerary_comments_content_length_check",
+      sql`char_length(${table.content}) BETWEEN 1 AND 1000`,
+    ),
+  ],
+);
+
+export const tripPolls = pgTable(
+  "trip_polls",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    tripId: text("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    question: text("question").notNull(),
+    allowMultiple: boolean("allow_multiple").default(false).notNull(),
+    status: text("status")
+      .$type<TripPollStatus>()
+      .default("open")
+      .notNull(),
+    closesAt: timestamp("closes_at", { withTimezone: true }),
+    promotedOptionId: text("promoted_option_id"),
+    promotedItemId: text("promoted_item_id").references(
+      () => itineraryItems.id,
+      { onDelete: "set null" },
+    ),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("trip_polls_trip_created_idx").on(table.tripId, table.createdAt),
+    check(
+      "trip_polls_status_check",
+      sql`${table.status} IN ('open', 'closed', 'resolved')`,
+    ),
+    check(
+      "trip_polls_question_length_check",
+      sql`char_length(${table.question}) BETWEEN 1 AND 200`,
+    ),
+  ],
+);
+
+export const tripPollOptions = pgTable(
+  "trip_poll_options",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    pollId: text("poll_id")
+      .notNull()
+      .references(() => tripPolls.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    note: text("note"),
+    wishlistItemId: text("wishlist_item_id").references(
+      () => itineraryItems.id,
+      { onDelete: "set null" },
+    ),
+    sortOrder: integer("sort_order").default(0).notNull(),
+  },
+  (table) => [
+    index("trip_poll_options_poll_idx").on(table.pollId, table.sortOrder),
+    check(
+      "trip_poll_options_title_length_check",
+      sql`char_length(${table.title}) BETWEEN 1 AND 120`,
+    ),
+  ],
+);
+
+export const tripPollVotes = pgTable(
+  "trip_poll_votes",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    pollId: text("poll_id")
+      .notNull()
+      .references(() => tripPolls.id, { onDelete: "cascade" }),
+    optionId: text("option_id")
+      .notNull()
+      .references(() => tripPollOptions.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index("trip_poll_votes_poll_idx").on(table.pollId),
+    index("trip_poll_votes_option_idx").on(table.optionId),
+    uniqueIndex("trip_poll_votes_unique").on(
+      table.pollId,
+      table.optionId,
+      table.userId,
+    ),
+  ],
+);
+
+export const tripDaySnapshots = pgTable(
+  "trip_day_snapshots",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    tripId: text("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    dayKey: text("day_key").notNull(),
+    label: text("label"),
+    snapshotData: jsonb("snapshot_data")
+      .$type<DaySnapshotItemData[]>()
+      .notNull(),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index("trip_day_snapshots_trip_day_created_idx").on(
+      table.tripId,
+      table.dayKey,
+      table.createdAt,
+    ),
+    check(
+      "trip_day_snapshots_label_length_check",
+      sql`(${table.label} IS NULL OR char_length(${table.label}) <= 120)`,
     ),
   ],
 );

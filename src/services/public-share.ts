@@ -954,6 +954,7 @@ export async function clonePublicSharedTrip(
             quantity: item.quantity,
             isChecked: false,
             isTodo: item.isTodo,
+            dueDate: null,
             sortOrder: idx,
           })),
         );

@@ -66,6 +66,7 @@ export function TripTabsNav({
   const pathname = usePathname();
   const isOnline = useOnlineStatus();
   const navRef = useRef<HTMLElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Record<TripTabKey, HTMLAnchorElement | null>>({
     itinerary: null,
@@ -196,16 +197,40 @@ export function TripTabsNav({
 
     syncIndicator(isRouteSwitch);
 
+    const scrollContainer = scrollContainerRef.current;
     const activeEl = tabRefs.current[activeKey];
-    if (activeEl && typeof activeEl.scrollIntoView === "function") {
+    if (scrollContainer && activeEl) {
       const prefersReducedMotion =
         typeof window !== "undefined" &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      activeEl.scrollIntoView({
-        inline: "nearest",
-        block: "nearest",
-        behavior: isRouteSwitch && !prefersReducedMotion ? "smooth" : "auto",
-      });
+      const containerRect = scrollContainer.getBoundingClientRect();
+      const elRect = activeEl.getBoundingClientRect();
+      const deltaLeft = elRect.left - containerRect.left;
+      const deltaRight = elRect.right - containerRect.right;
+      let nextLeft = scrollContainer.scrollLeft;
+
+      if (deltaLeft < 0) {
+        nextLeft += deltaLeft;
+      } else if (deltaRight > 0) {
+        nextLeft += deltaRight;
+      }
+
+      if (nextLeft !== scrollContainer.scrollLeft) {
+        const maxLeft = Math.max(
+          0,
+          scrollContainer.scrollWidth - scrollContainer.clientWidth,
+        );
+        const clampedLeft = Math.min(Math.max(0, nextLeft), maxLeft);
+        if (typeof scrollContainer.scrollTo === "function") {
+          scrollContainer.scrollTo({
+            left: clampedLeft,
+            behavior:
+              isRouteSwitch && !prefersReducedMotion ? "smooth" : "auto",
+          });
+        } else {
+          scrollContainer.scrollLeft = clampedLeft;
+        }
+      }
     }
 
     const trackEl = trackRef.current;
@@ -369,7 +394,10 @@ export function TripTabsNav({
           </div>
 
           {/* Scrollable Tab Track with Relative Indicator Parent */}
-          <div className="tabi-tabs-scroll overflow-x-auto">
+          <div
+            ref={scrollContainerRef}
+            className="tabi-tabs-scroll overflow-x-auto"
+          >
             <div
               ref={trackRef}
               className="relative inline-flex min-w-full items-center gap-1 sm:gap-2"

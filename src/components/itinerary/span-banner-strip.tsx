@@ -87,8 +87,9 @@ export function SpanBannerStrip<T extends SpanBannerDisplayItem>({
           return (
             <div
               key={`${item.id}-${entry.position}`}
+              id={entry.position === "start" ? `item-${item.id}` : undefined}
               data-testid="span-banner-item"
-              className="flex flex-col gap-2 rounded-md border border-border bg-card px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+              className="scroll-mt-48 flex flex-col gap-2 rounded-md border border-border bg-card px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between"
             >
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-1.5">

@@ -65,6 +65,7 @@ export function TripTabsNav({
 }: TripTabsNavProps) {
   const pathname = usePathname();
   const isOnline = useOnlineStatus();
+  const navRef = useRef<HTMLElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Record<TripTabKey, HTMLAnchorElement | null>>({
     itinerary: null,
@@ -231,6 +232,38 @@ export function TripTabsNav({
     };
   }, [activeKey, isPrintRoute, syncIndicator]);
 
+  useLayoutEffect(() => {
+    if (isPrintRoute || typeof document === "undefined") {
+      return;
+    }
+
+    const navEl = navRef.current;
+    if (!navEl) {
+      return;
+    }
+
+    const updateNavHeight = () => {
+      const height = Math.ceil(navEl.getBoundingClientRect().height);
+      document.documentElement.style.setProperty(
+        "--tabi-trip-nav-height",
+        `${height}px`,
+      );
+    };
+
+    updateNavHeight();
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(updateNavHeight);
+      observer.observe(navEl);
+    }
+
+    return () => {
+      observer?.disconnect();
+      document.documentElement.style.removeProperty("--tabi-trip-nav-height");
+    };
+  }, [isPrintRoute]);
+
   if (isPrintRoute) {
     return null;
   }
@@ -238,6 +271,7 @@ export function TripTabsNav({
   return (
     <>
       <nav
+        ref={navRef}
         aria-label="旅程分頁導覽"
         className="sticky top-0 z-30 border-b border-border bg-card print:hidden"
       >

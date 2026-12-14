@@ -223,8 +223,9 @@ export function PlanBDrawer<T extends PlanBDisplayItem>({
                 return (
                   <article
                     key={item.id ?? `${dayNumber}-planb-${idx}`}
+                    id={item.id ? `item-${item.id}` : undefined}
                     data-testid="plan-b-card"
-                    className="flex flex-col gap-2.5 rounded-md border border-border bg-surface p-3"
+                    className="scroll-mt-48 flex flex-col gap-2.5 rounded-md border border-border bg-surface p-3"
                   >
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">

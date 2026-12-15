@@ -237,6 +237,10 @@ test.describe("M2 Release Regression (PR #9): cross-trip packing, 409 shopping g
     await page.locator("#ticket-qr-payload").fill("NH055-CTS-14A");
     await page.getByRole("button", { name: "加入票證庫" }).click();
     await expect(page.getByText("NH055 登機證")).toBeVisible();
+    await expect(page.getByTestId("trip-offline-sync-bar")).toHaveAttribute(
+      "data-tickets-count",
+      "1",
+    );
     await expect(page.getByText(/離線快照已保存/)).toBeVisible();
 
     // 4. Add personal & shared Packing items
@@ -249,6 +253,10 @@ test.describe("M2 Release Regression (PR #9): cross-trip packing, 409 shopping g
     await page.locator("#packing-title").fill("團隊隨身急救包");
     await page.getByRole("button", { name: "加入團隊項目" }).click();
     await expect(page.getByText("團隊隨身急救包")).toBeVisible();
+    await expect(page.getByTestId("trip-offline-sync-bar")).toHaveAttribute(
+      "data-packing-count",
+      "2",
+    );
     await expect(page.getByText(/離線快照已保存/)).toBeVisible();
 
     // 5. Add Expense so expensesSummary offline snapshot is saved
@@ -261,12 +269,24 @@ test.describe("M2 Release Regression (PR #9): cross-trip packing, 409 shopping g
       .getByRole("button", { name: "新增支出" })
       .click();
     await expect(page.getByText("新千歲機場巴士")).toBeVisible();
+    await expect(page.getByTestId("trip-offline-sync-bar")).toHaveAttribute(
+      "data-expenses-count",
+      "1",
+    );
     await expect(page.getByText(/離線快照已保存/)).toBeVisible();
 
     // 6. Visit itinerary & today view to ensure all snapshots & SW v2.0.0 are active
     await page.goto(`/trips/${tripId}/today`);
+    await expect(page.getByTestId("trip-offline-sync-bar")).toHaveAttribute(
+      "data-sync-state",
+      "saved",
+    );
     await expect(page.getByText(/離線快照已保存/)).toBeVisible();
     await page.goto(`/trips/${tripId}`);
+    await expect(page.getByTestId("trip-offline-sync-bar")).toHaveAttribute(
+      "data-sync-state",
+      "saved",
+    );
     await expect(page.getByText(/離線快照已保存/)).toBeVisible();
 
     await page.evaluate(async () => {

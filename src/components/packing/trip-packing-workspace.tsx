@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   BookmarkPlus,
+  CalendarClock,
   CheckSquare,
   Copy,
   FileDown,
@@ -22,7 +23,9 @@ import {
   createPackingItemAction,
   deletePackingItemAction,
   togglePackingItemAction,
+  updatePackingItemAction,
 } from "@/actions/packing";
+import { DepartureReadinessBanner } from "@/components/packing/departure-readiness-banner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -49,6 +52,11 @@ import {
   PACKING_CATEGORY_META,
   type PackingCategoryValue,
 } from "@/lib/constants";
+import {
+  computeTripReadiness,
+  getDueDateUrgency,
+  getTodayIsoInTripTimezone,
+} from "@/lib/trip-readiness";
 import { cn } from "@/lib/utils";
 import type { PackingItemDetail, TripPackingOverview } from "@/services/packing";
 import type { PackingTemplateWithItems } from "@/services/packing-templates";
@@ -74,6 +82,14 @@ export function TripPackingWorkspace({
   const [sharedKindFilter, setSharedKindFilter] = useState<
     "all" | "gear" | "todo"
   >("all");
+  const [assignedToMeOnly, setAssignedToMeOnly] = useState(false);
+  const [itemsState, setItemsState] = useState<PackingItemDetail[]>(
+    overview.items,
+  );
+
+  useEffect(() => {
+    setItemsState(overview.items);
+  }, [overview.items]);
 
   // Add item form state
   const [title, setTitle] = useState("");
@@ -81,6 +97,7 @@ export function TripPackingWorkspace({
   const [quantity, setQuantity] = useState("1");
   const [isTodo, setIsTodo] = useState(false);
   const [assigneeUserId, setAssigneeUserId] = useState(NO_ASSIGNEE);
+  const [dueDate, setDueDate] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
 
@@ -113,13 +130,28 @@ export function TripPackingWorkspace({
   const canAddInCurrentScope =
     !isArchived && (activeScope === "personal" || canManageShared);
 
+  const todayIso = useMemo(
+    () => getTodayIsoInTripTimezone(overview.trip.timezone),
+    [overview.trip.timezone],
+  );
+
+  const readiness = useMemo(
+    () =>
+      computeTripReadiness({
+        items: itemsState,
+        currentUserId: overview.currentUserId,
+        todayIso,
+      }),
+    [itemsState, overview.currentUserId, todayIso],
+  );
+
   const personalItems = useMemo(
-    () => overview.items.filter((item) => item.scope === "personal"),
-    [overview.items],
+    () => itemsState.filter((item) => item.scope === "personal"),
+    [itemsState],
   );
   const sharedItems = useMemo(
-    () => overview.items.filter((item) => item.scope === "shared"),
-    [overview.items],
+    () => itemsState.filter((item) => item.scope === "shared"),
+    [itemsState],
   );
 
   const scopeItems = activeScope === "personal" ? personalItems : sharedItems;
@@ -132,10 +164,23 @@ export function TripPackingWorkspace({
       if (activeScope === "shared") {
         if (sharedKindFilter === "todo" && !item.isTodo) return false;
         if (sharedKindFilter === "gear" && item.isTodo) return false;
+        if (
+          assignedToMeOnly &&
+          item.assigneeUserId !== overview.currentUserId
+        ) {
+          return false;
+        }
       }
       return true;
     });
-  }, [scopeItems, categoryFilter, activeScope, sharedKindFilter]);
+  }, [
+    scopeItems,
+    categoryFilter,
+    activeScope,
+    sharedKindFilter,
+    assignedToMeOnly,
+    overview.currentUserId,
+  ]);
 
   const checkedCount = useMemo(
     () => scopeItems.filter((item) => item.isChecked).length,
@@ -168,6 +213,10 @@ export function TripPackingWorkspace({
           activeScope === "shared" && assigneeUserId !== NO_ASSIGNEE
             ? assigneeUserId
             : null,
+        dueDate:
+          activeScope === "shared" && dueDate.trim().length > 0
+            ? dueDate.trim()
+            : null,
       });
 
       if (!result.ok) {
@@ -175,10 +224,12 @@ export function TripPackingWorkspace({
         return;
       }
 
+      setItemsState((prev) => [...prev, result.data.item]);
       setTitle("");
       setQuantity("1");
       setIsTodo(false);
       setAssigneeUserId(NO_ASSIGNEE);
+      setDueDate("");
       toast.success(
         activeScope === "personal"
           ? "已加入個人裝備清單"
@@ -227,6 +278,9 @@ export function TripPackingWorkspace({
         toast.error(result.message);
         return;
       }
+      setItemsState((prev) =>
+        prev.map((row) => (row.id === item.id ? result.data.item : row)),
+      );
       router.refresh();
     } catch {
       toast.error("更新勾選狀態失敗，請稍後再試。");
@@ -248,10 +302,41 @@ export function TripPackingWorkspace({
         toast.error(result.message);
         return;
       }
+      setItemsState((prev) => prev.filter((row) => row.id !== item.id));
       toast.success(`已移除「${item.title}」`);
       router.refresh();
     } catch {
       toast.error("刪除打包項目失敗，請稍後再試。");
+    } finally {
+      setBusyItemId(null);
+    }
+  }
+
+  async function handleUpdateAssignment(
+    item: PackingItemDetail,
+    nextAssigneeUserId: string | null,
+    nextDueDate: string | null,
+  ) {
+    if (!canManageShared || !isOnline || item.scope !== "shared") {
+      return;
+    }
+
+    setBusyItemId(item.id);
+    try {
+      const result = await updatePackingItemAction(overview.trip.id, item.id, {
+        assigneeUserId: nextAssigneeUserId,
+        dueDate: nextDueDate,
+      });
+      if (!result.ok) {
+        toast.error(result.message);
+        return;
+      }
+      setItemsState((prev) =>
+        prev.map((row) => (row.id === item.id ? result.data.item : row)),
+      );
+      router.refresh();
+    } catch {
+      toast.error("更新任務指派失敗，請稍後再試。");
     } finally {
       setBusyItemId(null);
     }
@@ -379,6 +464,23 @@ export function TripPackingWorkspace({
   return (
     <>
       <div className="space-y-5">
+        <DepartureReadinessBanner
+          tripId={overview.trip.id}
+          readiness={readiness}
+          assignedToMeFilterActive={
+            activeScope === "shared" && assignedToMeOnly
+          }
+          onToggleAssignedToMe={() => {
+            if (activeScope !== "shared") {
+              setActiveScope("shared");
+              setSharedKindFilter("todo");
+              setAssignedToMeOnly(true);
+            } else {
+              setAssignedToMeOnly((prev) => !prev);
+            }
+          }}
+        />
+
         {/* Top Scope Switcher & Copy Template Action */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1 rounded-md border border-border bg-card p-1">
@@ -631,8 +733,9 @@ export function TripPackingWorkspace({
                         onValueChange={setAssigneeUserId}
                       >
                         <SelectTrigger
+                          data-testid="packing-assignee-select"
                           aria-label="指派負責人"
-                          className="h-8 w-40 text-xs"
+                          className="min-h-[44px] w-40 text-xs"
                         >
                           <SelectValue placeholder="未指派負責人" />
                         </SelectTrigger>
@@ -645,6 +748,24 @@ export function TripPackingWorkspace({
                           ))}
                         </SelectContent>
                       </Select>
+
+                      <div className="flex items-center gap-1.5">
+                        <Label
+                          htmlFor="packing-due-date-input"
+                          className="font-mono text-[11px] text-muted-foreground"
+                        >
+                          截止
+                        </Label>
+                        <Input
+                          id="packing-due-date-input"
+                          data-testid="packing-due-date-input"
+                          type="date"
+                          disabled={isSubmitting || !isOnline}
+                          value={dueDate}
+                          onChange={(e) => setDueDate(e.target.value)}
+                          className="min-h-[44px] w-auto bg-surface font-mono text-xs"
+                        />
+                      </div>
                     </div>
                   ) : (
                     <p className="text-[11px] text-muted-foreground">
@@ -770,9 +891,89 @@ export function TripPackingWorkspace({
                         ) : null}
 
                         {item.assigneeName ? (
-                          <span className="rounded-sm border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                            負責：{item.assigneeName}
+                          <span className="inline-flex items-center gap-1 rounded-sm border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] text-foreground">
+                            <span
+                              aria-hidden="true"
+                              className="inline-flex h-4 w-4 items-center justify-center rounded-sm bg-secondary text-[9px] font-bold"
+                            >
+                              {item.assigneeName.trim().slice(0, 1).toUpperCase()}
+                            </span>
+                            <span>負責：{item.assigneeName}</span>
                           </span>
+                        ) : null}
+
+                        {item.dueDate ? (() => {
+                          const urgency = getDueDateUrgency(
+                            item.dueDate,
+                            item.isChecked,
+                            todayIso,
+                          );
+                          return (
+                            <span
+                              style={
+                                urgency === "overdue"
+                                  ? {
+                                      color: "var(--stamp-attraction)",
+                                      borderColor:
+                                        "color-mix(in srgb, var(--stamp-attraction) 45%, transparent)",
+                                      backgroundColor:
+                                        "color-mix(in srgb, var(--stamp-attraction) 12%, transparent)",
+                                    }
+                                  : urgency === "due_soon"
+                                    ? {
+                                        color: "var(--stamp-food)",
+                                        borderColor:
+                                          "color-mix(in srgb, var(--stamp-food) 45%, transparent)",
+                                        backgroundColor:
+                                          "color-mix(in srgb, var(--stamp-food) 12%, transparent)",
+                                      }
+                                    : undefined
+                              }
+                              className="inline-flex items-center gap-1 rounded-sm border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums"
+                            >
+                              <CalendarClock className="h-3 w-3" aria-hidden="true" />
+                              <span>
+                                截止 {item.dueDate}
+                                {urgency === "overdue"
+                                  ? "（已逾期）"
+                                  : urgency === "due_soon"
+                                    ? "（即將到期）"
+                                    : ""}
+                              </span>
+                            </span>
+                          );
+                        })() : null}
+
+                        {canManageShared && item.scope === "shared" ? (
+                          <Select
+                            disabled={isBusy}
+                            value={item.assigneeUserId ?? NO_ASSIGNEE}
+                            onValueChange={(value) =>
+                              void handleUpdateAssignment(
+                                item,
+                                value === NO_ASSIGNEE ? null : value,
+                                item.dueDate,
+                              )
+                            }
+                          >
+                            <SelectTrigger
+                              aria-label={`指派 ${item.title} 負責人`}
+                              className="h-7 w-auto gap-1 bg-card px-2 font-mono text-[10px]"
+                            >
+                              <SelectValue placeholder="變更負責人" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value={NO_ASSIGNEE}>未指派</SelectItem>
+                              {overview.members.map((member) => (
+                                <SelectItem
+                                  key={member.userId}
+                                  value={member.userId}
+                                >
+                                  {member.name}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
                         ) : null}
                       </div>
                     </div>

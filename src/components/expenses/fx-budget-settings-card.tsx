@@ -24,6 +24,11 @@ import {
   parseNonNegativeMajorAmountToMinor,
 } from "@/lib/money";
 
+export interface TripFinanceSettingsPatch {
+  budgetLimitMinor?: number | null;
+  lockedFxRates?: Record<string, number>;
+}
+
 interface FxBudgetSettingsCardProps {
   tripId: string;
   baseCurrency: string;
@@ -35,7 +40,7 @@ interface FxBudgetSettingsCardProps {
     unavailable: boolean;
   };
   canEdit: boolean;
-  onUpdated?: () => void;
+  onUpdated?: (patch: TripFinanceSettingsPatch) => void;
 }
 
 export function FxBudgetSettingsCard({
@@ -112,8 +117,11 @@ export function FxBudgetSettingsCard({
           ? "已清除旅程預算上限"
           : `已更新預算上限 (${baseCurrency})`,
       );
-      onUpdated?.();
-      router.refresh();
+      if (onUpdated) {
+        onUpdated({ budgetLimitMinor: res.data.trip.budgetLimitMinor });
+      } else {
+        router.refresh();
+      }
     } catch {
       toast.error("更新預算上限時發生異常，請稍後再試。");
     } finally {
@@ -131,8 +139,11 @@ export function FxBudgetSettingsCard({
         toast.error(res.message);
         return false;
       }
-      onUpdated?.();
-      router.refresh();
+      if (onUpdated) {
+        onUpdated({ lockedFxRates: res.data.trip.lockedFxRates ?? {} });
+      } else {
+        router.refresh();
+      }
       return true;
     } catch {
       toast.error("更新旅程鎖定匯率時發生異常，請稍後再試。");

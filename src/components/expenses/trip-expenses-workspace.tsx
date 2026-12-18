@@ -104,7 +104,21 @@ export function TripExpensesWorkspace({
   const [busyExpenseId, setBusyExpenseId] = useState<string | null>(null);
   const [busySettlementId, setBusySettlementId] = useState<string | null>(null);
 
+  const [budgetLimitMinor, setBudgetLimitMinor] = useState<number | null>(
+    overview.trip.budgetLimitMinor,
+  );
+  const [lockedFxRates, setLockedFxRates] = useState<Record<string, number>>(
+    overview.lockedFxRates,
+  );
   const [liveFx, setLiveFx] = useState(overview.liveFx);
+
+  useEffect(() => {
+    setBudgetLimitMinor(overview.trip.budgetLimitMinor);
+  }, [overview.trip.budgetLimitMinor]);
+
+  useEffect(() => {
+    setLockedFxRates(overview.lockedFxRates);
+  }, [overview.lockedFxRates]);
 
   useEffect(() => {
     if (!overview.liveFx.unavailable && overview.liveFx.ratesToBase !== null) {
@@ -156,7 +170,7 @@ export function TripExpensesWorkspace({
         currency: exp.currency,
         baseCurrency: overview.trip.baseCurrency,
         expenseOverrideRate: exp.exchangeRateOverride,
-        tripLockedRates: overview.lockedFxRates,
+        tripLockedRates: lockedFxRates,
         liveRatesToBase: liveFx.ratesToBase,
       });
 
@@ -190,7 +204,7 @@ export function TripExpensesWorkspace({
         baseAmountMinor,
       };
     });
-  }, [overview.expenses, overview.trip.baseCurrency, overview.lockedFxRates, liveFx.ratesToBase]);
+  }, [overview.expenses, overview.trip.baseCurrency, lockedFxRates, liveFx.ratesToBase]);
 
   const personalWeightedRates = useMemo(() => {
     const map: Record<string, number> = {};
@@ -240,7 +254,7 @@ export function TripExpensesWorkspace({
       expenses: hydratedExpenses.filter((e) => !e.isPersonal),
       kittyContributions,
       settlements: overview.settlements,
-      lockedFxRates: overview.lockedFxRates,
+      lockedFxRates,
       liveRatesToBase: liveFx.ratesToBase,
       extraUserNames,
     });
@@ -250,7 +264,7 @@ export function TripExpensesWorkspace({
     overview.trip.baseCurrency,
     overview.cashKitties,
     overview.settlements,
-    overview.lockedFxRates,
+    lockedFxRates,
     liveFx.ratesToBase,
   ]);
 
@@ -259,23 +273,23 @@ export function TripExpensesWorkspace({
       computeTripFinanceAnalytics({
         currentUserId,
         baseCurrency: overview.trip.baseCurrency,
-        budgetLimitMinor: overview.trip.budgetLimitMinor,
+        budgetLimitMinor,
         tripStartDate: overview.trip.startDate,
         tripEndDate: overview.trip.endDate,
         tripTimezone: overview.trip.timezone,
         expenses: hydratedExpenses,
-        lockedFxRates: overview.lockedFxRates,
+        lockedFxRates,
         liveRatesToBase: liveFx.ratesToBase,
       }),
     [
       currentUserId,
       overview.trip.baseCurrency,
-      overview.trip.budgetLimitMinor,
+      budgetLimitMinor,
       overview.trip.startDate,
       overview.trip.endDate,
       overview.trip.timezone,
       hydratedExpenses,
-      overview.lockedFxRates,
+      lockedFxRates,
       liveFx.ratesToBase,
     ],
   );
@@ -747,11 +761,18 @@ export function TripExpensesWorkspace({
             <FxBudgetSettingsCard
               tripId={overview.trip.id}
               baseCurrency={overview.trip.baseCurrency}
-              initialBudgetLimitMinor={overview.trip.budgetLimitMinor}
-              lockedFxRates={overview.lockedFxRates}
+              initialBudgetLimitMinor={budgetLimitMinor}
+              lockedFxRates={lockedFxRates}
               liveFx={liveFx}
               canEdit={canEdit}
-              onUpdated={() => router.refresh()}
+              onUpdated={(patch) => {
+                if (patch.budgetLimitMinor !== undefined) {
+                  setBudgetLimitMinor(patch.budgetLimitMinor);
+                }
+                if (patch.lockedFxRates !== undefined) {
+                  setLockedFxRates(patch.lockedFxRates);
+                }
+              }}
             />
           </aside>
         </div>
@@ -799,7 +820,7 @@ export function TripExpensesWorkspace({
         currentUserId={currentUserId}
         members={overview.members}
         itineraryItems={overview.itineraryItems}
-        lockedFxRates={overview.lockedFxRates}
+        lockedFxRates={lockedFxRates}
         liveRatesToBase={liveFx.ratesToBase}
         cashKitties={overview.cashKitties}
         splitPresets={overview.splitPresets}
@@ -815,7 +836,7 @@ export function TripExpensesWorkspace({
         onOpenChange={setCalculatorOpen}
         tripId={overview.trip.id}
         baseCurrency={overview.trip.baseCurrency}
-        lockedFxRates={overview.lockedFxRates}
+        lockedFxRates={lockedFxRates}
         liveRatesToBase={liveFx.ratesToBase}
         personalWeightedRates={personalWeightedRates}
         canEdit={canEdit}

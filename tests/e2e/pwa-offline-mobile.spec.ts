@@ -44,10 +44,18 @@ test.describe("PWA offline cache, sign-out purge & 390px mobile responsiveness",
     await page.locator("#ticket-qr-payload").fill("M1TEST/USER CX504OK");
     await page.getByRole("button", { name: "加入票證庫" }).click();
     await expect(page.getByText("CX504 登機證")).toBeVisible();
+    await expect(page.getByTestId("trip-offline-sync-bar")).toHaveAttribute(
+      "data-tickets-count",
+      "1",
+    );
     await expect(page.getByText(/離線快照已保存/)).toBeVisible();
 
     // Visit Today View to ensure itinerary snapshot & active SW control
     await page.goto(`/trips/${tripId}/today`);
+    await expect(page.getByTestId("trip-offline-sync-bar")).toHaveAttribute(
+      "data-sync-state",
+      "saved",
+    );
     await expect(page.getByText(/離線快照已保存/)).toBeVisible();
     await page.evaluate(async () => {
       if ("serviceWorker" in navigator) {
@@ -74,6 +82,10 @@ test.describe("PWA offline cache, sign-out purge & 390px mobile responsiveness",
 
     // Also visit Tickets again before going offline so mutations button disabling can be checked
     await page.goto(`/trips/${tripId}/tickets`);
+    await expect(page.getByTestId("trip-offline-sync-bar")).toHaveAttribute(
+      "data-sync-state",
+      "saved",
+    );
     await expect(page.getByText(/離線快照已保存/)).toBeVisible();
 
     // Simulate network loss

@@ -413,6 +413,7 @@ describe("offline snapshot cache and user isolation", () => {
       quantity: 1,
       isChecked: true,
       isTodo: false,
+      dueDate: null,
       sortOrder: 0,
       createdAt: new Date("2026-03-01T00:00:00Z"),
       updatedAt: new Date("2026-03-01T00:00:00Z"),

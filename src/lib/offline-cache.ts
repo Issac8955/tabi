@@ -314,6 +314,10 @@ export function sanitizePackingItem(raw: PackingItemDetail): PackingItemDetail {
     quantity: qty,
     isChecked: Boolean(raw.isChecked),
     isTodo: scope === "shared" ? Boolean(raw.isTodo) : false,
+    dueDate:
+      typeof raw.dueDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.dueDate)
+        ? raw.dueDate
+        : null,
     sortOrder: Number.isFinite(raw.sortOrder) ? Number(raw.sortOrder) : 0,
     createdAt: toValidDate(raw.createdAt),
     updatedAt: toValidDate(raw.updatedAt),

@@ -49,11 +49,19 @@ export function TripOfflineSyncBar({
   const isOnline = useOnlineStatus();
   const [syncedAt, setSyncedAt] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [isAutoSyncing, setIsAutoSyncing] = useState(true);
+  const [syncedCounts, setSyncedCounts] = useState<{
+    itinerary?: number;
+    tickets?: number;
+    packing?: number;
+    expenses?: number;
+  }>({});
 
   useEffect(() => {
     let cancelled = false;
 
     async function syncInitialSnapshot() {
+      setIsAutoSyncing(true);
       try {
         if (itinerary) {
           const saved = await saveTripItinerarySnapshot({
@@ -65,6 +73,10 @@ export function TripOfflineSyncBar({
           });
           if (!cancelled) {
             setSyncedAt(saved.syncedAt);
+            setSyncedCounts((prev) => ({
+              ...prev,
+              itinerary: itinerary.items.length,
+            }));
           }
           return;
         }
@@ -78,6 +90,10 @@ export function TripOfflineSyncBar({
           });
           if (!cancelled) {
             setSyncedAt(saved.syncedAt);
+            setSyncedCounts((prev) => ({
+              ...prev,
+              tickets: tickets.length,
+            }));
           }
           return;
         }
@@ -91,6 +107,10 @@ export function TripOfflineSyncBar({
           });
           if (!cancelled) {
             setSyncedAt(saved.syncedAt);
+            setSyncedCounts((prev) => ({
+              ...prev,
+              packing: packingItems.length,
+            }));
           }
           return;
         }
@@ -104,6 +124,12 @@ export function TripOfflineSyncBar({
           });
           if (!cancelled) {
             setSyncedAt(saved.syncedAt);
+            setSyncedCounts((prev) => ({
+              ...prev,
+              expenses:
+                expensesSummary.groupExpenseCount +
+                expensesSummary.personalExpenseCount,
+            }));
           }
           return;
         }
@@ -114,6 +140,10 @@ export function TripOfflineSyncBar({
         }
       } catch {
         // Ignore browser storage quota/private-mode errors
+      } finally {
+        if (!cancelled) {
+          setIsAutoSyncing(false);
+        }
       }
     }
 
@@ -163,15 +193,20 @@ export function TripOfflineSyncBar({
           data?: TripItineraryData;
         };
         if (payload.ok && payload.data) {
+          const data = payload.data;
           const saved = await saveTripItinerarySnapshot({
             userId,
-            trip: payload.data.trip,
-            role: payload.data.role,
-            days: payload.data.days,
-            items: payload.data.items,
+            trip: data.trip,
+            role: data.role,
+            days: data.days,
+            items: data.items,
             syncedAt: nowIso,
           });
           setSyncedAt(saved.syncedAt);
+          setSyncedCounts((prev) => ({
+            ...prev,
+            itinerary: data.items.length,
+          }));
           updated = true;
         }
       }
@@ -182,14 +217,19 @@ export function TripOfflineSyncBar({
           data?: TripTicketsOverview;
         };
         if (payload.ok && payload.data) {
+          const data = payload.data;
           const saved = await saveTripTicketsSnapshot({
             userId,
-            trip: payload.data.trip,
-            role: payload.data.role,
-            tickets: payload.data.tickets,
+            trip: data.trip,
+            role: data.role,
+            tickets: data.tickets,
             syncedAt: nowIso,
           });
           setSyncedAt(saved.syncedAt);
+          setSyncedCounts((prev) => ({
+            ...prev,
+            tickets: data.tickets.length,
+          }));
           updated = true;
         }
       }
@@ -200,14 +240,19 @@ export function TripOfflineSyncBar({
           data?: TripPackingOverview;
         };
         if (payload.ok && payload.data) {
+          const data = payload.data;
           const saved = await saveTripPackingSnapshot({
             userId,
-            trip: payload.data.trip,
-            role: payload.data.role,
-            packingItems: payload.data.items,
+            trip: data.trip,
+            role: data.role,
+            packingItems: data.items,
             syncedAt: nowIso,
           });
           setSyncedAt(saved.syncedAt);
+          setSyncedCounts((prev) => ({
+            ...prev,
+            packing: data.items.length,
+          }));
           updated = true;
         }
       }
@@ -218,14 +263,20 @@ export function TripOfflineSyncBar({
           data?: TripExpensesOverview;
         };
         if (payload.ok && payload.data) {
+          const nextSummary = buildOfflineExpensesSummary(payload.data);
           const saved = await saveTripExpensesSnapshot({
             userId,
             trip: payload.data.trip,
             role: payload.data.role,
-            expensesSummary: buildOfflineExpensesSummary(payload.data),
+            expensesSummary: nextSummary,
             syncedAt: nowIso,
           });
           setSyncedAt(saved.syncedAt);
+          setSyncedCounts((prev) => ({
+            ...prev,
+            expenses:
+              nextSummary.groupExpenseCount + nextSummary.personalExpenseCount,
+          }));
           updated = true;
         }
       }
@@ -280,7 +331,15 @@ export function TripOfflineSyncBar({
   }
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card px-4 py-2 text-xs text-muted-foreground">
+    <div
+      data-testid="trip-offline-sync-bar"
+      data-sync-state={syncedAt && !isAutoSyncing && !isSyncing ? "saved" : "syncing"}
+      data-itinerary-count={syncedCounts.itinerary}
+      data-tickets-count={syncedCounts.tickets}
+      data-packing-count={syncedCounts.packing}
+      data-expenses-count={syncedCounts.expenses}
+      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card px-4 py-2 text-xs text-muted-foreground"
+    >
       <div className="flex min-w-0 items-center gap-2">
         <Wifi
           className="h-3.5 w-3.5 shrink-0 text-[color:var(--stamp-lodging)]"

@@ -33,6 +33,7 @@ import {
   Clock,
   Compass,
   Copy,
+  History,
   Lightbulb,
   List,
   Map as MapIcon,
@@ -55,11 +56,10 @@ import { CollapsedDaySummaryCard } from "@/components/itinerary/collapsed-day-su
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { DayHeaderEditor } from "@/components/itinerary/day-header-editor";
 import { DayWeatherStrip } from "@/components/itinerary/day-weather-strip";
-import {
-  DayOpsDialog,
-  type DayOpsMode,
-} from "@/components/itinerary/day-ops-dialog";
+import { DayOpsDialog, type DayOpsMode } from "@/components/itinerary/day-ops-dialog";
+import { DaySnapshotsDialog } from "@/components/itinerary/day-snapshots-dialog";
 import { DroppableContainer } from "@/components/itinerary/droppable-container";
+import { ItemCommentsDialog } from "@/components/itinerary/item-comments-dialog";
 import { ItineraryItemDialog } from "@/components/itinerary/itinerary-item-dialog";
 import { ItineraryNavBar } from "@/components/itinerary/itinerary-nav-bar";
 import { PlanBDrawer } from "@/components/itinerary/plan-b-drawer";
@@ -68,6 +68,7 @@ import { RippleShiftDialog } from "@/components/itinerary/ripple-shift-dialog";
 import { SortableStubCard } from "@/components/itinerary/sortable-stub-card";
 import { SpanBannerStrip } from "@/components/itinerary/span-banner-strip";
 import { TripRouteMapPanel } from "@/components/itinerary/trip-route-map-panel";
+import { WishlistPollsBox } from "@/components/itinerary/wishlist-polls-box";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { addDaysToIsoDate } from "@/lib/date";
@@ -94,8 +95,10 @@ import {
   sortWishlistItems,
   type WishlistSortMode,
 } from "@/lib/wishlist-sort";
+import type { TripMemberSummary } from "@/services/collaboration";
 import type { ItineraryItemWithVotes } from "@/services/itinerary";
 import type { TripPinRecord } from "@/services/pins";
+import type { TripPollDetail } from "@/services/trip-polls";
 import type { TripDayRecord, TripRecord } from "@/services/trips";
 
 interface TripItineraryWorkspaceProps {
@@ -104,6 +107,11 @@ interface TripItineraryWorkspaceProps {
   items: ItineraryItemWithVotes[];
   initialPins?: TripPinRecord[];
   canEdit: boolean;
+  members?: TripMemberSummary[];
+  currentUserId?: string;
+  isTripOwner?: boolean;
+  initialPolls?: TripPollDetail[];
+  initialCommentCounts?: Record<string, number>;
   initialSearchParams?: {
     view?: string | string[];
     day?: string | string[];
@@ -134,6 +142,11 @@ export function TripItineraryWorkspace({
   items,
   initialPins = [],
   canEdit,
+  members = [],
+  currentUserId = "",
+  isTripOwner = false,
+  initialPolls = [],
+  initialCommentCounts = {},
   initialSearchParams,
 }: TripItineraryWorkspaceProps) {
   const router = useRouter();
@@ -229,10 +242,20 @@ export function TripItineraryWorkspace({
   });
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
+  const [commentCountsByItemId, setCommentCountsByItemId] = useState<
+    Record<string, number>
+  >(initialCommentCounts);
+  const [commentsItem, setCommentsItem] =
+    useState<ItineraryItemWithVotes | null>(null);
+  const [snapshotsDay, setSnapshotsDay] = useState<TripDayRecord | null>(null);
 
   useEffect(() => {
     setItemsState(items);
   }, [items]);
+
+  useEffect(() => {
+    setCommentCountsByItemId(initialCommentCounts);
+  }, [initialCommentCounts]);
 
   useEffect(() => {
     setPinsState(initialPins);
@@ -1156,7 +1179,30 @@ export function TripItineraryWorkspace({
           </div>
         </Card>
 
-        {/* PR #4 group poll slot will mount cleanly above/inside the wishlist pool */}
+        {/* PR #4 group poll slot */}
+        <WishlistPollsBox
+          tripId={trip.id}
+          tripStartDate={trip.startDate}
+          days={days}
+          wishlistItems={rawWishlistItems}
+          initialPolls={initialPolls}
+          canEdit={canEdit && !isArchived}
+          isOffline={!isOnline}
+          onPromotedToDay={(dayNumber, promotedItem) => {
+            setItemsState((prev) =>
+              prev.some((existing) => existing.id === promotedItem.id)
+                ? prev
+                : [...prev, promotedItem],
+            );
+            updateNavState("timeline", dayNumber);
+            setPendingScrollTarget({
+              itemId: promotedItem.id,
+              fallbackDayNumber: dayNumber,
+            });
+            router.refresh();
+          }}
+        />
+
         <DroppableContainer containerId={WISHLIST_CONTAINER_ID}>
           <SortableContext
             id={WISHLIST_CONTAINER_ID}
@@ -1185,12 +1231,14 @@ export function TripItineraryWorkspace({
                     isLast={index === displayedWishlistItems.length - 1}
                     isBusy={busyItemId === item.id}
                     isHighlighted={highlightedItemId === item.id}
+                    commentCount={commentCountsByItemId[item.id] ?? 0}
                     onEdit={openEdit}
                     onDelete={handleDelete}
                     onReorder={handleReorder}
                     onMoveToWishlist={handleMoveToWishlist}
                     onScheduleToDay={handleScheduleToDay}
                     onToggleVote={handleToggleVote}
+                    onOpenComments={(target) => setCommentsItem(target)}
                   />
                 ))}
               </div>
@@ -1530,67 +1578,81 @@ export function TripItineraryWorkspace({
                             ) : null}
                           </div>
 
-                          {canEdit ? (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {days.length > 1 ? (
-                                <>
-                                  <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="sm"
-                                    disabled={!isOnline}
-                                    onClick={() => openDayOps("swap", day)}
-                                    className="h-7 bg-surface px-2 text-xs"
-                                  >
-                                    <ArrowLeftRight
-                                      className="h-3 w-3"
-                                      aria-hidden="true"
-                                    />
-                                    <span>對調</span>
-                                  </Button>
-                                  <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="sm"
-                                    disabled={!isOnline}
-                                    onClick={() => openDayOps("copy", day)}
-                                    className="h-7 bg-surface px-2 text-xs"
-                                  >
-                                    <Copy
-                                      className="h-3 w-3"
-                                      aria-hidden="true"
-                                    />
-                                    <span>複製</span>
-                                  </Button>
-                                </>
-                              ) : null}
+                          <div className="flex flex-wrap items-center gap-1.5 print:hidden">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              data-testid={`day-snapshots-btn-${day.dayNumber}`}
+                              disabled={!isOnline}
+                              onClick={() => setSnapshotsDay(day)}
+                              className="min-h-[44px] gap-1 bg-surface px-2.5 text-xs"
+                            >
+                              <History className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>版本快照</span>
+                            </Button>
+                            {canEdit ? (
+                              <>
+                                {days.length > 1 ? (
+                                  <>
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      disabled={!isOnline}
+                                      onClick={() => openDayOps("swap", day)}
+                                      className="h-7 bg-surface px-2 text-xs"
+                                    >
+                                      <ArrowLeftRight
+                                        className="h-3 w-3"
+                                        aria-hidden="true"
+                                      />
+                                      <span>對調</span>
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      disabled={!isOnline}
+                                      onClick={() => openDayOps("copy", day)}
+                                      className="h-7 bg-surface px-2 text-xs"
+                                    >
+                                      <Copy
+                                        className="h-3 w-3"
+                                        aria-hidden="true"
+                                      />
+                                      <span>複製</span>
+                                    </Button>
+                                  </>
+                                ) : null}
 
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                data-testid={`day-quick-import-btn-${day.dayNumber}`}
-                                disabled={!isOnline}
-                                onClick={() => setQuickImportDay(day)}
-                                className="h-7 bg-surface px-2 text-xs"
-                              >
-                                <Sparkles className="h-3 w-3" aria-hidden="true" />
-                                <span>快速匯入</span>
-                              </Button>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  data-testid={`day-quick-import-btn-${day.dayNumber}`}
+                                  disabled={!isOnline}
+                                  onClick={() => setQuickImportDay(day)}
+                                  className="h-7 bg-surface px-2 text-xs"
+                                >
+                                  <Sparkles className="h-3 w-3" aria-hidden="true" />
+                                  <span>快速匯入</span>
+                                </Button>
 
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                disabled={!isOnline}
-                                onClick={() => openCreateForDay(day.id)}
-                                className="h-7 bg-surface px-2.5 text-xs"
-                              >
-                                <Plus className="h-3 w-3" aria-hidden="true" />
-                                <span>加到此日</span>
-                              </Button>
-                            </div>
-                          ) : null}
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={!isOnline}
+                                  onClick={() => openCreateForDay(day.id)}
+                                  className="h-7 bg-surface px-2.5 text-xs"
+                                >
+                                  <Plus className="h-3 w-3" aria-hidden="true" />
+                                  <span>加到此日</span>
+                                </Button>
+                              </>
+                            ) : null}
+                          </div>
                         </div>
 
                         <div className="bg-surface px-4 py-3">
@@ -1723,6 +1785,9 @@ export function TripItineraryWorkspace({
                                       isHighlighted={
                                         highlightedItemId === item.id
                                       }
+                                      commentCount={
+                                        commentCountsByItemId[item.id] ?? 0
+                                      }
                                       onEdit={openEdit}
                                       onDelete={handleDelete}
                                       onReorder={handleReorder}
@@ -1730,6 +1795,9 @@ export function TripItineraryWorkspace({
                                       onDemoteToPlanB={handleDemoteToPlanB}
                                       onScheduleToDay={handleScheduleToDay}
                                       onToggleVote={handleToggleVote}
+                                      onOpenComments={(target) =>
+                                        setCommentsItem(target)
+                                      }
                                     />
                                   </div>
                                 );
@@ -1904,6 +1972,59 @@ export function TripItineraryWorkspace({
           }}
         />
       ) : null}
+
+      <ItemCommentsDialog
+        open={Boolean(commentsItem)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setCommentsItem(null);
+          }
+        }}
+        tripId={trip.id}
+        item={commentsItem}
+        members={members}
+        currentUserId={currentUserId}
+        isTripOwner={isTripOwner}
+        canEdit={canEdit && !isArchived}
+        isOffline={!isOnline}
+        onCommentCountChange={(targetItemId, nextCount) => {
+          setCommentCountsByItemId((prev) => ({
+            ...prev,
+            [targetItemId]: nextCount,
+          }));
+        }}
+      />
+
+      <DaySnapshotsDialog
+        open={Boolean(snapshotsDay)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setSnapshotsDay(null);
+          }
+        }}
+        tripId={trip.id}
+        day={snapshotsDay}
+        canEdit={canEdit && !isArchived}
+        isOffline={!isOnline}
+        onRestored={(result) => {
+          if (result.movedToPlanBItems.length > 0) {
+            const movedIds = new Set(
+              result.movedToPlanBItems.map((entry) => entry.id),
+            );
+            setItemsState((prev) =>
+              prev.map((item) =>
+                movedIds.has(item.id) ? { ...item, isPlanB: true } : item,
+              ),
+            );
+            setPlanBExpandTriggers((prev) => ({
+              ...prev,
+              [result.restoredDayId]:
+                (prev[result.restoredDayId] ?? 0) + 1,
+            }));
+          }
+          router.refresh();
+        }}
+      />
     </>
   );
 }

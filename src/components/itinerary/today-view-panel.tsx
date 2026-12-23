@@ -23,6 +23,8 @@ import {
 import { toast } from "sonner";
 import { updateItineraryItemOpsAction } from "@/actions/itinerary";
 import { updateTripTimezoneAction } from "@/actions/trips";
+import { ApplyBackupTransitDialog } from "@/components/itinerary/apply-backup-transit-dialog";
+import { BilingualStationCardDialog } from "@/components/itinerary/bilingual-station-card-dialog";
 import { BookingStatusStamp } from "@/components/itinerary/booking-status-stamp";
 import { CategoryStamp } from "@/components/itinerary/category-stamp";
 import { DayWeatherStrip } from "@/components/itinerary/day-weather-strip";
@@ -33,6 +35,8 @@ import { PlanBDrawer } from "@/components/itinerary/plan-b-drawer";
 import { RippleShiftDialog } from "@/components/itinerary/ripple-shift-dialog";
 import { SpanBannerStrip } from "@/components/itinerary/span-banner-strip";
 import { TempAnchorCard } from "@/components/itinerary/temp-anchor-card";
+import { TransitLegConnectorCard } from "@/components/itinerary/transit-leg-connector-card";
+import { TransitLegEditorDialog } from "@/components/itinerary/transit-leg-editor-dialog";
 import { TransitMetaStrip } from "@/components/itinerary/transit-meta-strip";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -60,6 +64,7 @@ import { cn } from "@/lib/utils";
 import type { DayWeatherForecast } from "@/lib/weather";
 import type { ItineraryItemRecord } from "@/services/itinerary";
 import type { ItineraryNoteDetail } from "@/services/itinerary-notes";
+import type { TripTransitLegRecord } from "@/services/transit-legs";
 import type { TripRecord } from "@/services/trips";
 
 interface TodayViewPanelProps {
@@ -68,6 +73,7 @@ interface TodayViewPanelProps {
   role?: TripRole;
   currentUserId?: string;
   initialNotes?: ItineraryNoteDetail[];
+  initialTransitLegs?: TripTransitLegRecord[];
   immigrationCardData?: ImmigrationCardData;
   isArchived?: boolean;
 }
@@ -448,6 +454,7 @@ export function TodayViewPanel({
   role = "viewer",
   currentUserId = "",
   initialNotes = [],
+  initialTransitLegs = [],
   immigrationCardData,
   isArchived = Boolean(trip.archivedAt),
 }: TodayViewPanelProps) {
@@ -462,6 +469,19 @@ export function TodayViewPanel({
   const [tripTimezone, setTripTimezone] = useState(trip.timezone);
   const [tripVersion, setTripVersion] = useState(trip.version);
   const [notes, setNotes] = useState<ItineraryNoteDetail[]>(initialNotes);
+  const [transitLegs, setTransitLegs] =
+    useState<TripTransitLegRecord[]>(initialTransitLegs);
+  const [editingLegContext, setEditingLegContext] = useState<{
+    fromItem: ItineraryItemRecord;
+    toItem: ItineraryItemRecord;
+    leg: TripTransitLegRecord | null;
+  } | null>(null);
+  const [stationCardLeg, setStationCardLeg] =
+    useState<TripTransitLegRecord | null>(null);
+  const [applyBackupContext, setApplyBackupContext] = useState<{
+    leg: TripTransitLegRecord;
+    dayItems: ItineraryItemRecord[];
+  } | null>(null);
 
   const [mounted, setMounted] = useState(false);
   const [homeTimeZone, setHomeTimeZone] = useState<string>("UTC");
@@ -510,6 +530,18 @@ export function TodayViewPanel({
   useEffect(() => {
     setNotes(initialNotes);
   }, [initialNotes]);
+
+  useEffect(() => {
+    setTransitLegs(initialTransitLegs);
+  }, [initialTransitLegs]);
+
+  const transitLegByPairKey = useMemo(() => {
+    const map = new Map<string, TripTransitLegRecord>();
+    for (const leg of transitLegs) {
+      map.set(`${leg.fromItemId}::${leg.toItemId}`, leg);
+    }
+    return map;
+  }, [transitLegs]);
 
   useEffect(() => {
     setMounted(true);
@@ -1027,28 +1059,73 @@ export function TodayViewPanel({
               </div>
             ) : (
               <div className="space-y-2">
-                {liveDayOneItems.map((item) => (
-                  <TodayScheduleItemCard
-                    key={item.id}
-                    tripId={trip.id}
-                    item={item}
-                    destination={trip.destination}
-                    timeZone={tripTimezone}
-                    currentUserId={currentUserId}
-                    isTripOwner={isTripOwner}
-                    canEdit={canEdit}
-                    isOnline={isOnline}
-                    isBusyOps={busyOpsId === item.id}
-                    notes={notes.filter((n) => n.itineraryItemId === item.id)}
-                    onShowAddress={setAddressTarget}
-                    onToggleArrived={handleToggleArrived}
-                    onToggleTimeLock={handleToggleTimeLock}
-                    onNoteCreated={(note) => setNotes((prev) => [...prev, note])}
-                    onNoteDeleted={(noteId) =>
-                      setNotes((prev) => prev.filter((n) => n.id !== noteId))
-                    }
-                  />
-                ))}
+                {liveDayOneItems.map((item, idx) => {
+                  const prevItem = idx > 0 ? liveDayOneItems[idx - 1]! : null;
+                  const structuredLeg = prevItem
+                    ? (transitLegByPairKey.get(`${prevItem.id}::${item.id}`) ??
+                      null)
+                    : null;
+                  return (
+                    <div key={item.id} className="space-y-1.5">
+                      {prevItem ? (
+                        <TransitLegConnectorCard
+                          fromItem={prevItem}
+                          toItem={item}
+                          leg={structuredLeg}
+                          weather={
+                            state.dayOne
+                              ? (weatherByDayId[state.dayOne.id] ?? null)
+                              : null
+                          }
+                          calendarDate={trip.startDate}
+                          tripTimezone={tripTimezone}
+                          isToday={false}
+                          canEdit={canEdit && isOnline}
+                          isArchived={isArchived}
+                          onEditLeg={() =>
+                            setEditingLegContext({
+                              fromItem: prevItem,
+                              toItem: item,
+                              leg: structuredLeg,
+                            })
+                          }
+                          onOpenStationCard={setStationCardLeg}
+                          onOpenApplyBackup={(targetLeg) =>
+                            setApplyBackupContext({
+                              leg: targetLeg,
+                              dayItems: liveDayOneItems,
+                            })
+                          }
+                        />
+                      ) : null}
+                      <TodayScheduleItemCard
+                        tripId={trip.id}
+                        item={item}
+                        destination={trip.destination}
+                        timeZone={tripTimezone}
+                        currentUserId={currentUserId}
+                        isTripOwner={isTripOwner}
+                        canEdit={canEdit}
+                        isOnline={isOnline}
+                        isBusyOps={busyOpsId === item.id}
+                        notes={notes.filter(
+                          (n) => n.itineraryItemId === item.id,
+                        )}
+                        onShowAddress={setAddressTarget}
+                        onToggleArrived={handleToggleArrived}
+                        onToggleTimeLock={handleToggleTimeLock}
+                        onNoteCreated={(note) =>
+                          setNotes((prev) => [...prev, note])
+                        }
+                        onNoteDeleted={(noteId) =>
+                          setNotes((prev) =>
+                            prev.filter((n) => n.id !== noteId),
+                          )
+                        }
+                      />
+                    </div>
+                  );
+                })}
               </div>
             )}
 
@@ -1221,28 +1298,73 @@ export function TodayViewPanel({
               </div>
             ) : (
               <div className="space-y-2">
-                {liveTodayItems.map((item) => (
-                  <TodayScheduleItemCard
-                    key={item.id}
-                    tripId={trip.id}
-                    item={item}
-                    destination={trip.destination}
-                    timeZone={tripTimezone}
-                    currentUserId={currentUserId}
-                    isTripOwner={isTripOwner}
-                    canEdit={canEdit}
-                    isOnline={isOnline}
-                    isBusyOps={busyOpsId === item.id}
-                    notes={notes.filter((n) => n.itineraryItemId === item.id)}
-                    onShowAddress={setAddressTarget}
-                    onToggleArrived={handleToggleArrived}
-                    onToggleTimeLock={handleToggleTimeLock}
-                    onNoteCreated={(note) => setNotes((prev) => [...prev, note])}
-                    onNoteDeleted={(noteId) =>
-                      setNotes((prev) => prev.filter((n) => n.id !== noteId))
-                    }
-                  />
-                ))}
+                {liveTodayItems.map((item, idx) => {
+                  const prevItem = idx > 0 ? liveTodayItems[idx - 1]! : null;
+                  const structuredLeg = prevItem
+                    ? (transitLegByPairKey.get(`${prevItem.id}::${item.id}`) ??
+                      null)
+                    : null;
+                  return (
+                    <div key={item.id} className="space-y-1.5">
+                      {prevItem ? (
+                        <TransitLegConnectorCard
+                          fromItem={prevItem}
+                          toItem={item}
+                          leg={structuredLeg}
+                          weather={
+                            state.currentDay
+                              ? (weatherByDayId[state.currentDay.id] ?? null)
+                              : null
+                          }
+                          calendarDate={state.todayDate}
+                          tripTimezone={tripTimezone}
+                          isToday={true}
+                          canEdit={canEdit && isOnline}
+                          isArchived={isArchived}
+                          onEditLeg={() =>
+                            setEditingLegContext({
+                              fromItem: prevItem,
+                              toItem: item,
+                              leg: structuredLeg,
+                            })
+                          }
+                          onOpenStationCard={setStationCardLeg}
+                          onOpenApplyBackup={(targetLeg) =>
+                            setApplyBackupContext({
+                              leg: targetLeg,
+                              dayItems: liveTodayItems,
+                            })
+                          }
+                        />
+                      ) : null}
+                      <TodayScheduleItemCard
+                        tripId={trip.id}
+                        item={item}
+                        destination={trip.destination}
+                        timeZone={tripTimezone}
+                        currentUserId={currentUserId}
+                        isTripOwner={isTripOwner}
+                        canEdit={canEdit}
+                        isOnline={isOnline}
+                        isBusyOps={busyOpsId === item.id}
+                        notes={notes.filter(
+                          (n) => n.itineraryItemId === item.id,
+                        )}
+                        onShowAddress={setAddressTarget}
+                        onToggleArrived={handleToggleArrived}
+                        onToggleTimeLock={handleToggleTimeLock}
+                        onNoteCreated={(note) =>
+                          setNotes((prev) => [...prev, note])
+                        }
+                        onNoteDeleted={(noteId) =>
+                          setNotes((prev) =>
+                            prev.filter((n) => n.id !== noteId),
+                          )
+                        }
+                      />
+                    </div>
+                  );
+                })}
               </div>
             )}
 
@@ -1427,6 +1549,70 @@ export function TodayViewPanel({
         locationName={addressTarget?.locationName ?? null}
         lat={addressTarget?.lat ?? null}
         lng={addressTarget?.lng ?? null}
+      />
+
+      <TransitLegEditorDialog
+        open={Boolean(editingLegContext)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setEditingLegContext(null);
+          }
+        }}
+        tripId={trip.id}
+        fromItem={editingLegContext?.fromItem ?? null}
+        toItem={editingLegContext?.toItem ?? null}
+        existingLeg={editingLegContext?.leg ?? null}
+        onSaved={(savedLeg) => {
+          setTransitLegs((prev) => {
+            const idx = prev.findIndex((l) => l.id === savedLeg.id);
+            if (idx >= 0) {
+              const next = [...prev];
+              next[idx] = savedLeg;
+              return next;
+            }
+            return [...prev, savedLeg];
+          });
+          router.refresh();
+        }}
+        onDeleted={(deletedLegId) => {
+          setTransitLegs((prev) => prev.filter((l) => l.id !== deletedLegId));
+          router.refresh();
+        }}
+      />
+
+      <BilingualStationCardDialog
+        open={Boolean(stationCardLeg)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setStationCardLeg(null);
+          }
+        }}
+        leg={stationCardLeg}
+        destination={trip.destination}
+      />
+
+      <ApplyBackupTransitDialog
+        open={Boolean(applyBackupContext)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setApplyBackupContext(null);
+          }
+        }}
+        tripId={trip.id}
+        tripVersion={tripVersion}
+        leg={applyBackupContext?.leg ?? null}
+        dayItems={applyBackupContext?.dayItems ?? []}
+        onApplied={(result) => {
+          setTransitLegs((prev) =>
+            prev.map((l) => (l.id === result.leg.id ? result.leg : l)),
+          );
+          if (result.items.length > 0) {
+            handleDayShifted(result.items, result.trip.version);
+          } else {
+            setTripVersion(result.trip.version);
+            router.refresh();
+          }
+        }}
       />
     </div>
   );

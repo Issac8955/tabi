@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import Link from "next/link";
-import { Archive, ArrowLeft, Globe, MapPin, Ticket } from "lucide-react";
+import { Archive, ArrowLeft, Globe, MapPin, Ticket, TrainFront } from "lucide-react";
 import { PlanBDrawer } from "@/components/itinerary/plan-b-drawer";
 import {
   SpanBannerStrip,
@@ -20,6 +20,7 @@ import type { ShareViewMode } from "@/db/schema";
 import { getServerSession } from "@/lib/auth-session";
 import { computeSpanBannersByDayNumber } from "@/lib/itinerary-ops";
 import { SHARE_UNLOCK_COOKIE_NAME } from "@/lib/share-auth";
+import { TRANSIT_LEG_MODE_META } from "@/lib/transit-assistant";
 import { cn } from "@/lib/utils";
 import { buildDefaultCloneTitle } from "@/lib/validations/share";
 import { AppError } from "@/services/errors";
@@ -164,8 +165,16 @@ export default async function PublicSharePage({
 
   const session = await getServerSession();
   const isSignedIn = Boolean(session);
-  const { trip, days, items, pins, sharedTickets, cloneCount, shareConfig } =
-    sharedData;
+  const {
+    trip,
+    days,
+    items,
+    transitLegs,
+    pins,
+    sharedTickets,
+    cloneCount,
+    shareConfig,
+  } = sharedData;
   const isCompanionMode = shareConfig.effectiveViewMode === "companion";
 
   const itemsByDayNumber = new Map<number, typeof items>();
@@ -394,13 +403,73 @@ export default async function PublicSharePage({
                         </div>
                       ) : (
                         <div className="space-y-2">
-                          {dayItems.map((item, idx) => (
-                            <PublicShareItemCard
-                              key={`${day.dayNumber}-${item.sortOrder}-${idx}`}
-                              item={item}
-                              destination={trip.destination}
-                            />
-                          ))}
+                          {dayItems.map((item, idx) => {
+                            const prevItem = idx > 0 ? dayItems[idx - 1] : null;
+                            const sharedLeg = prevItem
+                              ? transitLegs.find(
+                                  (leg) =>
+                                    leg.dayNumber === day.dayNumber &&
+                                    leg.fromSortOrder === prevItem.sortOrder &&
+                                    leg.toSortOrder === item.sortOrder,
+                                )
+                              : null;
+
+                            return (
+                              <div
+                                key={`${day.dayNumber}-${item.sortOrder}-${idx}`}
+                                className="space-y-1.5"
+                              >
+                                {sharedLeg ? (
+                                  <div
+                                    data-testid="public-share-transit-leg"
+                                    className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-dashed border-border bg-card px-3 py-1.5 text-[11px] text-muted-foreground"
+                                  >
+                                    <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-foreground">
+                                      <TrainFront
+                                        className="h-3 w-3 shrink-0"
+                                        aria-hidden="true"
+                                      />
+                                      <span>
+                                        {TRANSIT_LEG_MODE_META[sharedLeg.mode]
+                                          ?.label ?? "交通"}
+                                      </span>
+                                    </span>
+                                    {sharedLeg.lineName ? (
+                                      <span className="font-medium text-foreground">
+                                        {sharedLeg.lineName}
+                                      </span>
+                                    ) : null}
+                                    {sharedLeg.platform ? (
+                                      <span className="font-mono text-[10px]">
+                                        {sharedLeg.platform}
+                                      </span>
+                                    ) : null}
+                                    {sharedLeg.plannedDepartureTime ||
+                                    sharedLeg.plannedArrivalTime ? (
+                                      <span className="font-mono tabular-nums">
+                                        {sharedLeg.plannedDepartureTime ?? "--:--"} →{" "}
+                                        {sharedLeg.plannedArrivalTime ?? "--:--"}
+                                      </span>
+                                    ) : null}
+                                    {sharedLeg.estimatedMinutes !== null ? (
+                                      <span className="font-mono tabular-nums">
+                                        約 {sharedLeg.estimatedMinutes} 分鐘
+                                      </span>
+                                    ) : null}
+                                    {sharedLeg.fareNote ? (
+                                      <span className="font-mono text-[10px] tabular-nums">
+                                        {sharedLeg.fareNote}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                ) : null}
+                                <PublicShareItemCard
+                                  item={item}
+                                  destination={trip.destination}
+                                />
+                              </div>
+                            );
+                          })}
                         </div>
                       )}
 

@@ -1419,6 +1419,178 @@ export interface ShiftTripDayScheduleResult {
   overlaps: DayTimeOverlap[];
 }
 
+export interface ShiftTripDayScheduleInTxParams {
+  userId: string;
+  tripId: string;
+  dayIdOrNumber: string | number;
+  startItemId: string;
+  deltaMinutes: number;
+  expectedTripVersion?: number;
+  expectedItemVersions?: Record<string, number>;
+  activityActionType?: string;
+  activitySummaryOverride?: string;
+}
+
+/**
+ * Reusable ADR-3 Ripple Schedule Shift executor designed to run inside an
+ * existing Drizzle transaction (e.g. direct day shift or atomic transit backup shift).
+ */
+export async function shiftTripDayScheduleInTx(
+  tx: DbExecutor,
+  params: ShiftTripDayScheduleInTxParams,
+): Promise<ShiftTripDayScheduleResult> {
+  const { tripId, dayIdOrNumber } = params;
+  const [trip] = await tx
+    .select()
+    .from(trips)
+    .where(eq(trips.id, tripId))
+    .limit(1);
+
+  if (!trip) {
+    throw new AppError("NOT_FOUND", "找不到旅程");
+  }
+
+  if (
+    params.expectedTripVersion !== undefined &&
+    trip.version !== params.expectedTripVersion
+  ) {
+    throw new AppError(
+      "CONFLICT",
+      "另一位旅伴剛更新了旅程或行程時間，請先檢視最新版後再重新順延",
+      { details: { latestTrip: trip } },
+    );
+  }
+
+  const dayQueryCondition =
+    typeof dayIdOrNumber === "number" || /^\d+$/.test(String(dayIdOrNumber))
+      ? and(
+          eq(tripDays.tripId, tripId),
+          eq(tripDays.dayNumber, Number(dayIdOrNumber)),
+        )
+      : and(
+          eq(tripDays.tripId, tripId),
+          eq(tripDays.id, String(dayIdOrNumber)),
+        );
+
+  const [day] = await tx
+    .select()
+    .from(tripDays)
+    .where(dayQueryCondition)
+    .limit(1);
+
+  if (!day) {
+    throw new AppError("NOT_FOUND", "找不到指定的旅程天數");
+  }
+
+  const dayItems = await listContainerItems(tx, tripId, day.id, false);
+  const startItemExists = dayItems.some((it) => it.id === params.startItemId);
+  if (!startItemExists) {
+    throw new AppError("NOT_FOUND", "找不到指定的起始順延行程項目");
+  }
+
+  if (params.expectedItemVersions) {
+    const versionById = new Map(dayItems.map((it) => [it.id, it.version]));
+    for (const [id, expectedVer] of Object.entries(
+      params.expectedItemVersions,
+    )) {
+      const currentVer = versionById.get(id);
+      if (currentVer === undefined || currentVer !== expectedVer) {
+        throw new AppError(
+          "CONFLICT",
+          "當日部分行程剛被其他旅伴修改，請重新預覽順延時間表",
+          { details: { latestItems: dayItems } },
+        );
+      }
+    }
+  }
+
+  const shiftResult = computeRippleScheduleShift(
+    dayItems,
+    params.startItemId,
+    params.deltaMinutes,
+  );
+
+  const now = new Date();
+  const updatedItems: ItineraryItemRecord[] = [];
+
+  for (const changed of shiftResult.changedItems) {
+    const [updated] = await tx
+      .update(itineraryItems)
+      .set({
+        startTime: changed.startTime,
+        endTime: changed.endTime,
+        version: sql`${itineraryItems.version} + 1`,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(itineraryItems.id, changed.id),
+          eq(itineraryItems.tripId, tripId),
+          eq(itineraryItems.version, changed.version),
+        ),
+      )
+      .returning();
+
+    if (!updated) {
+      throw new AppError(
+        "CONFLICT",
+        "另一位旅伴剛修改了行程時間，本次順延已安全取消",
+      );
+    }
+    updatedItems.push(updated);
+  }
+
+  const [updatedTrip] = await tx
+    .update(trips)
+    .set({
+      version: sql`${trips.version} + 1`,
+      updatedAt: now,
+    })
+    .where(
+      params.expectedTripVersion !== undefined
+        ? and(
+            eq(trips.id, tripId),
+            eq(trips.version, params.expectedTripVersion),
+          )
+        : eq(trips.id, tripId),
+    )
+    .returning();
+
+  if (!updatedTrip) {
+    throw new AppError(
+      "CONFLICT",
+      "旅程版本已更新，本次順延已安全取消",
+    );
+  }
+
+  const signLabel =
+    params.deltaMinutes > 0
+      ? `+${params.deltaMinutes}`
+      : `${params.deltaMinutes}`;
+  await recordTripActivity(tx, {
+    tripId,
+    actorUserId: params.userId,
+    actionType: params.activityActionType ?? "day.shifted",
+    entityType: "item",
+    entitySummary:
+      params.activitySummaryOverride ??
+      `Day ${day.dayNumber} 行程順延 ${signLabel} 分鐘（更新 ${updatedItems.length} 項，跳過鎖定 ${shiftResult.skippedLockedIds.length} 項）`,
+  });
+
+  const finalDayItems = await listContainerItems(tx, tripId, day.id, false);
+
+  return {
+    trip: updatedTrip,
+    day,
+    items: finalDayItems,
+    updatedItems,
+    skippedLockedIds: shiftResult.skippedLockedIds,
+    cappedItemIds: shiftResult.cappedItemIds,
+    cappedAtEndOfDay: shiftResult.cappedAtEndOfDay,
+    overlaps: shiftResult.overlaps,
+  };
+}
+
 export async function shiftTripDaySchedule(
   userId: string,
   tripId: string,
@@ -1433,148 +1605,15 @@ export async function shiftTripDaySchedule(
   );
   const db = getDb();
 
-  return db.transaction(async (tx) => {
-    const [trip] = await tx
-      .select()
-      .from(trips)
-      .where(eq(trips.id, tripId))
-      .limit(1);
-
-    if (!trip) {
-      throw new AppError("NOT_FOUND", "找不到旅程");
-    }
-
-    if (
-      input.expectedTripVersion !== undefined &&
-      trip.version !== input.expectedTripVersion
-    ) {
-      throw new AppError(
-        "CONFLICT",
-        "另一位旅伴剛更新了旅程或行程時間，請先檢視最新版後再重新順延",
-        { details: { latestTrip: trip } },
-      );
-    }
-
-    const dayQueryCondition =
-      typeof dayIdOrNumber === "number" || /^\d+$/.test(String(dayIdOrNumber))
-        ? and(
-            eq(tripDays.tripId, tripId),
-            eq(tripDays.dayNumber, Number(dayIdOrNumber)),
-          )
-        : and(
-            eq(tripDays.tripId, tripId),
-            eq(tripDays.id, String(dayIdOrNumber)),
-          );
-
-    const [day] = await tx
-      .select()
-      .from(tripDays)
-      .where(dayQueryCondition)
-      .limit(1);
-
-    if (!day) {
-      throw new AppError("NOT_FOUND", "找不到指定的旅程天數");
-    }
-
-    const dayItems = await listContainerItems(tx, tripId, day.id, false);
-    const startItemExists = dayItems.some((it) => it.id === input.startItemId);
-    if (!startItemExists) {
-      throw new AppError("NOT_FOUND", "找不到指定的起始順延行程項目");
-    }
-
-    if (input.expectedItemVersions) {
-      const versionById = new Map(dayItems.map((it) => [it.id, it.version]));
-      for (const [id, expectedVer] of Object.entries(input.expectedItemVersions)) {
-        const currentVer = versionById.get(id);
-        if (currentVer === undefined || currentVer !== expectedVer) {
-          throw new AppError(
-            "CONFLICT",
-            "當日部分行程剛被其他旅伴修改，請重新預覽順延時間表",
-            { details: { latestItems: dayItems } },
-          );
-        }
-      }
-    }
-
-    const shiftResult = computeRippleScheduleShift(
-      dayItems,
-      input.startItemId,
-      input.deltaMinutes,
-    );
-
-    const now = new Date();
-    const updatedItems: ItineraryItemRecord[] = [];
-
-    for (const changed of shiftResult.changedItems) {
-      const [updated] = await tx
-        .update(itineraryItems)
-        .set({
-          startTime: changed.startTime,
-          endTime: changed.endTime,
-          version: sql`${itineraryItems.version} + 1`,
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(itineraryItems.id, changed.id),
-            eq(itineraryItems.tripId, tripId),
-            eq(itineraryItems.version, changed.version),
-          ),
-        )
-        .returning();
-
-      if (!updated) {
-        throw new AppError(
-          "CONFLICT",
-          "另一位旅伴剛修改了行程時間，本次順延已安全取消",
-        );
-      }
-      updatedItems.push(updated);
-    }
-
-    const [updatedTrip] = await tx
-      .update(trips)
-      .set({
-        version: sql`${trips.version} + 1`,
-        updatedAt: now,
-      })
-      .where(
-        input.expectedTripVersion !== undefined
-          ? and(
-              eq(trips.id, tripId),
-              eq(trips.version, input.expectedTripVersion),
-            )
-          : eq(trips.id, tripId),
-      )
-      .returning();
-
-    if (!updatedTrip) {
-      throw new AppError(
-        "CONFLICT",
-        "旅程版本已更新，本次順延已安全取消",
-      );
-    }
-
-    const signLabel = input.deltaMinutes > 0 ? `+${input.deltaMinutes}` : `${input.deltaMinutes}`;
-    await recordTripActivity(tx, {
+  return db.transaction(async (tx) =>
+    shiftTripDayScheduleInTx(tx, {
+      userId,
       tripId,
-      actorUserId: userId,
-      actionType: "day.shifted",
-      entityType: "item",
-      entitySummary: `Day ${day.dayNumber} 行程順延 ${signLabel} 分鐘（更新 ${updatedItems.length} 項，跳過鎖定 ${shiftResult.skippedLockedIds.length} 項）`,
-    });
-
-    const finalDayItems = await listContainerItems(tx, tripId, day.id, false);
-
-    return {
-      trip: updatedTrip,
-      day,
-      items: finalDayItems,
-      updatedItems,
-      skippedLockedIds: shiftResult.skippedLockedIds,
-      cappedItemIds: shiftResult.cappedItemIds,
-      cappedAtEndOfDay: shiftResult.cappedAtEndOfDay,
-      overlaps: shiftResult.overlaps,
-    };
-  });
+      dayIdOrNumber,
+      startItemId: input.startItemId,
+      deltaMinutes: input.deltaMinutes,
+      expectedTripVersion: input.expectedTripVersion,
+      expectedItemVersions: input.expectedItemVersions,
+    }),
+  );
 }

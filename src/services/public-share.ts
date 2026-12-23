@@ -9,6 +9,7 @@ import {
   tripPins,
   tripPublicShares,
   tripTickets,
+  tripTransitLegs,
   trips,
   type BarcodeFormat,
   type BookingStatus,
@@ -17,6 +18,7 @@ import {
   type QuickLinkItem,
   type TicketStructuredMeta,
   type TicketType,
+  type TransitLegMode,
   type TransitMeta,
   type TripPinCategory,
   type ShareViewMode,
@@ -131,6 +133,23 @@ export interface PublicSharedTicket {
   structuredMeta: TicketStructuredMeta | null;
 }
 
+export interface PublicSharedTransitLeg {
+  dayNumber: number;
+  fromSortOrder: number;
+  toSortOrder: number;
+  mode: TransitLegMode;
+  lineName: string | null;
+  platform: string | null;
+  departureStation: string | null;
+  departureStationLocal: string | null;
+  arrivalStation: string | null;
+  arrivalStationLocal: string | null;
+  plannedDepartureTime: string | null;
+  plannedArrivalTime: string | null;
+  estimatedMinutes: number | null;
+  fareNote: string | null;
+}
+
 export interface PublicSharedTripData {
   trip: {
     title: string;
@@ -146,6 +165,7 @@ export interface PublicSharedTripData {
   };
   days: PublicSharedDay[];
   items: PublicSharedItem[];
+  transitLegs: PublicSharedTransitLeg[];
   pins: PublicSharedPin[];
   sharedTickets: PublicSharedTicket[];
   cloneCount: number;
@@ -524,7 +544,7 @@ async function loadActiveShareAndTemplate(
   const shouldFetchSharedTickets =
     effectiveViewMode !== "companion" || share.showSharedTickets;
 
-  const [[trip], days, scheduledItems, pins, sharedTicketRows] =
+  const [[trip], days, scheduledItems, pins, transitLegRows, sharedTicketRows] =
     await Promise.all([
       tx
         .select({
@@ -556,6 +576,7 @@ async function loadActiveShareAndTemplate(
         .orderBy(asc(tripDays.dayNumber)),
       tx
         .select({
+          id: itineraryItems.id,
           tripDayId: itineraryItems.tripDayId,
           spanEndDayId: itineraryItems.spanEndDayId,
           bookingStatus: itineraryItems.bookingStatus,
@@ -595,6 +616,24 @@ async function loadActiveShareAndTemplate(
         .from(tripPins)
         .where(eq(tripPins.tripId, share.tripId))
         .orderBy(asc(tripPins.createdAt), asc(tripPins.label)),
+      tx
+        .select({
+          fromItemId: tripTransitLegs.fromItemId,
+          toItemId: tripTransitLegs.toItemId,
+          mode: tripTransitLegs.mode,
+          lineName: tripTransitLegs.lineName,
+          platform: tripTransitLegs.platform,
+          departureStation: tripTransitLegs.departureStation,
+          departureStationLocal: tripTransitLegs.departureStationLocal,
+          arrivalStation: tripTransitLegs.arrivalStation,
+          arrivalStationLocal: tripTransitLegs.arrivalStationLocal,
+          plannedDepartureTime: tripTransitLegs.plannedDepartureTime,
+          plannedArrivalTime: tripTransitLegs.plannedArrivalTime,
+          estimatedMinutes: tripTransitLegs.estimatedMinutes,
+          fareNote: tripTransitLegs.fareNote,
+        })
+        .from(tripTransitLegs)
+        .where(eq(tripTransitLegs.tripId, share.tripId)),
       shouldFetchSharedTickets
         ? tx
             .select({
@@ -638,6 +677,7 @@ async function loadActiveShareAndTemplate(
     days,
     scheduledItems,
     pins,
+    transitLegRows,
     sharedTicketRows,
   };
 }
@@ -654,6 +694,7 @@ export async function getPublicSharedTripByToken(
     days,
     scheduledItems,
     pins,
+    transitLegRows,
     sharedTicketRows,
   } = await loadActiveShareAndTemplate(db, rawToken, options);
 
@@ -724,6 +765,43 @@ export async function getPublicSharedTripByToken(
     }),
   );
 
+  const mainItemMetaById = new Map<
+    string,
+    { dayNumber: number; sortOrder: number }
+  >();
+  for (const item of scheduledItems) {
+    if (!item.tripDayId || item.isPlanB || item.spanEndDayId) continue;
+    const dayNumber = dayNumberById.get(item.tripDayId);
+    if (dayNumber === undefined) continue;
+    mainItemMetaById.set(item.id, { dayNumber, sortOrder: item.sortOrder });
+  }
+
+  // Strictly omit private `note`, `backup*` times, and internal DB IDs on public share pages.
+  const publicTransitLegs: PublicSharedTransitLeg[] = [];
+  for (const leg of transitLegRows) {
+    const fromMeta = mainItemMetaById.get(leg.fromItemId);
+    const toMeta = mainItemMetaById.get(leg.toItemId);
+    if (!fromMeta || !toMeta || fromMeta.dayNumber !== toMeta.dayNumber) {
+      continue;
+    }
+    publicTransitLegs.push({
+      dayNumber: fromMeta.dayNumber,
+      fromSortOrder: fromMeta.sortOrder,
+      toSortOrder: toMeta.sortOrder,
+      mode: leg.mode,
+      lineName: leg.lineName,
+      platform: leg.platform,
+      departureStation: leg.departureStation,
+      departureStationLocal: leg.departureStationLocal,
+      arrivalStation: leg.arrivalStation,
+      arrivalStationLocal: leg.arrivalStationLocal,
+      plannedDepartureTime: leg.plannedDepartureTime,
+      plannedArrivalTime: leg.plannedArrivalTime,
+      estimatedMinutes: leg.estimatedMinutes,
+      fareNote: leg.fareNote,
+    });
+  }
+
   return {
     trip: {
       title: trip.title,
@@ -742,6 +820,7 @@ export async function getPublicSharedTripByToken(
       title: d.title,
     })),
     items: publicItems,
+    transitLegs: publicTransitLegs,
     pins,
     sharedTickets: publicSharedTickets,
     cloneCount: share.cloneCount,

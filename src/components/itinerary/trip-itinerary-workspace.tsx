@@ -51,6 +51,8 @@ import {
   toggleWishlistVoteAction,
   updateItineraryItemAction,
 } from "@/actions/itinerary";
+import { ApplyBackupTransitDialog } from "@/components/itinerary/apply-backup-transit-dialog";
+import { BilingualStationCardDialog } from "@/components/itinerary/bilingual-station-card-dialog";
 import { CategoryStamp } from "@/components/itinerary/category-stamp";
 import { CollapsedDaySummaryCard } from "@/components/itinerary/collapsed-day-summary-card";
 import { useOnlineStatus } from "@/hooks/use-online-status";
@@ -67,6 +69,8 @@ import { QuickImportDialog } from "@/components/itinerary/quick-import-dialog";
 import { RippleShiftDialog } from "@/components/itinerary/ripple-shift-dialog";
 import { SortableStubCard } from "@/components/itinerary/sortable-stub-card";
 import { SpanBannerStrip } from "@/components/itinerary/span-banner-strip";
+import { TransitLegConnectorCard } from "@/components/itinerary/transit-leg-connector-card";
+import { TransitLegEditorDialog } from "@/components/itinerary/transit-leg-editor-dialog";
 import { TripRouteMapPanel } from "@/components/itinerary/trip-route-map-panel";
 import { WishlistPollsBox } from "@/components/itinerary/wishlist-polls-box";
 import { Button } from "@/components/ui/button";
@@ -86,10 +90,7 @@ import {
 } from "@/lib/itinerary-nav";
 import { computeSpanBannersByDayId } from "@/lib/itinerary-ops";
 import { isValidCoordinates } from "@/lib/maps";
-import {
-  formatDistanceKm,
-  getInitialCenterForTrip,
-} from "@/lib/route-map";
+import { getInitialCenterForTrip } from "@/lib/route-map";
 import type { DayWeatherForecast } from "@/lib/weather";
 import {
   sortWishlistItems,
@@ -99,6 +100,7 @@ import type { TripMemberSummary } from "@/services/collaboration";
 import type { ItineraryItemWithVotes } from "@/services/itinerary";
 import type { TripPinRecord } from "@/services/pins";
 import type { TripPollDetail } from "@/services/trip-polls";
+import type { TripTransitLegRecord } from "@/services/transit-legs";
 import type { TripDayRecord, TripRecord } from "@/services/trips";
 
 interface TripItineraryWorkspaceProps {
@@ -112,6 +114,7 @@ interface TripItineraryWorkspaceProps {
   isTripOwner?: boolean;
   initialPolls?: TripPollDetail[];
   initialCommentCounts?: Record<string, number>;
+  initialTransitLegs?: TripTransitLegRecord[];
   initialSearchParams?: {
     view?: string | string[];
     day?: string | string[];
@@ -147,6 +150,7 @@ export function TripItineraryWorkspace({
   isTripOwner = false,
   initialPolls = [],
   initialCommentCounts = {},
+  initialTransitLegs = [],
   initialSearchParams,
 }: TripItineraryWorkspaceProps) {
   const router = useRouter();
@@ -187,6 +191,9 @@ export function TripItineraryWorkspace({
   );
 
   const [itemsState, setItemsState] = useState<ItineraryItemWithVotes[]>(items);
+  const [tripVersionState, setTripVersionState] = useState<number>(trip.version);
+  const [transitLegsState, setTransitLegsState] =
+    useState<TripTransitLegRecord[]>(initialTransitLegs);
   const [pinsState, setPinsState] = useState<TripPinRecord[]>(initialPins);
   const [weatherByDayId, setWeatherByDayId] = useState<
     Record<string, DayWeatherForecast>
@@ -248,10 +255,29 @@ export function TripItineraryWorkspace({
   const [commentsItem, setCommentsItem] =
     useState<ItineraryItemWithVotes | null>(null);
   const [snapshotsDay, setSnapshotsDay] = useState<TripDayRecord | null>(null);
+  const [editingLegContext, setEditingLegContext] = useState<{
+    fromItem: ItineraryItemWithVotes;
+    toItem: ItineraryItemWithVotes;
+    leg: TripTransitLegRecord | null;
+  } | null>(null);
+  const [stationCardLeg, setStationCardLeg] =
+    useState<TripTransitLegRecord | null>(null);
+  const [applyBackupContext, setApplyBackupContext] = useState<{
+    leg: TripTransitLegRecord;
+    dayItems: ItineraryItemWithVotes[];
+  } | null>(null);
 
   useEffect(() => {
     setItemsState(items);
   }, [items]);
+
+  useEffect(() => {
+    setTripVersionState(trip.version);
+  }, [trip.version]);
+
+  useEffect(() => {
+    setTransitLegsState(initialTransitLegs);
+  }, [initialTransitLegs]);
 
   useEffect(() => {
     setCommentCountsByItemId(initialCommentCounts);
@@ -372,6 +398,14 @@ export function TripItineraryWorkspace({
       ).length,
     [itemsState],
   );
+
+  const transitLegByPairKey = useMemo(() => {
+    const map = new Map<string, TripTransitLegRecord>();
+    for (const leg of transitLegsState) {
+      map.set(`${leg.fromItemId}::${leg.toItemId}`, leg);
+    }
+    return map;
+  }, [transitLegsState]);
 
   const defaultMapCenter = useMemo(() => {
     const firstPinned = itemsState.find((item) =>
@@ -1737,36 +1771,49 @@ export function TripItineraryWorkspace({
                           ) : (
                             <div className="space-y-2">
                               {dayItems.map((item, index) => {
+                                const prevItem =
+                                  index > 0 ? dayItems[index - 1]! : null;
                                 const legFromPrev =
                                   distanceAnalysis.legByToItemId[item.id];
+                                const structuredLeg = prevItem
+                                  ? (transitLegByPairKey.get(
+                                      `${prevItem.id}::${item.id}`,
+                                    ) ?? null)
+                                  : null;
                                 return (
                                   <div key={item.id} className="space-y-1.5">
-                                    {legFromPrev ? (
-                                      <div
-                                        data-testid="day-leg-distance"
-                                        className="flex flex-wrap items-center gap-2 pl-3 font-mono text-[11px] text-muted-foreground tabular-nums"
-                                      >
-                                        <span>
-                                          ↓ 直線約{" "}
-                                          {formatDistanceKm(
-                                            legFromPrev.distanceKm,
-                                          )}
-                                        </span>
-                                        {legFromPrev.hint ? (
-                                          <span
-                                            style={{
-                                              color: "var(--stamp-attraction)",
-                                              borderColor:
-                                                "color-mix(in srgb, var(--stamp-attraction) 40%, transparent)",
-                                              backgroundColor:
-                                                "color-mix(in srgb, var(--stamp-attraction) 10%, transparent)",
-                                            }}
-                                            className="rounded-sm border px-1.5 py-0.5 font-sans text-[10px] font-medium"
-                                          >
-                                            {legFromPrev.hint}
-                                          </span>
-                                        ) : null}
-                                      </div>
+                                    {prevItem ? (
+                                      <TransitLegConnectorCard
+                                        fromItem={prevItem}
+                                        toItem={item}
+                                        leg={structuredLeg}
+                                        weather={dayWeather}
+                                        calendarDate={calendarDate}
+                                        tripTimezone={trip.timezone}
+                                        isToday={isToday}
+                                        canEdit={effectiveCanEdit}
+                                        isArchived={isArchived}
+                                        legDistanceHint={legFromPrev?.hint ?? null}
+                                        fallbackDistanceKm={
+                                          legFromPrev?.distanceKm ?? null
+                                        }
+                                        onEditLeg={() =>
+                                          setEditingLegContext({
+                                            fromItem: prevItem,
+                                            toItem: item,
+                                            leg: structuredLeg,
+                                          })
+                                        }
+                                        onOpenStationCard={(targetLeg) =>
+                                          setStationCardLeg(targetLeg)
+                                        }
+                                        onOpenApplyBackup={(targetLeg) =>
+                                          setApplyBackupContext({
+                                            leg: targetLeg,
+                                            dayItems,
+                                          })
+                                        }
+                                      />
                                     ) : null}
                                     <SortableStubCard
                                       item={item}
@@ -1954,11 +2001,11 @@ export function TripItineraryWorkspace({
             }
           }}
           tripId={trip.id}
-          tripVersion={trip.version}
+          tripVersion={tripVersionState}
           dayNumber={rippleShiftDay.dayNumber}
           dayId={rippleShiftDay.id}
           dayItems={scheduledByDayId.get(rippleShiftDay.id) ?? []}
-          onShifted={(updatedItems) => {
+          onShifted={(updatedItems, newTripVersion) => {
             const updatedById = new Map(
               updatedItems.map((updated) => [updated.id, updated]),
             );
@@ -1968,6 +2015,7 @@ export function TripItineraryWorkspace({
                 return updated ? { ...existing, ...updated } : existing;
               }),
             );
+            setTripVersionState(newTripVersion);
             router.refresh();
           }}
         />
@@ -2022,6 +2070,79 @@ export function TripItineraryWorkspace({
                 (prev[result.restoredDayId] ?? 0) + 1,
             }));
           }
+          router.refresh();
+        }}
+      />
+
+      <TransitLegEditorDialog
+        open={Boolean(editingLegContext)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setEditingLegContext(null);
+          }
+        }}
+        tripId={trip.id}
+        fromItem={editingLegContext?.fromItem ?? null}
+        toItem={editingLegContext?.toItem ?? null}
+        existingLeg={editingLegContext?.leg ?? null}
+        onSaved={(savedLeg) => {
+          setTransitLegsState((prev) => {
+            const idx = prev.findIndex((l) => l.id === savedLeg.id);
+            if (idx >= 0) {
+              const next = [...prev];
+              next[idx] = savedLeg;
+              return next;
+            }
+            return [...prev, savedLeg];
+          });
+          router.refresh();
+        }}
+        onDeleted={(deletedLegId) => {
+          setTransitLegsState((prev) =>
+            prev.filter((l) => l.id !== deletedLegId),
+          );
+          router.refresh();
+        }}
+      />
+
+      <BilingualStationCardDialog
+        open={Boolean(stationCardLeg)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setStationCardLeg(null);
+          }
+        }}
+        leg={stationCardLeg}
+        destination={trip.destination}
+      />
+
+      <ApplyBackupTransitDialog
+        open={Boolean(applyBackupContext)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setApplyBackupContext(null);
+          }
+        }}
+        tripId={trip.id}
+        tripVersion={tripVersionState}
+        leg={applyBackupContext?.leg ?? null}
+        dayItems={applyBackupContext?.dayItems ?? []}
+        onApplied={(result) => {
+          setTransitLegsState((prev) =>
+            prev.map((l) => (l.id === result.leg.id ? result.leg : l)),
+          );
+          if (result.items.length > 0) {
+            const updatedById = new Map(
+              result.items.map((updated) => [updated.id, updated]),
+            );
+            setItemsState((prev) =>
+              prev.map((existing) => {
+                const updated = updatedById.get(existing.id);
+                return updated ? { ...existing, ...updated } : existing;
+              }),
+            );
+          }
+          setTripVersionState(result.trip.version);
           router.refresh();
         }}
       />

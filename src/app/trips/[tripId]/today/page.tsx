@@ -12,6 +12,7 @@ import { AppError } from "@/services/errors";
 import { getTripItinerary } from "@/services/itinerary";
 import { listTripVisibleItineraryNotes } from "@/services/itinerary-notes";
 import { getTripTicketsOverview } from "@/services/tickets";
+import { listTripTransitLegs } from "@/services/transit-legs";
 
 export const dynamic = "force-dynamic";
 
@@ -30,11 +31,13 @@ export default async function TodayViewPage({ params }: TodayViewPageProps) {
   let data;
   let notes;
   let ticketsOverview;
+  let transitLegs;
   try {
-    [data, notes, ticketsOverview] = await Promise.all([
+    [data, notes, ticketsOverview, transitLegs] = await Promise.all([
       getTripItinerary(session.user.id, tripId),
       listTripVisibleItineraryNotes(session.user.id, tripId),
       getTripTicketsOverview(session.user.id, tripId),
+      listTripTransitLegs(session.user.id, tripId),
     ]);
   } catch (error) {
     if (error instanceof AppError && error.code === "NOT_FOUND") {
@@ -120,6 +123,7 @@ export default async function TodayViewPage({ params }: TodayViewPageProps) {
         role={role}
         currentUserId={session.user.id}
         initialNotes={notes}
+        initialTransitLegs={transitLegs}
         immigrationCardData={immigrationCardData}
         isArchived={isArchived}
       />

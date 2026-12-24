@@ -103,7 +103,7 @@
 
 ### 1. 分層與測試紀律
 - **純商業邏輯層**：`src/services/*` 嚴禁 `import` 任何 `next/*` 模組（包含 `next/headers`、`next/cache`、`next/navigation`、`next/server`）；所有 Request 上下文、時區或背景執行回呼由 Route Handler／Server Action 注入。
-- **累加式 Drizzle Migration**：嚴禁修改既有 `drizzle/0000`–`0012`（`0000`–`0011` 為 M1/M2 已套用檔案，`0012` 保留不啟用並維持凍結）；M3 嚴格依編號保留表累加 `0013`–`0018`。
+- **累加式 Drizzle Migration**：嚴禁修改既有 `drizzle/0000`–`0012`（`0000`–`0011` 為 M1/M2 已套用檔案，`0012` 保留不啟用並維持凍結）；M3 嚴格依編號保留表累加 `0013`–`0019`。
 - **測試資料庫隔離與 CI 零外網**：所有 Vitest DB 整合測試與 Playwright E2E 必須嚴格連線至 `TEST_DATABASE_URL`（誤指 `DATABASE_URL` 立即 fail-fast），測試結束必須呼叫 `pool.end()`；Playwright 與 Vitest 全程 Mock／攔截外部 HTTP（OSM、Open-Meteo、Frankfurter、Google Maps、VAPID Push 端點）；全倉須通過 `gitleaks` 密鑰掃描。
 
 ### 2. HTTP 狀態碼契約
@@ -163,8 +163,9 @@
 | **`0015`** | **PR #3** | 公數現金袋與流水表、個人唱錢批次表、分帳組合模板表 |
 | **無** | **PR #3.5** | 純前端手機版行程導覽升級（吸頂日期索引列、頂層分段切換與全覽摺疊），無新增資料表或欄位 |
 | **`0016`** | **PR #4** | 行程留言與提及表、投票與選項／選票表、待辦負責人與截止日、`trip_day_snapshots` |
-| **`0017`** | **PR #5** | 站內通知表、Web Push 訂閱表、通知與靜音偏好欄位 |
-| **`0018`** | **PR #6** | `offline_mutations`（`user_id` ＋ `client_mutation_id` 唯一約束冪等防重表） |
+| **`0017`** | **PR #4.5** | `trip_transit_legs`（點對點交通銜接、雙語站牌、備用下一班班次與 `(tripId, fromItemId, toItemId)` 唯一約束） |
+| **`0018`** | **PR #5** | 站內通知表、Web Push 訂閱表、通知與靜音偏好欄位 |
+| **`0019`** | **PR #6** | `offline_mutations`（`user_id` ＋ `client_mutation_id` 唯一約束冪等防重表） |
 | **無** | **PR #7** | 純唯讀統計查詢、SVG／Canvas 匯出與 KML／GeoJSON／藍圖複製，不新增資料表 |
 | **無** | **PR #8** | M3 全流程測試、390px 壓測與文件收尾（視查詢健檢需求僅可補純索引，原則無新增） |
 
@@ -179,8 +180,9 @@
 | **PR #3** | `feat/m3-pr-3-cash-kitty-fx`｜公數現金袋、分批唱錢匯率與支出統計 | 團隊公數現金袋與流水、個人分批唱錢加權平均匯率庫（嚴格 Anti-IDOR）、匯率與退稅速算機、常用分帳組合模板、支出分類與每日預算圖表 | `0015` | 已完成 |
 | **PR #3.5** | `feat/m3-pr3.5-mobile-itinerary-nav`｜手機版行程導覽升級 | 頂層 `[行程時間軸]`／`[靈感池 · N]` 分段切換、吸頂手帳日期索引列（含今日自動對焦）、URL Query 狀態記憶與降級、全覽單日摺疊摘要卡與「全部收合／展開」、`Cmd+K` 跨視圖跳轉相容 | 無 | 已完成 |
 | **PR #4** | `feat/m3-pr4-collab-polls-snapshots`｜行程留言、多選一投票、任務指派與單日快照 | 單項留言串與 `@成員` 提及、多選一方案投票與排入行程、待辦負責人與截止日＋準備進度、單日行程快照（上限 3 份 FIFO，新增項移入 Plan B） | `0016` | 已完成 |
-| **PR #5** | `feat/m3-pr-5-notifications-web-push`｜站內通知中心與原生 Web Push（VAPID） | 站內通知中心與未讀計數、VAPID Web Push 訂閱管理、個人／裝置時區夜間靜音、`after()` 背景發送與 `404`/`410` 清理、登出解除訂閱 | `0017` | 待開發 |
-| **PR #6** | `feat/m3-pr-6-flight-offline-sync`｜飛航離線寫入佇列與登機前預載 | 按 `userId` 分區之 IndexedDB 寫入佇列（限 5 項操作）、登機前一鍵預載（`OFFLINE READY`、禁抓 OSM 瓦片）、前景重放、`offline_mutations` 冪等、衝突調解抽屜、登出全清 | `0018` | 待開發 |
+| **PR #4.5** | `feat/m3-pr4.5-transit-assistant`｜點對點交通銜接與轉乘助手（方案 A） | `trip_transit_legs` 結構化銜接與備用班次、天氣感知推薦與 `1.35×` 緩衝倍率、轉乘緩衝防呆警示章、`isTimeLocked` 升級警示、即時查車網頁深連（Naver Map Web / Google Maps Transit / Yahoo! 乘換案內）、`.scanner-safe` 雙語站牌卡、原子「改搭下一班」連動 PR #2 ADR-3 順延 | `0017` | 已完成 |
+| **PR #5** | `feat/m3-pr-5-notifications-web-push`｜站內通知中心與原生 Web Push（VAPID） | 站內通知中心與未讀計數、VAPID Web Push 訂閱管理、個人／裝置時區夜間靜音、`after()` 背景發送與 `404`/`410` 清理、登出解除訂閱 | `0018` | 待開發 |
+| **PR #6** | `feat/m3-pr-6-flight-offline-sync`｜飛航離線寫入佇列與登機前預載 | 按 `userId` 分區之 IndexedDB 寫入佇列（限 5 項操作）、登機前一鍵預載（`OFFLINE READY`、禁抓 OSM 瓦片）、前景重放、`offline_mutations` 冪等、衝突調解抽屜、登出全清 | `0019` | 待開發 |
 | **PR #7** | `feat/m3-pr-7-passport-recap-export`｜旅遊護照、票根回顧圖匯出與 KML／GeoJSON | 跨旅程數碼護照（累計天數、靜態 IATA 飛行公里數、SVG 城市印章牆、足跡地圖）、純前端多版型票根回顧 PNG 匯出（含 IG Story 9:16 與 `navigator.share`）、KML／GeoJSON 與藍圖複製 | 無 | 待開發 |
 | **PR #8** | `feat/m3-pr-8-v3-hardening-e2e`｜v3.0 整合測試、390px 壓測與文件收尾 | 全套 M3 單元／整合／Playwright E2E 回歸（100% Mock 外部 API 與推播）、查詢效能健檢、390px 壓測、`README.md` 與 `v3.0.0` 封板 | 無 | 待開發 |
 
@@ -190,7 +192,8 @@
 - [x] **PR #3**：公數現金袋、分批唱錢匯率與支出統計（Migration `0015`）
 - [x] **PR #3.5**：手機版行程導覽升級（吸頂日期索引列、靈感池獨立切換與全覽每日摺疊）（無 Migration）
 - [x] **PR #4**：行程留言、多選一投票、任務指派與單日快照（Migration `0016`）
-- [ ] **PR #5**：站內通知中心與原生 Web Push（VAPID）（Migration `0017`）
-- [ ] **PR #6**：飛航離線寫入佇列與登機前預載（Migration `0018`）
+- [x] **PR #4.5**：點對點交通銜接與轉乘助手 — 方案 A（Migration `0017`）
+- [ ] **PR #5**：站內通知中心與原生 Web Push（VAPID）（Migration `0018`）
+- [ ] **PR #6**：飛航離線寫入佇列與登機前預載（Migration `0019`）
 - [ ] **PR #7**：旅遊護照、票根回顧圖匯出與 KML／GeoJSON（無 Migration）
 - [ ] **PR #8**：v3.0 整合測試、390px 壓測與文件收尾（無 Migration）

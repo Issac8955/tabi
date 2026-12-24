@@ -15,6 +15,7 @@ import { listTripCommentCounts } from "@/services/itinerary-comments";
 import { getTripPackingList } from "@/services/packing";
 import { listTripPins } from "@/services/pins";
 import { listTripPolls } from "@/services/trip-polls";
+import { listTripTransitLegs } from "@/services/transit-legs";
 
 export const dynamic = "force-dynamic";
 
@@ -40,8 +41,9 @@ export default async function TripDetailPage({
   let polls;
   let commentCounts;
   let packingOverview;
+  let transitLegs;
   try {
-    [data, pins, members, polls, commentCounts, packingOverview] =
+    [data, pins, members, polls, commentCounts, packingOverview, transitLegs] =
       await Promise.all([
         getTripItinerary(session.user.id, tripId),
         listTripPins(session.user.id, tripId),
@@ -49,6 +51,7 @@ export default async function TripDetailPage({
         listTripPolls(session.user.id, tripId),
         listTripCommentCounts(session.user.id, tripId),
         getTripPackingList(session.user.id, tripId),
+        listTripTransitLegs(session.user.id, tripId),
       ]);
   } catch (error) {
     if (error instanceof AppError && error.code === "NOT_FOUND") {
@@ -153,6 +156,7 @@ export default async function TripDetailPage({
           isTripOwner={role === "owner"}
           initialPolls={polls}
           initialCommentCounts={commentCounts}
+          initialTransitLegs={transitLegs}
           initialSearchParams={{
             view: resolvedSearchParams.view,
             day: resolvedSearchParams.day,

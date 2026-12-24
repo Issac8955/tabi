@@ -188,6 +188,15 @@ export type ItineraryNoteVisibility =
 export const TRIP_POLL_STATUSES = ["open", "closed", "resolved"] as const;
 export type TripPollStatus = (typeof TRIP_POLL_STATUSES)[number];
 
+export const TRANSIT_LEG_MODES = [
+  "walk",
+  "transit",
+  "taxi",
+  "drive",
+  "shuttle",
+] as const;
+export type TransitLegMode = (typeof TRANSIT_LEG_MODES)[number];
+
 export interface DaySnapshotItemData {
   originalItemId: string;
   title: string;
@@ -1551,6 +1560,122 @@ export const tripDaySnapshots = pgTable(
     check(
       "trip_day_snapshots_label_length_check",
       sql`(${table.label} IS NULL OR char_length(${table.label}) <= 120)`,
+    ),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// M3 PR #4.5: Point-to-Point Transit Connections & Transfer Assistant
+// ---------------------------------------------------------------------------
+
+export const tripTransitLegs = pgTable(
+  "trip_transit_legs",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    tripId: text("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    fromItemId: text("from_item_id")
+      .notNull()
+      .references(() => itineraryItems.id, { onDelete: "cascade" }),
+    toItemId: text("to_item_id")
+      .notNull()
+      .references(() => itineraryItems.id, { onDelete: "cascade" }),
+    mode: text("mode")
+      .$type<TransitLegMode>()
+      .default("transit")
+      .notNull(),
+    lineName: text("line_name"),
+    platform: text("platform"),
+    departureStation: text("departure_station"),
+    departureStationLocal: text("departure_station_local"),
+    arrivalStation: text("arrival_station"),
+    arrivalStationLocal: text("arrival_station_local"),
+    plannedDepartureTime: text("planned_departure_time"),
+    plannedArrivalTime: text("planned_arrival_time"),
+    backupDepartureTime: text("backup_departure_time"),
+    backupArrivalTime: text("backup_arrival_time"),
+    estimatedMinutes: integer("estimated_minutes"),
+    fareNote: text("fare_note"),
+    note: text("note"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("trip_transit_legs_trip_idx").on(table.tripId),
+    index("trip_transit_legs_from_item_idx").on(table.fromItemId),
+    index("trip_transit_legs_to_item_idx").on(table.toItemId),
+    uniqueIndex("trip_transit_legs_trip_from_to_unique").on(
+      table.tripId,
+      table.fromItemId,
+      table.toItemId,
+    ),
+    check(
+      "trip_transit_legs_distinct_items",
+      sql`${table.fromItemId} <> ${table.toItemId}`,
+    ),
+    check(
+      "trip_transit_legs_mode_check",
+      sql`${table.mode} IN ('walk', 'transit', 'taxi', 'drive', 'shuttle')`,
+    ),
+    check(
+      "trip_transit_legs_estimated_minutes_check",
+      sql`(${table.estimatedMinutes} IS NULL OR (${table.estimatedMinutes} > 0 AND ${table.estimatedMinutes} <= 1440))`,
+    ),
+    check(
+      "trip_transit_legs_planned_dep_format",
+      sql`(${table.plannedDepartureTime} IS NULL OR ${table.plannedDepartureTime} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$')`,
+    ),
+    check(
+      "trip_transit_legs_planned_arr_format",
+      sql`(${table.plannedArrivalTime} IS NULL OR ${table.plannedArrivalTime} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$')`,
+    ),
+    check(
+      "trip_transit_legs_backup_dep_format",
+      sql`(${table.backupDepartureTime} IS NULL OR ${table.backupDepartureTime} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$')`,
+    ),
+    check(
+      "trip_transit_legs_backup_arr_format",
+      sql`(${table.backupArrivalTime} IS NULL OR ${table.backupArrivalTime} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$')`,
+    ),
+    check(
+      "trip_transit_legs_line_name_length_check",
+      sql`(${table.lineName} IS NULL OR char_length(${table.lineName}) <= 120)`,
+    ),
+    check(
+      "trip_transit_legs_platform_length_check",
+      sql`(${table.platform} IS NULL OR char_length(${table.platform}) <= 60)`,
+    ),
+    check(
+      "trip_transit_legs_dep_station_length_check",
+      sql`(${table.departureStation} IS NULL OR char_length(${table.departureStation}) <= 120)`,
+    ),
+    check(
+      "trip_transit_legs_dep_station_local_length_check",
+      sql`(${table.departureStationLocal} IS NULL OR char_length(${table.departureStationLocal}) <= 120)`,
+    ),
+    check(
+      "trip_transit_legs_arr_station_length_check",
+      sql`(${table.arrivalStation} IS NULL OR char_length(${table.arrivalStation}) <= 120)`,
+    ),
+    check(
+      "trip_transit_legs_arr_station_local_length_check",
+      sql`(${table.arrivalStationLocal} IS NULL OR char_length(${table.arrivalStationLocal}) <= 120)`,
+    ),
+    check(
+      "trip_transit_legs_fare_note_length_check",
+      sql`(${table.fareNote} IS NULL OR char_length(${table.fareNote}) <= 100)`,
+    ),
+    check(
+      "trip_transit_legs_note_length_check",
+      sql`(${table.note} IS NULL OR char_length(${table.note}) <= 300)`,
     ),
   ],
 );

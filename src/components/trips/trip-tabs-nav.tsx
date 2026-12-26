@@ -366,7 +366,7 @@ export function TripTabsNav({
 
               <ThemeSwitcher compact />
 
-              <NotificationBell />
+              <NotificationBell compact />
 
               <Button
                 asChild

@@ -23,23 +23,206 @@ const TEST_MOCK_P256DH = Buffer.concat([
 
 const TEST_MOCK_AUTH = Buffer.alloc(16, 0x33).toString("base64url");
 
-async function assertMinTouchTarget(
+async function assertBellToolbarAlignment(
+  page: Page,
+  options: {
+    neighborTestId: string;
+    expectedPx: number;
+    requireSameRow?: boolean;
+  },
+): Promise<void> {
+  const { neighborTestId, expectedPx, requireSameRow = false } = options;
+  const bell = page.getByTestId("notification-bell-button");
+  const neighbor = page.getByTestId(neighborTestId);
+  await expect(bell).toBeVisible();
+  await expect(neighbor).toBeVisible();
+
+  // Measure both elements synchronously in the same animation frame so CSS entrance
+  // transforms (e.g., `tabi-page-enter` translateY) cannot shift coordinates between reads.
+  const metrics = await page.evaluate((targetNeighborTestId) => {
+    const bellEl = document.querySelector(
+      '[data-testid="notification-bell-button"]',
+    );
+    const neighborEl = document.querySelector(
+      `[data-testid="${targetNeighborTestId}"]`,
+    );
+    if (!bellEl || !neighborEl) {
+      return null;
+    }
+
+    const bellRect = bellEl.getBoundingClientRect();
+    const neighborRect = neighborEl.getBoundingClientRect();
+    const bellMidY = bellRect.top + bellRect.height / 2;
+    const neighborMidY = neighborRect.top + neighborRect.height / 2;
+
+    let sameRowDelta: number | null = null;
+    const parent = bellEl.parentElement;
+    if (parent) {
+      for (const child of Array.from(parent.children)) {
+        if (child === bellEl) {
+          continue;
+        }
+        const rect = child.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) {
+          continue;
+        }
+        const midY = rect.top + rect.height / 2;
+        if (Math.abs(midY - bellMidY) < bellRect.height / 2) {
+          const delta = Math.abs(midY - bellMidY);
+          if (sameRowDelta === null || delta < sameRowDelta) {
+            sameRowDelta = delta;
+          }
+        }
+      }
+    }
+
+    return {
+      bell: {
+        width: bellRect.width,
+        height: bellRect.height,
+        centerY: bellMidY,
+      },
+      neighbor: {
+        width: neighborRect.width,
+        height: neighborRect.height,
+        centerY: neighborMidY,
+      },
+      sameRowDelta,
+    };
+  }, neighborTestId);
+
+  expect(
+    metrics,
+    `Expected DOM rects for notification-bell-button and ${neighborTestId}`,
+  ).not.toBeNull();
+
+  expect(
+    Math.abs(metrics!.bell.height - expectedPx),
+    `Expected notification-bell-button height ~${expectedPx}px, got ${metrics!.bell.height}`,
+  ).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(metrics!.bell.width - expectedPx),
+    `Expected notification-bell-button width ~${expectedPx}px, got ${metrics!.bell.width}`,
+  ).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(metrics!.bell.height - metrics!.neighbor.height),
+    `Expected notification-bell-button height (${metrics!.bell.height}px) to match ${neighborTestId} (${metrics!.neighbor.height}px)`,
+  ).toBeLessThanOrEqual(1);
+
+  const sameRowAsNeighbor =
+    Math.abs(metrics!.bell.centerY - metrics!.neighbor.centerY) <
+    metrics!.bell.height / 2;
+
+  if (requireSameRow || sameRowAsNeighbor) {
+    expect(
+      Math.abs(metrics!.bell.centerY - metrics!.neighbor.centerY),
+      `Expected notification-bell-button (centerY=${metrics!.bell.centerY}) to align vertically with ${neighborTestId} (centerY=${metrics!.neighbor.centerY})`,
+    ).toBeLessThanOrEqual(1);
+  } else {
+    expect(
+      metrics!.sameRowDelta,
+      "Expected at least one visible sibling on the same toolbar row as notification-bell-button",
+    ).not.toBeNull();
+    expect(
+      metrics!.sameRowDelta!,
+      `Expected notification-bell-button to align vertically on its wrapped row (delta=${metrics!.sameRowDelta})`,
+    ).toBeLessThanOrEqual(1);
+  }
+}
+
+async function assertMobilePseudoTouchTarget(
   page: Page,
   testId: string,
   minPx = 44,
 ): Promise<void> {
   const locator = page.getByTestId(testId);
   await expect(locator).toBeVisible();
-  const box = await locator.boundingBox();
-  expect(box, `Expected boundingBox for ${testId}`).not.toBeNull();
+  const pseudo = await locator.evaluate((el) => {
+    const style = window.getComputedStyle(el, "::after");
+    return {
+      content: style.content,
+      display: style.display,
+      width: Number.parseFloat(style.width),
+      height: Number.parseFloat(style.height),
+    };
+  });
   expect(
-    box!.width,
-    `Expected ${testId} width >= ${minPx}px, got ${box!.width}`,
+    pseudo.content,
+    `Expected ${testId}::after to have non-none content`,
+  ).not.toBe("none");
+  expect(
+    pseudo.display,
+    `Expected ${testId}::after to be rendered on mobile`,
+  ).not.toBe("none");
+  expect(
+    pseudo.width,
+    `Expected ${testId}::after width >= ${minPx}px, got ${pseudo.width}`,
   ).toBeGreaterThanOrEqual(minPx);
   expect(
-    box!.height,
-    `Expected ${testId} height >= ${minPx}px, got ${box!.height}`,
+    pseudo.height,
+    `Expected ${testId}::after height >= ${minPx}px, got ${pseudo.height}`,
   ).toBeGreaterThanOrEqual(minPx);
+}
+
+async function assertUnreadBadgeNotClipped(page: Page): Promise<void> {
+  const badge = page.getByTestId("notification-unread-badge");
+  await expect(badge).toBeVisible();
+
+  const box = await badge.boundingBox();
+  expect(
+    box,
+    "Expected boundingBox for notification-unread-badge",
+  ).not.toBeNull();
+  expect(box!.width).toBeGreaterThanOrEqual(16);
+  expect(box!.height).toBeGreaterThanOrEqual(16);
+
+  const viewport = page.viewportSize();
+  if (viewport) {
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.y).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width + 0.5);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height + 0.5);
+  }
+
+  const clippingAncestor = await badge.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    let parent = el.parentElement;
+    while (parent) {
+      const style = window.getComputedStyle(parent);
+      const pRect = parent.getBoundingClientRect();
+      if (
+        /(hidden|clip|scroll|auto)/.test(style.overflowX) &&
+        (rect.left < pRect.left - 0.5 || rect.right > pRect.right + 0.5)
+      ) {
+        return {
+          axis: "x",
+          tag: parent.tagName,
+          className: parent.className,
+          rect: { left: rect.left, right: rect.right },
+          pRect: { left: pRect.left, right: pRect.right },
+        };
+      }
+      if (
+        /(hidden|clip|scroll|auto)/.test(style.overflowY) &&
+        (rect.top < pRect.top - 0.5 || rect.bottom > pRect.bottom + 0.5)
+      ) {
+        return {
+          axis: "y",
+          tag: parent.tagName,
+          className: parent.className,
+          rect: { top: rect.top, bottom: rect.bottom },
+          pRect: { top: pRect.top, bottom: pRect.bottom },
+        };
+      }
+      parent = parent.parentElement;
+    }
+    return null;
+  });
+
+  expect(
+    clippingAncestor,
+    `Expected notification-unread-badge not to be clipped by any ancestor, clipped by: ${JSON.stringify(clippingAncestor)}`,
+  ).toBeNull();
 }
 
 test.describe("M3 PR #5: Notification Center, Quiet Hours & Web Push Lifecycle", () => {
@@ -177,13 +360,18 @@ test.describe("M3 PR #5: Notification Center, Quiet Hours & Web Push Lifecycle",
 
       // Member B reloads trip page and inspects Notification Bell & Drawer
       await pageB.reload();
-      await assertMinTouchTarget(pageB, "notification-bell-button", 44);
+      await assertBellToolbarAlignment(pageB, {
+        neighborTestId: "trip-search-trigger",
+        expectedPx: 28,
+        requireSameRow: true,
+      });
 
       const badge = pageB.getByTestId("notification-unread-badge");
       await expect(badge).toBeVisible();
       await expect
         .poll(async () => Number((await badge.textContent())?.trim() ?? "0"))
         .toBeGreaterThanOrEqual(2);
+      await assertUnreadBadgeNotClipped(pageB);
       const initialUnread = Number((await badge.textContent())?.trim() ?? "0");
 
       await pageB.getByTestId("notification-bell-button").click();
@@ -240,6 +428,12 @@ test.describe("M3 PR #5: Notification Center, Quiet Hours & Web Push Lifecycle",
       name: "Prefs Traveler",
       email: "m3-pr5-prefs@example.com",
       password: "TravelerPr5Password123!",
+    });
+
+    await assertBellToolbarAlignment(page, {
+      neighborTestId: "nav-templates-link",
+      expectedPx: 32,
+      requireSameRow: true,
     });
 
     await page.getByTestId("notification-bell-button").click();
@@ -477,10 +671,41 @@ test.describe("M3 PR #5: Notification Center, Quiet Hours & Web Push Lifecycle",
     expect(mockHandle.unmockedExternalRequests).toEqual([]);
   });
 
-  test("maintains zero horizontal overflow and >=44px touch targets at 390px in both light and dark themes", async ({
+  test("aligns notification bell with toolbar buttons, preserves >=44px mobile touch area, prevents badge clipping, and maintains zero horizontal overflow at 390px in both light and dark themes", async ({
     page,
   }) => {
     const mockHandle = await installExternalApiMocks(page);
+
+    // Augment unreadCount when empty so the unread badge is rendered and checked for clipping on 390px viewports
+    await page.route("**/api/notifications?*", async (route) => {
+      if (route.request().method() !== "GET") {
+        await route.continue();
+        return;
+      }
+      const response = await route.fetch();
+      const rawText = await response.text();
+      try {
+        const parsed = JSON.parse(rawText) as {
+          ok?: boolean;
+          data?: { unreadCount?: number; [key: string]: unknown };
+        };
+        if (parsed.ok && parsed.data && (parsed.data.unreadCount ?? 0) === 0) {
+          parsed.data.unreadCount = 3;
+        }
+        await route.fulfill({
+          status: response.status(),
+          headers: response.headers(),
+          contentType: "application/json",
+          body: JSON.stringify(parsed),
+        });
+      } catch {
+        await route.fulfill({
+          status: response.status(),
+          headers: response.headers(),
+          body: rawText,
+        });
+      }
+    });
 
     await page.setViewportSize({ width: 390, height: 844 });
 
@@ -491,7 +716,12 @@ test.describe("M3 PR #5: Notification Center, Quiet Hours & Web Push Lifecycle",
     });
 
     // 1. /trips in Light theme
-    await assertMinTouchTarget(page, "notification-bell-button", 44);
+    await assertBellToolbarAlignment(page, {
+      neighborTestId: "nav-templates-link",
+      expectedPx: 32,
+    });
+    await assertMobilePseudoTouchTarget(page, "notification-bell-button", 44);
+    await assertUnreadBadgeNotClipped(page);
     await assertZeroHorizontalOverflow(page, "390px /trips light");
 
     await page.getByTestId("notification-bell-button").click();
@@ -517,6 +747,12 @@ test.describe("M3 PR #5: Notification Center, Quiet Hours & Web Push Lifecycle",
       .locator('[data-theme-option="dark"]')
       .click();
     await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    await assertBellToolbarAlignment(page, {
+      neighborTestId: "nav-templates-link",
+      expectedPx: 32,
+    });
+    await assertMobilePseudoTouchTarget(page, "notification-bell-button", 44);
+    await assertUnreadBadgeNotClipped(page);
     await assertZeroHorizontalOverflow(page, "390px /trips dark");
 
     await page.getByTestId("notification-bell-button").click();
@@ -544,7 +780,12 @@ test.describe("M3 PR #5: Notification Center, Quiet Hours & Web Push Lifecycle",
     });
     expect(tripId).toBeTruthy();
 
-    await assertMinTouchTarget(page, "notification-bell-button", 44);
+    await assertBellToolbarAlignment(page, {
+      neighborTestId: "trip-search-trigger",
+      expectedPx: 28,
+    });
+    await assertMobilePseudoTouchTarget(page, "notification-bell-button", 44);
+    await assertUnreadBadgeNotClipped(page);
     await assertZeroHorizontalOverflow(page, "390px /trips/[tripId] dark");
 
     await page.getByTestId("notification-bell-button").click();
@@ -571,6 +812,12 @@ test.describe("M3 PR #5: Notification Center, Quiet Hours & Web Push Lifecycle",
       .locator('[data-theme-option="light"]')
       .click();
     await expect(page.locator("html")).not.toHaveClass(/\bdark\b/);
+    await assertBellToolbarAlignment(page, {
+      neighborTestId: "trip-search-trigger",
+      expectedPx: 28,
+    });
+    await assertMobilePseudoTouchTarget(page, "notification-bell-button", 44);
+    await assertUnreadBadgeNotClipped(page);
     await assertZeroHorizontalOverflow(page, "390px /trips/[tripId] light");
 
     await page.getByTestId("notification-bell-button").click();

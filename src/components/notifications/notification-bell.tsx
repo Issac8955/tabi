@@ -39,7 +39,13 @@ function unwrapPayload<T>(
   return { ok: true, data };
 }
 
-export function NotificationBell({ className }: { className?: string }) {
+export function NotificationBell({
+  compact = false,
+  className,
+}: {
+  compact?: boolean;
+  className?: string;
+}) {
   const isOnline = useOnlineStatus();
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -265,22 +271,25 @@ export function NotificationBell({ className }: { className?: string }) {
       <Button
         type="button"
         variant="outline"
-        size="icon"
+        size="sm"
         aria-label="通知中心"
         aria-haspopup="dialog"
         aria-expanded={open}
         data-testid="notification-bell-button"
         onClick={() => setOpen(true)}
         className={cn(
-          "relative min-h-[44px] min-w-[44px] shrink-0 bg-surface",
+          "relative shrink-0 bg-surface p-0 [&_svg]:size-3.5 after:absolute after:content-[''] md:after:hidden",
+          compact
+            ? "h-7 w-7 after:-inset-[9px]"
+            : "h-8 w-8 after:-inset-[7px]",
           className,
         )}
       >
-        <Bell className="h-4 w-4" aria-hidden="true" />
+        <Bell className="h-3.5 w-3.5" aria-hidden="true" />
         {unreadCount > 0 ? (
           <span
             data-testid="notification-unread-badge"
-            className="pointer-events-none absolute right-1 top-1 inline-flex min-h-[16px] min-w-[16px] items-center justify-center rounded-sm bg-destructive px-1 font-mono text-[10px] font-semibold leading-none tabular-nums text-destructive-foreground"
+            className="pointer-events-none absolute -right-1.5 -top-1.5 z-10 inline-flex min-h-[16px] min-w-[16px] items-center justify-center rounded-sm bg-destructive px-1 font-mono text-[10px] font-semibold leading-none tabular-nums text-destructive-foreground ring-1 ring-card"
           >
             {badgeLabel}
           </span>

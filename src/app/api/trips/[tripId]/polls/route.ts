@@ -5,6 +5,7 @@ import {
   readJsonBody,
 } from "@/lib/api-response";
 import { getServerSession } from "@/lib/auth-session";
+import { scheduleWebPushDispatch } from "@/lib/push-dispatch";
 import { createTripPollSchema } from "@/lib/validations/polls";
 import { createTripPoll, listTripPolls } from "@/services/trip-polls";
 
@@ -43,7 +44,9 @@ export async function POST(request: Request, context: RouteContext) {
 
     const { tripId } = await context.params;
     const input = createTripPollSchema.parse(parsedJson.body);
-    const poll = await createTripPoll(session.user.id, tripId, input);
+    const poll = await createTripPoll(session.user.id, tripId, input, {
+      onPendingPush: scheduleWebPushDispatch,
+    });
     return apiJson({ poll }, 201);
   } catch (error) {
     return apiErrorResponse(error);

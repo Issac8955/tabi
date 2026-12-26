@@ -37,7 +37,15 @@ import {
   mergeTripLockedRates,
   type FxServiceDeps,
 } from "./fx";
+import {
+  buildSanitizedNotificationContent,
+  emitTripNotifications,
+  loadNotificationContext,
+  notifyPendingPushSafely,
+  type NotificationDispatchOptions,
+} from "./notifications";
 import { requireTripRole } from "./permissions";
+import type { PendingPushItem } from "./push";
 import type { TripRecord } from "./trips";
 
 export type ShoppingItemRow = typeof shoppingItems.$inferSelect;
@@ -448,7 +456,7 @@ export async function convertShoppingItemToExpense(
   tripId: string,
   itemId: string,
   rawInput: ConvertShoppingItemToExpenseInput = {},
-  deps?: FxServiceDeps,
+  deps?: FxServiceDeps & NotificationDispatchOptions,
 ): Promise<{ item: ShoppingItemDetail; expense: ExpenseDetail }> {
   const membership = await requireTripRole(userId, tripId, [
     "owner",
@@ -516,8 +524,9 @@ export async function convertShoppingItemToExpense(
     ? await fetchFrankfurterRates(tripPre.baseCurrency, deps)
     : null;
 
+  let pendingPushItems: PendingPushItem[] = [];
   try {
-    return await db.transaction(async (tx) => {
+    const result = await db.transaction(async (tx) => {
       const [lockedItem] = await tx
         .select()
         .from(shoppingItems)
@@ -637,8 +646,32 @@ export async function convertShoppingItemToExpense(
       }
 
       const item = await loadShoppingItemDetail(tx, tripId, itemId);
+
+      // Hard privacy guard: personal expenses MUST emit zero notifications and zero pushes.
+      if (!expense.isPersonal) {
+        const ctx = await loadNotificationContext(tx, tripId, userId);
+        const content = buildSanitizedNotificationContent({
+          type: "expense_added",
+          tripId,
+          tripTitle: ctx.tripTitle,
+          actorName: ctx.actorName,
+          expenseTitle: expense.title,
+          source: expense.kittyId ? "kitty_spend" : "expense",
+        });
+        const emitted = await emitTripNotifications({
+          tripId,
+          actorUserId: userId,
+          ...content,
+          tx,
+        });
+        pendingPushItems = emitted.pendingPushItems;
+      }
+
       return { item, expense };
     });
+
+    notifyPendingPushSafely(deps?.onPendingPush, pendingPushItems);
+    return result;
   } catch (error) {
     if (isPgUniqueViolation(error)) {
       throw new AppError("CONFLICT", "此購物項目已轉入分帳，請勿重複操作");

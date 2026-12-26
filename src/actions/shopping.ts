@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { ZodError } from "zod";
 import type { ActionResult } from "@/lib/action-result";
 import { getServerSession } from "@/lib/auth-session";
+import { scheduleWebPushDispatch } from "@/lib/push-dispatch";
 import {
   convertShoppingItemToExpenseSchema,
   createShoppingItemSchema,
@@ -147,6 +148,7 @@ export async function convertShoppingItemToExpenseAction(
       tripId,
       itemId,
       input,
+      { onPendingPush: scheduleWebPushDispatch },
     );
     revalidateShoppingAndExpenseRoutes(tripId);
     return { ok: true, data: result };

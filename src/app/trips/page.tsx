@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Compass, KeyRound, Luggage, Ticket } from "lucide-react";
 import { SignOutButton } from "@/components/auth/sign-out-button";
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import { ActiveUserGuard } from "@/components/pwa/active-user-guard";
 import { ThemeSwitcher } from "@/components/theme/theme-switcher";
 import { CreateTripDialog } from "@/components/trips/create-trip-dialog";
@@ -61,6 +62,7 @@ export default async function TripsPage() {
               </Link>
             </Button>
             <ThemeSwitcher compact />
+            <NotificationBell />
             <CreateTripDialog />
             <SignOutButton />
           </div>

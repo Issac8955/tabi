@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { ZodError } from "zod";
 import type { ActionResult } from "@/lib/action-result";
 import { getServerSession } from "@/lib/auth-session";
+import { scheduleWebPushDispatch } from "@/lib/push-dispatch";
 import {
   batchCreateItineraryItemsSchema,
   copyTripDaySchema,
@@ -124,6 +125,7 @@ export async function updateItineraryItemAction(
       tripId,
       itemId,
       input,
+      { onPendingPush: scheduleWebPushDispatch },
     );
     revalidateTripRoutes(tripId);
     return { ok: true, data: { item } };
@@ -458,6 +460,7 @@ export async function shiftTripDayScheduleAction(
       tripId,
       dayIdOrNumber,
       input,
+      { onPendingPush: scheduleWebPushDispatch },
     );
     revalidateTripRoutes(tripId);
     return { ok: true, data: result };

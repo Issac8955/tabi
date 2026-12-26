@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Banknote,
   BookmarkPlus,
@@ -327,24 +327,47 @@ export function ExpenseDialog({
   const [presetNameDraft, setPresetNameDraft] = useState("");
   const [isSavingPreset, setIsSavingPreset] = useState(false);
 
+  const initializedForOpenRef = useRef(false);
+  const lastEditingExpenseIdRef = useRef<string | null>(null);
+  const lastPrefillDraftRef = useRef<ExpensePrefillDraft | null>(null);
+
   useEffect(() => {
-    if (open) {
-      setErrorMessage(null);
-      setSavePresetOpen(false);
-      setPresetNameDraft("");
-      setForm(
-        buildInitialState({
-          baseCurrency,
-          defaultDate,
-          currentUserId,
-          members,
-          lockedFxRates,
-          cashKitties,
-          prefillDraft,
-          editingExpense,
-        }),
-      );
+    if (!open) {
+      initializedForOpenRef.current = false;
+      lastEditingExpenseIdRef.current = null;
+      lastPrefillDraftRef.current = null;
+      return;
     }
+
+    const editingId = editingExpense?.id ?? null;
+    const shouldReinitialize =
+      !initializedForOpenRef.current ||
+      lastEditingExpenseIdRef.current !== editingId ||
+      lastPrefillDraftRef.current !== prefillDraft;
+
+    if (!shouldReinitialize) {
+      return;
+    }
+
+    initializedForOpenRef.current = true;
+    lastEditingExpenseIdRef.current = editingId;
+    lastPrefillDraftRef.current = prefillDraft;
+
+    setErrorMessage(null);
+    setSavePresetOpen(false);
+    setPresetNameDraft("");
+    setForm(
+      buildInitialState({
+        baseCurrency,
+        defaultDate,
+        currentUserId,
+        members,
+        lockedFxRates,
+        cashKitties,
+        prefillDraft,
+        editingExpense,
+      }),
+    );
   }, [
     open,
     baseCurrency,

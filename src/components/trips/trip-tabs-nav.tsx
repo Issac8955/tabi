@@ -18,6 +18,7 @@ import {
   ShoppingBag,
   Ticket,
 } from "lucide-react";
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import { ThemeSwitcher } from "@/components/theme/theme-switcher";
 import { ActivityLogDrawer } from "@/components/trips/activity-log-drawer";
 import {
@@ -364,6 +365,8 @@ export function TripTabsNav({
               </Button>
 
               <ThemeSwitcher compact />
+
+              <NotificationBell compact />
 
               <Button
                 asChild

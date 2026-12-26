@@ -180,3 +180,120 @@ self.addEventListener("fetch", (event) => {
     );
   }
 });
+
+const NOTIFICATION_CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F]/;
+
+function sanitizeNotificationTargetPath(rawPath) {
+  if (typeof rawPath !== "string") {
+    return "/trips";
+  }
+
+  const trimmed = rawPath.trim();
+  if (
+    !trimmed ||
+    trimmed.length > 500 ||
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    trimmed.includes("\\") ||
+    NOTIFICATION_CONTROL_CHAR_PATTERN.test(trimmed)
+  ) {
+    return "/trips";
+  }
+
+  try {
+    const parsed = new URL(trimmed, self.location.origin);
+    if (parsed.origin !== self.location.origin) {
+      return "/trips";
+    }
+
+    const normalized = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    if (
+      !normalized.startsWith("/") ||
+      normalized.startsWith("//") ||
+      normalized.length > 500 ||
+      NOTIFICATION_CONTROL_CHAR_PATTERN.test(normalized)
+    ) {
+      return "/trips";
+    }
+
+    return normalized;
+  } catch {
+    return "/trips";
+  }
+}
+
+self.addEventListener("push", (event) => {
+  let payload = {};
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === "object") {
+        payload = parsed;
+      }
+    } catch {
+      try {
+        payload = { body: event.data.text() };
+      } catch {
+        payload = {};
+      }
+    }
+  }
+
+  const title =
+    typeof payload.title === "string" && payload.title.trim().length > 0
+      ? payload.title.trim().slice(0, 120)
+      : "Tabi 旅本";
+  const body =
+    typeof payload.body === "string" ? payload.body.trim().slice(0, 240) : "";
+  const targetPath = sanitizeNotificationTargetPath(payload.targetPath);
+
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: "/icon/192",
+      badge: "/icon/192",
+      data: { targetPath },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+
+  const rawPath = event.notification && event.notification.data
+    ? event.notification.data.targetPath
+    : undefined;
+  const targetPath = sanitizeNotificationTargetPath(rawPath);
+
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then(async (windowClients) => {
+        const sameOriginClient = windowClients.find((client) => {
+          try {
+            return new URL(client.url).origin === self.location.origin;
+          } catch {
+            return false;
+          }
+        });
+
+        if (sameOriginClient) {
+          if (typeof sameOriginClient.focus === "function") {
+            await sameOriginClient.focus();
+          }
+          if (typeof sameOriginClient.navigate === "function") {
+            try {
+              await sameOriginClient.navigate(targetPath);
+            } catch {
+              // Ignore navigate errors on already-focused or restricted windows
+            }
+          }
+          return;
+        }
+
+        if (typeof self.clients.openWindow === "function") {
+          await self.clients.openWindow(targetPath);
+        }
+      }),
+  );
+});

@@ -5,6 +5,7 @@ import {
   readJsonBody,
 } from "@/lib/api-response";
 import { getServerSession } from "@/lib/auth-session";
+import { scheduleWebPushDispatch } from "@/lib/push-dispatch";
 import { createItineraryCommentSchema } from "@/lib/validations/comments";
 import {
   createItineraryComment,
@@ -51,6 +52,7 @@ export async function POST(request: Request, context: RouteContext) {
       tripId,
       itemId,
       input,
+      { onPendingPush: scheduleWebPushDispatch },
     );
     return apiJson({ comment }, 201);
   } catch (error) {

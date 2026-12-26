@@ -5,6 +5,7 @@ import {
   readJsonBody,
 } from "@/lib/api-response";
 import { getServerSession } from "@/lib/auth-session";
+import { scheduleWebPushDispatch } from "@/lib/push-dispatch";
 import { shiftTripDayScheduleSchema } from "@/lib/validations/itinerary";
 import { shiftTripDaySchedule } from "@/services/itinerary";
 
@@ -33,6 +34,7 @@ export async function POST(request: Request, context: RouteContext) {
       tripId,
       dayId,
       input,
+      { onPendingPush: scheduleWebPushDispatch },
     );
     return apiJson(result, 200);
   } catch (error) {

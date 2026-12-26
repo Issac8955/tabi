@@ -5,6 +5,7 @@ import {
   readJsonBody,
 } from "@/lib/api-response";
 import { getServerSession } from "@/lib/auth-session";
+import { scheduleWebPushDispatch } from "@/lib/push-dispatch";
 import { createExpenseSchema } from "@/lib/validations/expense";
 import { createExpense, getTripExpensesOverview } from "@/services/expenses";
 
@@ -43,7 +44,9 @@ export async function POST(request: Request, context: RouteContext) {
 
     const { tripId } = await context.params;
     const input = createExpenseSchema.parse(parsedJson.body);
-    const expense = await createExpense(session.user.id, tripId, input);
+    const expense = await createExpense(session.user.id, tripId, input, {
+      onPendingPush: scheduleWebPushDispatch,
+    });
     return apiJson({ expense }, 201);
   } catch (error) {
     return apiErrorResponse(error);

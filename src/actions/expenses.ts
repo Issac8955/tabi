@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { ZodError } from "zod";
 import type { ActionResult } from "@/lib/action-result";
 import { getServerSession } from "@/lib/auth-session";
+import { scheduleWebPushDispatch } from "@/lib/push-dispatch";
 import {
   createCashKittyContributionSchema,
   createCashKittySchema,
@@ -111,7 +112,9 @@ export async function createExpenseAction(
     }
 
     const input = createExpenseSchema.parse(rawInput);
-    const expense = await createExpense(session.user.id, tripId, input);
+    const expense = await createExpense(session.user.id, tripId, input, {
+      onPendingPush: scheduleWebPushDispatch,
+    });
     revalidateExpenseRoutes(tripId);
     return { ok: true, data: { expense } };
   } catch (error) {
@@ -339,6 +342,7 @@ export async function createCashKittyContributionAction(
       tripId,
       kittyId,
       input,
+      { onPendingPush: scheduleWebPushDispatch },
     );
     revalidateExpenseRoutes(tripId);
     return { ok: true, data: { contribution } };

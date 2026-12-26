@@ -1,5 +1,6 @@
 import { apiError, apiErrorResponse, apiJson } from "@/lib/api-response";
 import { getServerSession } from "@/lib/auth-session";
+import { scheduleWebPushDispatch } from "@/lib/push-dispatch";
 import { applyBackupTransitLegSchema } from "@/lib/validations/transit-legs";
 import { applyBackupTransitLeg } from "@/services/transit-legs";
 
@@ -37,6 +38,7 @@ export async function POST(request: Request, context: RouteContext) {
       tripId,
       legId,
       input,
+      { onPendingPush: scheduleWebPushDispatch },
     );
     return apiJson(result, 200);
   } catch (error) {

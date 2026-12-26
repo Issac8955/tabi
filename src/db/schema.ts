@@ -197,6 +197,16 @@ export const TRANSIT_LEG_MODES = [
 ] as const;
 export type TransitLegMode = (typeof TRANSIT_LEG_MODES)[number];
 
+export const NOTIFICATION_TYPES = [
+  "itinerary_updated",
+  "expense_added",
+  "comment_mention",
+  "task_assigned",
+  "poll_created",
+  "poll_promoted",
+] as const;
+export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+
 export interface DaySnapshotItemData {
   originalItemId: string;
   title: string;
@@ -1676,6 +1686,136 @@ export const tripTransitLegs = pgTable(
     check(
       "trip_transit_legs_note_length_check",
       sql`(${table.note} IS NULL OR char_length(${table.note}) <= 300)`,
+    ),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// M3 PR #5: In-App Notification Center & Native Web Push (VAPID)
+// ---------------------------------------------------------------------------
+
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    tripId: text("trip_id").references(() => trips.id, {
+      onDelete: "cascade",
+    }),
+    actorUserId: text("actor_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    type: text("type").$type<NotificationType>().notNull(),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    targetPath: text("target_path").notNull(),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index("notifications_user_idx").on(table.userId),
+    index("notifications_trip_idx").on(table.tripId),
+    index("notifications_user_created_idx").on(
+      table.userId,
+      table.createdAt.desc(),
+    ),
+    check(
+      "notifications_type_check",
+      sql`${table.type} IN ('itinerary_updated', 'expense_added', 'comment_mention', 'task_assigned', 'poll_created', 'poll_promoted')`,
+    ),
+    check(
+      "notifications_title_length_check",
+      sql`char_length(${table.title}) BETWEEN 1 AND 120`,
+    ),
+    check(
+      "notifications_body_length_check",
+      sql`char_length(${table.body}) BETWEEN 1 AND 240`,
+    ),
+    check(
+      "notifications_target_path_check",
+      sql`${table.targetPath} LIKE '/%'`,
+    ),
+  ],
+);
+
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    userAgent: text("user_agent"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("push_subscriptions_user_idx").on(table.userId),
+    uniqueIndex("push_subscriptions_endpoint_unique").on(table.endpoint),
+    check(
+      "push_subscriptions_endpoint_https_check",
+      sql`${table.endpoint} ~* '^https://'`,
+    ),
+    check(
+      "push_subscriptions_p256dh_non_empty",
+      sql`char_length(${table.p256dh}) >= 1`,
+    ),
+    check(
+      "push_subscriptions_auth_non_empty",
+      sql`char_length(${table.auth}) >= 1`,
+    ),
+  ],
+);
+
+export const userNotificationPreferences = pgTable(
+  "user_notification_preferences",
+  {
+    userId: text("user_id")
+      .primaryKey()
+      .references(() => user.id, { onDelete: "cascade" }),
+    pushEnabled: boolean("push_enabled").default(true).notNull(),
+    notifyItinerary: boolean("notify_itinerary").default(true).notNull(),
+    notifyExpenses: boolean("notify_expenses").default(true).notNull(),
+    notifyMentions: boolean("notify_mentions").default(true).notNull(),
+    notifyTasks: boolean("notify_tasks").default(true).notNull(),
+    notifyPolls: boolean("notify_polls").default(true).notNull(),
+    quietHoursEnabled: boolean("quiet_hours_enabled").default(true).notNull(),
+    quietStart: text("quiet_start").default("23:00").notNull(),
+    quietEnd: text("quiet_end").default("07:00").notNull(),
+    timezone: text("timezone").default("UTC").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    check(
+      "user_notification_preferences_quiet_start_format",
+      sql`${table.quietStart} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'`,
+    ),
+    check(
+      "user_notification_preferences_quiet_end_format",
+      sql`${table.quietEnd} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'`,
+    ),
+    check(
+      "user_notification_preferences_timezone_length",
+      sql`char_length(${table.timezone}) BETWEEN 1 AND 100`,
     ),
   ],
 );

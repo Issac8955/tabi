@@ -120,6 +120,13 @@
       "when": 1798034499443,
       "tag": "0017_m3_transit_legs",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798258791129,
+      "tag": "0018_m3_notifications_web_push",
+      "breakpoints": true
     }
   ]
 }

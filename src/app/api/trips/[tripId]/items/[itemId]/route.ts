@@ -5,6 +5,7 @@ import {
   readJsonBody,
 } from "@/lib/api-response";
 import { getServerSession } from "@/lib/auth-session";
+import { scheduleWebPushDispatch } from "@/lib/push-dispatch";
 import {
   patchItineraryItemOpsSchema,
   updateItineraryItemSchema,
@@ -61,6 +62,7 @@ export async function PATCH(request: Request, context: RouteContext) {
       tripId,
       itemId,
       input,
+      { onPendingPush: scheduleWebPushDispatch },
     );
     return apiJson({ item }, 200);
   } catch (error) {

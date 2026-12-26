@@ -18,7 +18,15 @@ import {
   shiftTripDayScheduleInTx,
   type ItineraryItemRecord,
 } from "./itinerary";
+import {
+  buildSanitizedNotificationContent,
+  emitTripNotifications,
+  loadNotificationContext,
+  notifyPendingPushSafely,
+  type NotificationDispatchOptions,
+} from "./notifications";
 import { requireTripRole } from "./permissions";
+import type { PendingPushItem } from "./push";
 import type { TripDayRecord, TripRecord } from "./trips";
 
 export type TripTransitLegRecord = typeof tripTransitLegs.$inferSelect;
@@ -241,6 +249,7 @@ export async function applyBackupTransitLeg(
   tripId: string,
   legId: string,
   rawInput: ApplyBackupTransitLegInput = {},
+  options?: NotificationDispatchOptions,
 ): Promise<ApplyBackupTransitLegResult> {
   await requireTripRole(userId, tripId, ["owner", "editor"]);
   const input = parseWithSchema(
@@ -256,7 +265,8 @@ export async function applyBackupTransitLeg(
 
   const db = getDb();
 
-  return db.transaction(async (tx) => {
+  let pendingPushItems: PendingPushItem[] = [];
+  const result = await db.transaction(async (tx) => {
     const [leg] = await tx
       .select()
       .from(tripTransitLegs)
@@ -350,6 +360,23 @@ export async function applyBackupTransitLeg(
         }，從「${toItem.title}」起延誤順延 +${deltaMinutes} 分鐘`,
       });
 
+      const ctx = await loadNotificationContext(tx, tripId, userId);
+      const content = buildSanitizedNotificationContent({
+        type: "itinerary_updated",
+        tripId,
+        tripTitle: shiftResult.trip.title ?? ctx.tripTitle,
+        actorName: ctx.actorName,
+        action: "backup_transit",
+        dayNumber: shiftResult.day.dayNumber,
+      });
+      const emitted = await emitTripNotifications({
+        tripId,
+        actorUserId: userId,
+        ...content,
+        tx,
+      });
+      pendingPushItems = emitted.pendingPushItems;
+
       return {
         leg: updatedLeg,
         deltaMinutes,
@@ -414,6 +441,23 @@ export async function applyBackupTransitLeg(
       }（未順延後續行程，班次延後 +${deltaMinutes} 分鐘）`,
     });
 
+    const ctx = await loadNotificationContext(tx, tripId, userId);
+    const content = buildSanitizedNotificationContent({
+      type: "itinerary_updated",
+      tripId,
+      tripTitle: updatedTrip.title ?? ctx.tripTitle,
+      actorName: ctx.actorName,
+      action: "backup_transit",
+      dayNumber: null,
+    });
+    const emitted = await emitTripNotifications({
+      tripId,
+      actorUserId: userId,
+      ...content,
+      tx,
+    });
+    pendingPushItems = emitted.pendingPushItems;
+
     return {
       leg: updatedLeg,
       deltaMinutes,
@@ -428,4 +472,7 @@ export async function applyBackupTransitLeg(
       overlaps: [],
     };
   });
+
+  notifyPendingPushSafely(options?.onPendingPush, pendingPushItems);
+  return result;
 }

@@ -5,6 +5,7 @@ import {
   readJsonBody,
 } from "@/lib/api-response";
 import { getServerSession } from "@/lib/auth-session";
+import { scheduleWebPushDispatch } from "@/lib/push-dispatch";
 import { promoteTripPollSchema } from "@/lib/validations/polls";
 import { promoteTripPollOption } from "@/services/trip-polls";
 
@@ -33,6 +34,7 @@ export async function POST(request: Request, context: RouteContext) {
       tripId,
       pollId,
       input,
+      { onPendingPush: scheduleWebPushDispatch },
     );
     return apiJson(result, 200);
   } catch (error) {

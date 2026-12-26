@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { authClient } from "@/lib/auth-client";
 import { clearClientOfflineState } from "@/lib/offline-cache";
+import { cleanupPushSubscriptionOnSignOut } from "@/lib/push-client";
 import { performSignOut } from "@/lib/sign-out";
 
 export function SignOutButton() {
@@ -15,6 +16,7 @@ export function SignOutButton() {
     setIsPending(true);
     try {
       await performSignOut({
+        beforeSignOut: () => cleanupPushSubscriptionOnSignOut(),
         signOut: () => authClient.signOut(),
         clearOfflineState: () => clearClientOfflineState(),
         navigate: (url) => {

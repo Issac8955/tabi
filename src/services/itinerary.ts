@@ -38,7 +38,15 @@ import {
 } from "@/lib/validations/itinerary";
 import { recordTripActivity } from "./activity-log";
 import { AppError } from "./errors";
+import {
+  buildSanitizedNotificationContent,
+  emitTripNotifications,
+  loadNotificationContext,
+  notifyPendingPushSafely,
+  type NotificationDispatchOptions,
+} from "./notifications";
 import { requireTripRole } from "./permissions";
+import type { PendingPushItem } from "./push";
 import type { TripDayRecord, TripRecord } from "./trips";
 
 export type ItineraryItemRecord = typeof itineraryItems.$inferSelect;
@@ -448,6 +456,7 @@ export async function updateItineraryItem(
   tripId: string,
   itemId: string,
   rawInput: UpdateItineraryItemInput,
+  options?: NotificationDispatchOptions,
 ): Promise<ItineraryItemRecord> {
   await requireTripRole(userId, tripId, ["owner", "editor"]);
   const input: ParsedUpdateItineraryItemInput = parseWithSchema(
@@ -457,7 +466,8 @@ export async function updateItineraryItem(
   );
   const db = getDb();
 
-  return db.transaction(async (tx) => {
+  let pendingPushItems: PendingPushItem[] = [];
+  const result = await db.transaction(async (tx) => {
     const existing = await getOwnedItemOrThrow(tx, tripId, itemId);
 
     if (
@@ -582,11 +592,32 @@ export async function updateItineraryItem(
       entitySummary: `更新行程項目「${updated.title}」`,
     });
 
+    const ctx = await loadNotificationContext(tx, tripId, userId);
+    const content = buildSanitizedNotificationContent({
+      type: "itinerary_updated",
+      tripId,
+      tripTitle: ctx.tripTitle,
+      actorName: ctx.actorName,
+      itemTitle: updated.title,
+      action: "updated",
+      dayNumber: startDay?.dayNumber ?? null,
+    });
+    const emitted = await emitTripNotifications({
+      tripId,
+      actorUserId: userId,
+      ...content,
+      tx,
+    });
+    pendingPushItems = emitted.pendingPushItems;
+
     return {
       ...updated,
       sortOrder: nextSortOrder,
     };
   });
+
+  notifyPendingPushSafely(options?.onPendingPush, pendingPushItems);
+  return result;
 }
 
 export async function deleteItineraryItem(
@@ -1596,6 +1627,7 @@ export async function shiftTripDaySchedule(
   tripId: string,
   dayIdOrNumber: string | number,
   rawInput: ShiftTripDayScheduleInput,
+  options?: NotificationDispatchOptions,
 ): Promise<ShiftTripDayScheduleResult> {
   await requireTripRole(userId, tripId, ["owner", "editor"]);
   const input = parseWithSchema(
@@ -1605,8 +1637,9 @@ export async function shiftTripDaySchedule(
   );
   const db = getDb();
 
-  return db.transaction(async (tx) =>
-    shiftTripDayScheduleInTx(tx, {
+  let pendingPushItems: PendingPushItem[] = [];
+  const result = await db.transaction(async (tx) => {
+    const shifted = await shiftTripDayScheduleInTx(tx, {
       userId,
       tripId,
       dayIdOrNumber,
@@ -1614,6 +1647,28 @@ export async function shiftTripDaySchedule(
       deltaMinutes: input.deltaMinutes,
       expectedTripVersion: input.expectedTripVersion,
       expectedItemVersions: input.expectedItemVersions,
-    }),
-  );
+    });
+
+    const ctx = await loadNotificationContext(tx, tripId, userId);
+    const content = buildSanitizedNotificationContent({
+      type: "itinerary_updated",
+      tripId,
+      tripTitle: shifted.trip.title ?? ctx.tripTitle,
+      actorName: ctx.actorName,
+      action: "shifted",
+      dayNumber: shifted.day.dayNumber,
+    });
+    const emitted = await emitTripNotifications({
+      tripId,
+      actorUserId: userId,
+      ...content,
+      tx,
+    });
+    pendingPushItems = emitted.pendingPushItems;
+
+    return shifted;
+  });
+
+  notifyPendingPushSafely(options?.onPendingPush, pendingPushItems);
+  return result;
 }

@@ -3,6 +3,7 @@ import { getDb, type Database } from "@/db";
 import {
   itineraryComments,
   itineraryItems,
+  tripDays,
   tripMembers,
   trips,
   user,
@@ -13,7 +14,15 @@ import {
 } from "@/lib/validations/comments";
 import { recordTripActivity } from "./activity-log";
 import { AppError } from "./errors";
+import {
+  buildSanitizedNotificationContent,
+  emitTripNotifications,
+  loadNotificationContext,
+  notifyPendingPushSafely,
+  type NotificationDispatchOptions,
+} from "./notifications";
 import { requireTripRole } from "./permissions";
+import type { PendingPushItem } from "./push";
 
 export type ItineraryCommentRow = typeof itineraryComments.$inferSelect;
 
@@ -147,6 +156,7 @@ export async function createItineraryComment(
   tripId: string,
   itemId: string,
   rawInput: CreateItineraryCommentInput,
+  options?: NotificationDispatchOptions,
 ): Promise<ItineraryCommentDetail> {
   await requireTripRole(userId, tripId, ["owner", "editor"]);
   const parsed = createItineraryCommentSchema.safeParse(rawInput);
@@ -159,9 +169,14 @@ export async function createItineraryComment(
   const input = parsed.data;
   const db = getDb();
 
-  return db.transaction(async (tx) => {
+  let pendingPushItems: PendingPushItem[] = [];
+  const detail = await db.transaction(async (tx) => {
     const [item] = await tx
-      .select({ id: itineraryItems.id, title: itineraryItems.title })
+      .select({
+        id: itineraryItems.id,
+        title: itineraryItems.title,
+        tripDayId: itineraryItems.tripDayId,
+      })
       .from(itineraryItems)
       .where(
         and(eq(itineraryItems.id, itemId), eq(itineraryItems.tripId, tripId)),
@@ -235,8 +250,48 @@ export async function createItineraryComment(
     }
 
     const hydrated = await hydrateCommentDetails(tx, tripId, [row]);
+
+    if (input.mentionedUserIds.length > 0) {
+      const [ctx, dayRow] = await Promise.all([
+        loadNotificationContext(tx, tripId, userId),
+        item.tripDayId
+          ? tx
+              .select({ dayNumber: tripDays.dayNumber })
+              .from(tripDays)
+              .where(
+                and(
+                  eq(tripDays.id, item.tripDayId),
+                  eq(tripDays.tripId, tripId),
+                ),
+              )
+              .limit(1)
+              .then((rows) => rows[0] ?? null)
+          : Promise.resolve(null),
+      ]);
+
+      const content = buildSanitizedNotificationContent({
+        type: "comment_mention",
+        tripId,
+        tripTitle: ctx.tripTitle,
+        actorName: row.authorName ?? ctx.actorName,
+        itemTitle: item.title,
+        dayNumber: dayRow?.dayNumber ?? null,
+      });
+      const emitted = await emitTripNotifications({
+        tripId,
+        actorUserId: userId,
+        ...content,
+        recipientUserIds: input.mentionedUserIds,
+        tx,
+      });
+      pendingPushItems = emitted.pendingPushItems;
+    }
+
     return hydrated[0]!;
   });
+
+  notifyPendingPushSafely(options?.onPendingPush, pendingPushItems);
+  return detail;
 }
 
 export async function deleteItineraryComment(

@@ -54,7 +54,15 @@ import {
   mergeTripLockedRates,
   type FxServiceDeps,
 } from "./fx";
+import {
+  buildSanitizedNotificationContent,
+  emitTripNotifications,
+  loadNotificationContext,
+  notifyPendingPushSafely,
+  type NotificationDispatchOptions,
+} from "./notifications";
 import { requireTripRole } from "./permissions";
+import type { PendingPushItem } from "./push";
 import { loadTripSplitPresetsInTx, type SplitPresetDetail } from "./split-presets";
 import type { TripRecord } from "./trips";
 
@@ -1242,7 +1250,7 @@ export async function createExpense(
   userId: string,
   tripId: string,
   rawInput: CreateExpenseInput,
-  deps?: FxServiceDeps,
+  deps?: FxServiceDeps & NotificationDispatchOptions,
 ): Promise<ExpenseDetail> {
   await requireTripRole(userId, tripId, ["owner", "editor"]);
   const input = parseWithSchema(
@@ -1263,14 +1271,40 @@ export async function createExpense(
     ? await fetchFrankfurterRates(tripCtxPre.baseCurrency, deps)
     : null;
 
-  return db.transaction((tx) =>
-    insertExpenseInTx(tx, {
+  let pendingPushItems: PendingPushItem[] = [];
+  const expense = await db.transaction(async (tx) => {
+    const created = await insertExpenseInTx(tx, {
       userId,
       tripId,
       input,
       liveRatesToBase: liveSnapshot?.ratesToBase ?? null,
-    }),
-  );
+    });
+
+    // Hard privacy guard: personal expenses MUST emit zero notifications and zero pushes.
+    if (!created.isPersonal) {
+      const ctx = await loadNotificationContext(tx, tripId, userId);
+      const content = buildSanitizedNotificationContent({
+        type: "expense_added",
+        tripId,
+        tripTitle: ctx.tripTitle,
+        actorName: ctx.actorName,
+        expenseTitle: created.title,
+        source: created.kittyId ? "kitty_spend" : "expense",
+      });
+      const emitted = await emitTripNotifications({
+        tripId,
+        actorUserId: userId,
+        ...content,
+        tx,
+      });
+      pendingPushItems = emitted.pendingPushItems;
+    }
+
+    return created;
+  });
+
+  notifyPendingPushSafely(deps?.onPendingPush, pendingPushItems);
+  return expense;
 }
 
 export async function updateExpense(

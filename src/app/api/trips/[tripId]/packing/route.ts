@@ -5,6 +5,7 @@ import {
   readJsonBody,
 } from "@/lib/api-response";
 import { getServerSession } from "@/lib/auth-session";
+import { scheduleWebPushDispatch } from "@/lib/push-dispatch";
 import { createPackingItemSchema } from "@/lib/validations/packing";
 import { createPackingItem, getTripPackingList } from "@/services/packing";
 
@@ -43,7 +44,9 @@ export async function POST(request: Request, context: RouteContext) {
 
     const { tripId } = await context.params;
     const input = createPackingItemSchema.parse(parsedJson.body);
-    const item = await createPackingItem(session.user.id, tripId, input);
+    const item = await createPackingItem(session.user.id, tripId, input, {
+      onPendingPush: scheduleWebPushDispatch,
+    });
     return apiJson({ item }, 201);
   } catch (error) {
     return apiErrorResponse(error);

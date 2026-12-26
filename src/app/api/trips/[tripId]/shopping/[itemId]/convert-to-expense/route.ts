@@ -1,5 +1,6 @@
 import { apiError, apiErrorResponse, apiJson } from "@/lib/api-response";
 import { getServerSession } from "@/lib/auth-session";
+import { scheduleWebPushDispatch } from "@/lib/push-dispatch";
 import { convertShoppingItemToExpenseSchema } from "@/lib/validations/shopping";
 import { convertShoppingItemToExpense } from "@/services/shopping";
 
@@ -37,6 +38,7 @@ export async function POST(request: Request, context: RouteContext) {
       tripId,
       itemId,
       input,
+      { onPendingPush: scheduleWebPushDispatch },
     );
     return apiJson(result, 201);
   } catch (error) {

@@ -21,7 +21,15 @@ import {
 } from "@/lib/validations/packing";
 import { recordTripActivity } from "./activity-log";
 import { AppError } from "./errors";
+import {
+  buildSanitizedNotificationContent,
+  emitTripNotifications,
+  loadNotificationContext,
+  notifyPendingPushSafely,
+  type NotificationDispatchOptions,
+} from "./notifications";
 import { requireTripRole } from "./permissions";
+import type { PendingPushItem } from "./push";
 import type { TripRecord } from "./trips";
 
 export type PackingItemRow = typeof packingItems.$inferSelect;
@@ -221,6 +229,7 @@ export async function createPackingItem(
   userId: string,
   tripId: string,
   rawInput: CreatePackingItemInput,
+  options?: NotificationDispatchOptions,
 ): Promise<PackingItemDetail> {
   const membership = await requireTripRole(userId, tripId, [
     "owner",
@@ -245,7 +254,8 @@ export async function createPackingItem(
   }
 
   const db = getDb();
-  return db.transaction(async (tx) => {
+  let pendingPushItems: PendingPushItem[] = [];
+  const item = await db.transaction(async (tx) => {
     const resolvedAssigneeId =
       input.scope === "shared" ? input.assigneeUserId : null;
     if (resolvedAssigneeId) {
@@ -299,8 +309,31 @@ export async function createPackingItem(
       entitySummary: `新增共用準備項目「${created.title}」`,
       isPrivate: created.scope === "personal",
     });
+
+    if (created.scope === "shared" && created.assigneeUserId) {
+      const ctx = await loadNotificationContext(tx, tripId, userId);
+      const content = buildSanitizedNotificationContent({
+        type: "task_assigned",
+        tripId,
+        tripTitle: ctx.tripTitle,
+        actorName: ctx.actorName,
+        taskTitle: created.title,
+      });
+      const emitted = await emitTripNotifications({
+        tripId,
+        actorUserId: userId,
+        ...content,
+        recipientUserIds: [created.assigneeUserId],
+        tx,
+      });
+      pendingPushItems = emitted.pendingPushItems;
+    }
+
     return loadPackingItemDetail(tx, tripId, created.id);
   });
+
+  notifyPendingPushSafely(options?.onPendingPush, pendingPushItems);
+  return item;
 }
 
 export async function updatePackingItem(
@@ -308,6 +341,7 @@ export async function updatePackingItem(
   tripId: string,
   itemId: string,
   rawInput: UpdatePackingItemInput,
+  options?: NotificationDispatchOptions,
 ): Promise<PackingItemDetail> {
   const membership = await requireTripRole(userId, tripId, [
     "owner",
@@ -321,7 +355,8 @@ export async function updatePackingItem(
   );
   const db = getDb();
 
-  return db.transaction(async (tx) => {
+  let pendingPushItems: PendingPushItem[] = [];
+  const item = await db.transaction(async (tx) => {
     const [existing] = await tx
       .select()
       .from(packingItems)
@@ -404,8 +439,35 @@ export async function updatePackingItem(
       entitySummary: `更新共用準備項目「${input.title ?? existing.title}」`,
       isPrivate: existing.scope === "personal",
     });
+
+    if (
+      existing.scope === "shared" &&
+      nextAssigneeId &&
+      nextAssigneeId !== existing.assigneeUserId
+    ) {
+      const ctx = await loadNotificationContext(tx, tripId, userId);
+      const content = buildSanitizedNotificationContent({
+        type: "task_assigned",
+        tripId,
+        tripTitle: ctx.tripTitle,
+        actorName: ctx.actorName,
+        taskTitle: input.title ?? existing.title,
+      });
+      const emitted = await emitTripNotifications({
+        tripId,
+        actorUserId: userId,
+        ...content,
+        recipientUserIds: [nextAssigneeId],
+        tx,
+      });
+      pendingPushItems = emitted.pendingPushItems;
+    }
+
     return loadPackingItemDetail(tx, tripId, itemId);
   });
+
+  notifyPendingPushSafely(options?.onPendingPush, pendingPushItems);
+  return item;
 }
 
 export async function togglePackingItem(

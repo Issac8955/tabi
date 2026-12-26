@@ -18,7 +18,15 @@ import {
 } from "@/lib/validations/cash-kitty";
 import { recordTripActivity } from "./activity-log";
 import { AppError } from "./errors";
+import {
+  buildSanitizedNotificationContent,
+  emitTripNotifications,
+  loadNotificationContext,
+  notifyPendingPushSafely,
+  type NotificationDispatchOptions,
+} from "./notifications";
 import { requireTripRole } from "./permissions";
+import type { PendingPushItem } from "./push";
 
 export type CashKittyRow = typeof cashKitties.$inferSelect;
 export type CashKittyContributionRow = typeof cashKittyContributions.$inferSelect;
@@ -387,6 +395,7 @@ export async function createCashKittyContribution(
   tripId: string,
   kittyId: string,
   rawInput: CreateCashKittyContributionInput,
+  options?: NotificationDispatchOptions,
 ): Promise<CashKittyContributionDetail> {
   await requireTripRole(userId, tripId, ["owner", "editor"]);
   const input = parseWithSchema(
@@ -396,7 +405,8 @@ export async function createCashKittyContribution(
   );
   const db = getDb();
 
-  return db.transaction(async (tx) => {
+  let pendingPushItems: PendingPushItem[] = [];
+  const result = await db.transaction(async (tx) => {
     const [kitty] = await tx
       .select()
       .from(cashKitties)
@@ -452,11 +462,30 @@ export async function createCashKittyContribution(
       entitySummary: `${contributorName} 注資公數現金袋「${kitty.name}」（${kitty.currency}）`,
     });
 
+    const ctx = await loadNotificationContext(tx, tripId, userId);
+    const content = buildSanitizedNotificationContent({
+      type: "expense_added",
+      tripId,
+      tripTitle: ctx.tripTitle,
+      actorName: ctx.actorName,
+      source: "kitty_deposit",
+    });
+    const emitted = await emitTripNotifications({
+      tripId,
+      actorUserId: userId,
+      ...content,
+      tx,
+    });
+    pendingPushItems = emitted.pendingPushItems;
+
     return {
       ...created,
       contributorName,
     };
   });
+
+  notifyPendingPushSafely(options?.onPendingPush, pendingPushItems);
+  return result;
 }
 
 export async function deleteCashKittyContribution(

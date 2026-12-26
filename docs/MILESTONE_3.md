@@ -181,7 +181,7 @@
 | **PR #3.5** | `feat/m3-pr3.5-mobile-itinerary-nav`｜手機版行程導覽升級 | 頂層 `[行程時間軸]`／`[靈感池 · N]` 分段切換、吸頂手帳日期索引列（含今日自動對焦）、URL Query 狀態記憶與降級、全覽單日摺疊摘要卡與「全部收合／展開」、`Cmd+K` 跨視圖跳轉相容 | 無 | 已完成 |
 | **PR #4** | `feat/m3-pr4-collab-polls-snapshots`｜行程留言、多選一投票、任務指派與單日快照 | 單項留言串與 `@成員` 提及、多選一方案投票與排入行程、待辦負責人與截止日＋準備進度、單日行程快照（上限 3 份 FIFO，新增項移入 Plan B） | `0016` | 已完成 |
 | **PR #4.5** | `feat/m3-pr4.5-transit-assistant`｜點對點交通銜接與轉乘助手（方案 A） | `trip_transit_legs` 結構化銜接與備用班次、天氣感知推薦與 `1.35×` 緩衝倍率、轉乘緩衝防呆警示章、`isTimeLocked` 升級警示、即時查車網頁深連（Naver Map Web / Google Maps Transit / Yahoo! 乘換案內）、`.scanner-safe` 雙語站牌卡、原子「改搭下一班」連動 PR #2 ADR-3 順延 | `0017` | 已完成 |
-| **PR #5** | `feat/m3-pr-5-notifications-web-push`｜站內通知中心與原生 Web Push（VAPID） | 站內通知中心與未讀計數、VAPID Web Push 訂閱管理、個人／裝置時區夜間靜音、`after()` 背景發送與 `404`/`410` 清理、登出解除訂閱 | `0018` | 待開發 |
+| **PR #5** | `feat/m3-pr5-notifications-web-push`｜站內通知中心與原生 Web Push（VAPID） | 站內通知中心與未讀計數、VAPID Web Push 訂閱管理、個人／裝置時區夜間靜音、`after()` 背景發送與 `404`/`410` 清理、登出解除訂閱 | `0018` | 已完成 |
 | **PR #6** | `feat/m3-pr-6-flight-offline-sync`｜飛航離線寫入佇列與登機前預載 | 按 `userId` 分區之 IndexedDB 寫入佇列（限 5 項操作）、登機前一鍵預載（`OFFLINE READY`、禁抓 OSM 瓦片）、前景重放、`offline_mutations` 冪等、衝突調解抽屜、登出全清 | `0019` | 待開發 |
 | **PR #7** | `feat/m3-pr-7-passport-recap-export`｜旅遊護照、票根回顧圖匯出與 KML／GeoJSON | 跨旅程數碼護照（累計天數、靜態 IATA 飛行公里數、SVG 城市印章牆、足跡地圖）、純前端多版型票根回顧 PNG 匯出（含 IG Story 9:16 與 `navigator.share`）、KML／GeoJSON 與藍圖複製 | 無 | 待開發 |
 | **PR #8** | `feat/m3-pr-8-v3-hardening-e2e`｜v3.0 整合測試、390px 壓測與文件收尾 | 全套 M3 單元／整合／Playwright E2E 回歸（100% Mock 外部 API 與推播）、查詢效能健檢、390px 壓測、`README.md` 與 `v3.0.0` 封板 | 無 | 待開發 |
@@ -193,7 +193,7 @@
 - [x] **PR #3.5**：手機版行程導覽升級（吸頂日期索引列、靈感池獨立切換與全覽每日摺疊）（無 Migration）
 - [x] **PR #4**：行程留言、多選一投票、任務指派與單日快照（Migration `0016`）
 - [x] **PR #4.5**：點對點交通銜接與轉乘助手 — 方案 A（Migration `0017`）
-- [ ] **PR #5**：站內通知中心與原生 Web Push（VAPID）（Migration `0018`）
+- [x] **PR #5**：站內通知中心與原生 Web Push（VAPID）（Migration `0018`）
 - [ ] **PR #6**：飛航離線寫入佇列與登機前預載（Migration `0019`）
 - [ ] **PR #7**：旅遊護照、票根回顧圖匯出與 KML／GeoJSON（無 Migration）
 - [ ] **PR #8**：v3.0 整合測試、390px 壓測與文件收尾（無 Migration）

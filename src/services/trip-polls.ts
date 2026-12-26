@@ -22,7 +22,15 @@ import {
 } from "@/lib/validations/polls";
 import { recordTripActivity } from "./activity-log";
 import { AppError } from "./errors";
+import {
+  buildSanitizedNotificationContent,
+  emitTripNotifications,
+  loadNotificationContext,
+  notifyPendingPushSafely,
+  type NotificationDispatchOptions,
+} from "./notifications";
 import { requireTripRole } from "./permissions";
+import type { PendingPushItem } from "./push";
 
 export interface TripPollOptionDetail {
   id: string;
@@ -187,6 +195,7 @@ export async function createTripPoll(
   userId: string,
   tripId: string,
   rawInput: CreateTripPollInput,
+  options?: NotificationDispatchOptions,
 ): Promise<TripPollDetail> {
   await requireTripRole(userId, tripId, ["owner", "editor"]);
   const parsed = createTripPollSchema.safeParse(rawInput);
@@ -199,7 +208,8 @@ export async function createTripPoll(
   const input = parsed.data;
   const db = getDb();
 
-  return db.transaction(async (tx) => {
+  let pendingPushItems: PendingPushItem[] = [];
+  const poll = await db.transaction(async (tx) => {
     const wishlistIds = Array.from(
       new Set(
         input.options
@@ -262,8 +272,28 @@ export async function createTripPoll(
       entitySummary: `發起決策投票「${createdPoll.question}」`,
     });
 
-    return loadSinglePollDetail(tx, userId, tripId, createdPoll.id);
+    const detail = await loadSinglePollDetail(tx, userId, tripId, createdPoll.id);
+    const ctx = await loadNotificationContext(tx, tripId, userId);
+    const content = buildSanitizedNotificationContent({
+      type: "poll_created",
+      tripId,
+      tripTitle: ctx.tripTitle,
+      actorName: detail.createdByName ?? ctx.actorName,
+      pollQuestion: createdPoll.question,
+    });
+    const emitted = await emitTripNotifications({
+      tripId,
+      actorUserId: userId,
+      ...content,
+      tx,
+    });
+    pendingPushItems = emitted.pendingPushItems;
+
+    return detail;
   });
+
+  notifyPendingPushSafely(options?.onPendingPush, pendingPushItems);
+  return poll;
 }
 
 export async function voteTripPoll(
@@ -439,6 +469,7 @@ export async function promoteTripPollOption(
   tripId: string,
   pollId: string,
   rawInput: PromoteTripPollInput,
+  options?: NotificationDispatchOptions,
 ): Promise<{
   poll: TripPollDetail;
   item: typeof itineraryItems.$inferSelect;
@@ -455,7 +486,8 @@ export async function promoteTripPollOption(
   const input = parsed.data;
   const db = getDb();
 
-  return db.transaction(async (tx) => {
+  let pendingPushItems: PendingPushItem[] = [];
+  const result = await db.transaction(async (tx) => {
     const [existingPoll] = await tx
       .select()
       .from(tripPolls)
@@ -607,6 +639,23 @@ export async function promoteTripPollOption(
       entitySummary: `採用投票選項「${option.title}」並排入 Day ${targetDay.dayNumber}`,
     });
 
+    const ctx = await loadNotificationContext(tx, tripId, userId);
+    const content = buildSanitizedNotificationContent({
+      type: "poll_promoted",
+      tripId,
+      tripTitle: ctx.tripTitle,
+      actorName: ctx.actorName,
+      optionTitle: option.title,
+      dayNumber: targetDay.dayNumber,
+    });
+    const emitted = await emitTripNotifications({
+      tripId,
+      actorUserId: userId,
+      ...content,
+      tx,
+    });
+    pendingPushItems = emitted.pendingPushItems;
+
     const poll = await loadSinglePollDetail(tx, userId, tripId, pollId);
     return {
       poll,
@@ -614,4 +663,7 @@ export async function promoteTripPollOption(
       dayNumber: targetDay.dayNumber,
     };
   });
+
+  notifyPendingPushSafely(options?.onPendingPush, pendingPushItems);
+  return result;
 }

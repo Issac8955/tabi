@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { ZodError } from "zod";
 import type { ActionResult } from "@/lib/action-result";
 import { getServerSession } from "@/lib/auth-session";
+import { scheduleWebPushDispatch } from "@/lib/push-dispatch";
 import {
   copyPackingTemplateSchema,
   createPackingItemSchema,
@@ -61,7 +62,9 @@ export async function createPackingItemAction(
     }
 
     const input = createPackingItemSchema.parse(rawInput);
-    const item = await createPackingItem(session.user.id, tripId, input);
+    const item = await createPackingItem(session.user.id, tripId, input, {
+      onPendingPush: scheduleWebPushDispatch,
+    });
     revalidatePath(`/trips/${tripId}/packing`);
     return { ok: true, data: { item } };
   } catch (error) {
@@ -90,6 +93,7 @@ export async function updatePackingItemAction(
       tripId,
       itemId,
       input,
+      { onPendingPush: scheduleWebPushDispatch },
     );
     revalidatePath(`/trips/${tripId}/packing`);
     return { ok: true, data: { item } };

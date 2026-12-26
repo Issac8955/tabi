@@ -5,6 +5,7 @@ import {
   readJsonBody,
 } from "@/lib/api-response";
 import { getServerSession } from "@/lib/auth-session";
+import { scheduleWebPushDispatch } from "@/lib/push-dispatch";
 import { createCashKittyContributionSchema } from "@/lib/validations/cash-kitty";
 import { createCashKittyContribution } from "@/services/cash-kitties";
 
@@ -33,6 +34,7 @@ export async function POST(request: Request, context: RouteContext) {
       tripId,
       kittyId,
       input,
+      { onPendingPush: scheduleWebPushDispatch },
     );
     return apiJson({ contribution }, 201);
   } catch (error) {
